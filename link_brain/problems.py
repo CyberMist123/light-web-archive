@@ -1632,7 +1632,7 @@ def export_redacted(limit: int = 50, *, plugin_version: str | None = None) -> st
 
     s = summary()
     lines = [
-        "# Link Brain 诊断信息（已脱敏）",
+        "# Light Web Archive 诊断信息（已脱敏）",
         f"- 插件版本：{plugin_version or _plugin_version()} · link_brain {__version__}",
         f"- Python：{platform.python_version()} · {platform.system()} {platform.release()}",
         f"- 问题计数：要你处理 {s['needs_human']} · 自动处理中 {s['auto']} · 已放弃 {s['gave_up']} · 未开启 {s['skipped']}"

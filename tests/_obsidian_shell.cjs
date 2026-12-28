@@ -227,7 +227,7 @@ function hostHtml(host, opts = {}) {
   if (host === 'settings-modal') {
     return workspaceHtml({ leaves: leafHtml({ mode: 'reading', title: '笔记', body: '<div class="el-p"><p>（背景）</p></div>' }) })
       + `<div class="modal-container mod-dim"><div class="modal-bg"></div><div class="modal mod-settings mod-sidebar-layout"><div class="modal-close-button"></div>`
-      + `<div class="modal-content vertical-tabs-container"><div class="vertical-tab-header"><div class="vertical-tab-nav-item is-active">Link Brain Actions</div></div>`
+      + `<div class="modal-content vertical-tabs-container"><div class="vertical-tab-header"><div class="vertical-tab-nav-item is-active">Light Web Archive</div></div>`
       + `<div class="vertical-tab-content-container"><div class="vertical-tab-content"></div></div></div></div></div>`;
   }
   throw new Error('未知宿主：' + host);

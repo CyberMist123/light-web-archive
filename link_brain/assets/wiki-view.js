@@ -1027,7 +1027,7 @@ acts.prepend(R.railBtn);
 // 「···」只读时也在：目录首页 / 全部展开 / 全部收起 / 收起目录这些看的操作收在这里（1101），写盘的几项只读时不列
 R.more = btn({ cls: 'lbw-hbtn is-more', on: { click: e => showMoreMenu(e, R.more) } }, icon('more'), sr('更多'));
 acts.append(R.more);
-if (readOnly) wrap.append(h('p', { cls: 'lbw-ro', text: LB.mobile ? '手机上只能看：Wiki 回电脑上改' : 'Link Brain Actions 插件没启用，Wiki 只能看' }));
+if (readOnly) wrap.append(h('p', { cls: 'lbw-ro', text: LB.mobile ? '手机上只能看：Wiki 回电脑上改' : 'Light Web Archive 插件没启用，Wiki 只能看' }));
 const body = h('div', { cls: 'lbw-body' });
 const main = h('div', { cls: 'lbw-main' });
 R.toc = h('aside', { cls: 'lbw-toc' });

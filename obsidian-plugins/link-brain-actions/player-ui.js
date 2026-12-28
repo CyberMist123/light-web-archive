@@ -796,7 +796,7 @@ module.exports = (obsidian, plugin, deps = {}) => {
       });
     }
     toggleFull() {
-      if (!this.stage || !FS) { plugin.notify?.('这里开不了全屏：更新 Link Brain Actions 插件后再试', { kind: 'warn' }); return null; }
+      if (!this.stage || !FS) { plugin.notify?.('这里开不了全屏：更新 Light Web Archive 插件后再试', { kind: 'warn' }); return null; }
       const list = this.ol ? [this.ol] : [];
       return FS.toggle(this.stage, { keep: list, onChange: on => {
         this.fullBtn?.setAttribute('aria-pressed', String(on));

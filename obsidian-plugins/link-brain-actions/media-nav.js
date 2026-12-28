@@ -674,7 +674,7 @@ class MediaNav {
         if(e&&e.detail&&playlist.blur)playlist.blur();
         const ui=this.plugin.playerUI;
         if(ui&&typeof ui.openTagPicker==='function'){try{const r=ui.openTagPicker({itemId:this.itemIdOf(note)});if(r&&typeof r.catch==='function')r.catch(e=>console.error('[lb] 连播没打开',e));}catch(e){console.error('[lb] 连播没打开',e);}}
-        else this.notice('连播还没装好：更新 Link Brain Actions 插件后再试');
+        else this.notice('连播还没装好：更新 Light Web Archive 插件后再试');
       };
       // 1031 作者：B 站视频的弹幕（danmaku.js）：画面上叠弹幕、工具行「弹幕」「弹幕设置」、画面右下角「弹」字开关；用户自己的弹幕 = 带视频时间的批注（批注框写）；不是 B 站来源什么都不加
       this.attachDanmaku({media,video,note,bar});

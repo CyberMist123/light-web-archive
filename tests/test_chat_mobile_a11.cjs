@@ -24,7 +24,7 @@ const { tick, src, openChat } = require('./_fake_L2.cjs');
     assert.ok(h2 && h2.textContent === '结论', '历史回答是排好版的');
     // (b) 输入框藏起来；页顶一句只读说明
     assert.equal(C.q('.lbchat-composer').hidden, true);
-    assert.equal(C.q('.lbchat-ro').textContent, isMobile ? '手机上可以看历史问答；提问、导出、来源窗格要在电脑上用' : 'Link Brain Actions 插件没启用，这页只能看');
+    assert.equal(C.q('.lbchat-ro').textContent, isMobile ? '手机上可以看历史问答；提问、导出、来源窗格要在电脑上用' : 'Light Web Archive 插件没启用，这页只能看');
     // 只留「复制」；来源行没有选中圈 / 保留 / ×；followBar 不显示
     assert.deepEqual(C.answers()[0].querySelector('.lbchat-actions').querySelectorAll('button').map(b => b.textContent), ['复制']);
     assert.equal(C.qa('.lbchat-src-pin').length + C.qa('.lbchat-src-del').length + C.qa('.lbchat-src-check').length, 0);

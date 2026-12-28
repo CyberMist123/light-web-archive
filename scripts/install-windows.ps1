@@ -8,7 +8,7 @@ $bin = Join-Path $lb 'bin'
 if ($Vault) {
     $Vault = (Resolve-Path -LiteralPath $Vault).ProviderPath
     if (!(Test-Path -LiteralPath (Join-Path $Vault '.obsidian') -PathType Container)) { throw 'Open the target vault in Obsidian once first.' }
-    if (Test-Path -LiteralPath (Join-Path $lb 'config.json')) { throw 'Existing Link Brain configuration found. This installer is for first installs only.' }
+    if (Test-Path -LiteralPath (Join-Path $lb 'config.json')) { throw 'Existing Light Web Archive configuration found. This installer is for first installs only.' }
     $venv = Join-Path $lb 'py'
 } else {
     $Vault = Join-Path $root 'vault'
@@ -62,6 +62,6 @@ try {
     $readerStatus = & $python -m link_brain reader status | ConvertFrom-Json
     if (!$readerStatus.reader -or !$readerStatus.relatedfile) { throw 'Reader tools were not detected.' }
     Write-Output "Installed. Open this folder as a vault in Obsidian: $Vault"
-    Write-Output "Enable Link Brain Actions in Community plugins. Python: $python"
+    Write-Output "Enable Light Web Archive in Community plugins. Python: $python"
 } finally { Pop-Location }
 

@@ -1743,7 +1743,7 @@ var require_media_nav = __commonJS({
               } catch (e2) {
                 console.error("[lb] 连播没打开", e2);
               }
-            } else this.notice("连播还没装好：更新 Link Brain Actions 插件后再试");
+            } else this.notice("连播还没装好：更新 Light Web Archive 插件后再试");
           };
           this.attachDanmaku({ media, video, note, bar });
           return;
@@ -6492,7 +6492,7 @@ var require_note_actions = __commonJS({
           return null;
         }
         if (typeof this.plugin.openNoteVerify !== "function") {
-          this.notify("「打开验证」要更新 Link Brain Actions 插件");
+          this.notify("「打开验证」要更新 Light Web Archive 插件");
           return null;
         }
         if (this.verifying) {
@@ -6989,7 +6989,7 @@ var require_note_tools = __commonJS({
       }
       return out;
     }
-    var PLUGIN_OUTDATED_TEXT = "Link Brain 插件比后台程序旧，有些页面块它还不认识——不是笔记坏了，别点恢复。更新插件后就能正常显示。";
+    var PLUGIN_OUTDATED_TEXT = "Light Web Archive 插件比后台程序旧，有些页面块它还不认识——不是笔记坏了，别点恢复。更新插件后就能正常显示。";
     function noteDamage(text) {
       text = String(text || "");
       const out = [];
@@ -8887,7 +8887,7 @@ var require_player_ui = __commonJS({
         }
         toggleFull() {
           if (!this.stage || !FS) {
-            plugin.notify?.("这里开不了全屏：更新 Link Brain Actions 插件后再试", { kind: "warn" });
+            plugin.notify?.("这里开不了全屏：更新 Light Web Archive 插件后再试", { kind: "warn" });
             return null;
           }
           const list = this.ol ? [this.ol] : [];
@@ -10218,7 +10218,7 @@ var require_onboarding_ui = __commonJS({
             }
             const onTab = !!(plugin.app?.setting?.activeTab && plugin.app.setting.activeTab === plugin.settingTab);
             if (!onTab) {
-              plugin.notify("Link Brain 正在自动安装（后端、认字、读取组件，几百 MB）：进度在设置页「懒人安装」，上面的选项随时能改。", {
+              plugin.notify("Light Web Archive 正在自动安装（后端、认字、读取组件，几百 MB）：进度在设置页「懒人安装」，上面的选项随时能改。", {
                 ms: 12e3,
                 actions: [{ label: "看进度", run: () => plugin.openSetupPage?.() }]
               });
@@ -13948,7 +13948,7 @@ var require_home_ui = __commonJS({
     var REQUIRED_FALLBACK = ["core", "reader"];
     var STATUS_TEXT = { ready: "已装好", missing: "还没装", partial: "没装全", failed: "没装上", unknown: "没查出来", needs_key: "要填密钥" };
     var STAGE_MARK = { running: "⟳", ok: "✓", skipped: "–", failed: "✗", waiting: "…", partial: "◐" };
-    var FIRST_RUN_PROMPT = "Link Brain 还差一步：装读取和认字组件，约 1 分钟。";
+    var FIRST_RUN_PROMPT = "Light Web Archive 还差一步：装读取和认字组件，约 1 分钟。";
     var FEATURE_TEXT2 = {
       core: { name: "程序本体", short: "程序", desc: "同步、浏览、关键词搜索" },
       reader: { name: "读取组件", short: "读取组件", desc: "读小红书收藏、评论、附件用" },
@@ -18087,13 +18087,13 @@ function backendArgv(backend, args) {
 }
 function backendMissingText(backend) {
   const cmd = backend && backend.command || BACKEND_DEFAULT;
-  return `没找到后端程序（${cmd}）：到 Link Brain 设置页顶部点「一键装好」自动安装（没有 Python 也行）；或在终端运行 \`${BACKEND_INSTALL}\` 后重启 Obsidian。`;
+  return `没找到后端程序（${cmd}）：到 Light Web Archive 设置页顶部点「一键装好」自动安装（没有 Python 也行）；或在终端运行 \`${BACKEND_INSTALL}\` 后重启 Obsidian。`;
 }
 var LOGIN_OPENING_TEXT = "正在打开小红书登录窗口：第一次要先下载内置浏览器（约 150 MB，只一次）再启动，可能要 1–2 分钟；窗口出来后用手机 App 扫码，扫完窗口自动关。";
 var AFTER_LOGIN_SYNC_HINT = "已登录。需要时点「立即同步」收新收藏，或等定时同步。";
 var COMMENT_FILL_BUDGET_MIN = 40;
 var BACKEND_INSTALLING_TEXT = "正在安装后端程序，装好就能用（进度在设置页「懒人安装」和底部状态栏）。";
-var PYTHON_MISSING_TEXT = "找不到 Python。到 Link Brain 设置页顶部点「一键装好」自动安装后端（没有 Python 也行），或按 README 安装 Python 3.11+ 与 link_brain，再重启 Obsidian。";
+var PYTHON_MISSING_TEXT = "找不到 Python。到 Light Web Archive 设置页顶部点「一键装好」自动安装后端（没有 Python 也行），或按 README 安装 Python 3.11+ 与 link_brain，再重启 Obsidian。";
 function pickSyncTask(nightly, legacy) {
   const exists = (s) => !!s && s.freq && s.freq !== "none";
   if (exists(nightly)) return NIGHTLY_TASK;
@@ -19128,8 +19128,8 @@ var LinkBrainActions = class extends Plugin {
       name: "维护：导入剪贴板里的链接",
       callback: () => this.ingestClipboard()
     });
-    this.addRibbonIcon("library", "Link Brain：打开收藏目录", () => this.openLibraryPage("catalog"));
-    this.addRibbonIcon("download", "Link Brain：导入网址（可批量）", () => this.openImportModal());
+    this.addRibbonIcon("library", "Light Web Archive：打开收藏目录", () => this.openLibraryPage("catalog"));
+    this.addRibbonIcon("download", "Light Web Archive：导入网址（可批量）", () => this.openImportModal());
     this.onloadMs = Date.now() - started;
     try {
       console.debug(`[lb] plugin onload ${this.onloadMs}ms`);

@@ -18,7 +18,7 @@ const REQUIRED_FALLBACK = ['core', 'reader'];   // 功能清单没读回时的�
 const STATUS_TEXT = { ready: '已装好', missing: '还没装', partial: '没装全', failed: '没装上', unknown: '没查出来', needs_key: '要填密钥' };
 const STAGE_MARK = { running: '⟳', ok: '✓', skipped: '–', failed: '✗', waiting: '…', partial: '◐' };   // 1104：partial = 做了一部分   // waiting：小红书等扫码（1103，不算失败）
 // 1212 S6：新库第一次打开不再自动安装并同步——带到「懒人安装」并提示由她点
-const FIRST_RUN_PROMPT = 'Link Brain 还差一步：装读取和认字组件，约 1 分钟。';
+const FIRST_RUN_PROMPT = 'Light Web Archive 还差一步：装读取和认字组件，约 1 分钟。';
 // 1010：给新手看的名字（后端 setup plan 的名字是给命令行 / 日志的，这里只换说法）。price：'free' = 本机跑；数组 = setup estimate 的哪几项
 const FEATURE_TEXT = {
   core: { name: '程序本体', short: '程序', desc: '同步、浏览、关键词搜索' },

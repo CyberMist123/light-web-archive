@@ -1,15 +1,15 @@
-# Link Brain
+# Light Web Archive
 
 [中文完整指南](README.zh-CN.md) · [安装插件](README.zh-CN.md#安装插件) · [隐私与安全](README.zh-CN.md#隐私与安全) · [Download the Windows preview](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.6)
 
-**Link Brain Actions** archives your Xiaohongshu favorites in an Obsidian vault. Browse saved posts, images, videos and comments, search locally, or ask an optional AI provider a question and follow the citations back to your notes. Archiving and keyword search work without an AI key.
+**Light Web Archive** archives your Xiaohongshu favorites in an Obsidian vault. Browse saved posts, images, videos and comments, search locally, or ask an optional AI provider a question and follow the citations back to your notes. Archiving and keyword search work without an AI key.
 
 ## Getting started
 
 The desktop preview targets **Windows x64**. The interface is primarily in Chinese. Try an empty vault first and keep a backup before using bulk actions.
 
 1. Extract the plugin ZIP from the release above. Put the folder containing `main.js` at `.obsidian/plugins/link-brain-actions/` in your vault.
-2. Restart Obsidian and enable **Link Brain Actions** under **Settings → Community plugins**. On first use, setup can download and run uv, Python, the backend and its dependencies from GitHub and Python package sources. Allow several hundred MB for downloads.
+2. Restart Obsidian and enable **Light Web Archive** (listed as **Link Brain Actions** in version 0.2.6) under **Settings → Community plugins**. On first use, setup can download and run uv, Python, the backend and its dependencies from GitHub and Python package sources. Allow several hundred MB for downloads.
 3. Open the plugin settings, check the archive location and choose **继续安装** (Continue setup) to finish installing components including the reader. Sign in to the source platform and select **立即同步** (Sync now).
 
 ## Permissions and data sharing

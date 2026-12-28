@@ -47,7 +47,7 @@ def test_account_ok_only_resolves_not_logged_in_leaving_restrictions_intact():
 
 def test_rate_limit_is_quiet_and_reason_has_no_rescan_wording(monkeypatch):
     monkeypatch.setattr(accounts, "_hold_file", lambda: None)
-    problems.report_blocked("comments.fill", "XHS_RATE_LIMITED", "读取账号需要处理：请在 Link Brain 设置页检查并重新扫码。")
+    problems.report_blocked("comments.fill", "XHS_RATE_LIMITED", "读取账号需要处理：请在 Light Web Archive 设置页检查并重新扫码。")
     row = problems.load()[0]
     assert "扫码" not in row["reason"] and "限频" in row["reason"]
     assert row["minor"] is True

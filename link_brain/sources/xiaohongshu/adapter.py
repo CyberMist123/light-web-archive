@@ -134,7 +134,7 @@ def blocked_message(text: str | None) -> str:
     code = risk_code(raw)
     tail = f"详情：{raw[:300]}"
     if code == "NOT_LOGGED_IN" or (code == "RISK_HOLD" and "NOT_LOGGED_IN" in raw):
-        return f"读取账号登录已失效：请在 Link Brain 设置页重新扫码登录。{tail}"
+        return f"读取账号登录已失效：请在 Light Web Archive 设置页重新扫码登录。{tail}"
     if code == "XHS_RATE_LIMITED":
         return f"小红书说访问太频繁（限频，不是掉登录），读取组件已自动冷却，到点再试。{tail}"
     return f"读取账号受限（验证 / 风控），自动访问已暂停；不是掉登录，按设置页的验证提示处理即可。{tail}"
@@ -409,7 +409,7 @@ def tool_error(tool: str, joined: str) -> AdapterError:
         return AdapterError("抓这篇时浏览器页签闪断了一下（下次同步会自动补抓）")
     if looks_service_down(joined):
         err = ServiceDownError(
-            f"读取服务暂不可用：请在 Link Brain 设置页检查状态，或运行 link-brain login。MCP {tool} 说「{joined}」")
+            f"读取服务暂不可用：请在 Light Web Archive 设置页检查状态，或运行 link-brain login。MCP {tool} 说「{joined}」")
         err.code = "DISCONNECTED"
         return err
     return AdapterError(f"MCP {tool} 报错: {joined}")
@@ -524,7 +524,7 @@ def _call_tool(tool: str, arguments: dict[str, Any], *, endpoint: str | None = N
             if exc.code == "BUSY":   # 1213 复核：读取服务正忙 = 占用（退出 6），不是服务故障、不重试
                 raise accounts.AccountBusyError({"owner": "读取服务", "detail": str(exc)}) from exc
             err = (AccountBlockedError if exc.needs_human else ServiceDownError)(
-                f"{exc}：{accounts.SOLUTIONS.get(exc.code, ('', '', '请打开 Link Brain 设置页查看', ''))[2]}")
+                f"{exc}：{accounts.SOLUTIONS.get(exc.code, ('', '', '请打开 Light Web Archive 设置页查看', ''))[2]}")
             err.code = exc.code
             raise err from exc
     else:
@@ -535,7 +535,7 @@ def _call_tool(tool: str, arguments: dict[str, Any], *, endpoint: str | None = N
             raise   # 1213 复核：占用就是占用（调用方退出 6），不改成 ServiceDown 让 _fetch_with_retry 重试
         except accounts.ReaderError as exc:
             err = (AccountBlockedError if exc.needs_human else ServiceDownError)(
-                f"{exc}：{accounts.SOLUTIONS.get(exc.code, ('', '', '请打开 Link Brain 设置页查看', ''))[2]}")
+                f"{exc}：{accounts.SOLUTIONS.get(exc.code, ('', '', '请打开 Light Web Archive 设置页查看', ''))[2]}")
             err.code = exc.code
             raise err from exc
     try:
@@ -564,7 +564,7 @@ def _call_tool(tool: str, arguments: dict[str, Any], *, endpoint: str | None = N
             raise _blocked_error(blocked_message(text), text) from exc
         if looks_service_down(text) or isinstance(exc, (OSError, ConnectionError)):
             err = ServiceDownError(
-                f"读取服务未连接：请在 Link Brain 设置页点击登录，或运行 link-brain login。详情：{text[:300]}"
+                f"读取服务未连接：请在 Light Web Archive 设置页点击登录，或运行 link-brain login。详情：{text[:300]}"
             )
             err.code = "DISCONNECTED"
             raise err from exc

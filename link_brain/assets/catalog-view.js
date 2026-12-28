@@ -4539,7 +4539,7 @@ function paintSync() {
     if (bareErr(s)) return '读取服务连接中断了一下，下次同步自动补';
     if (/inspected target navigated or closed|target closed|execution context was destroyed/i.test(s))
       return '抓单篇时浏览器页签闪断了一下，下次同步自动补抓';
-    return s.replace(/请在 Link Brain 设置页检查状态，或运行 link-brain login。?\s*/g, '')
+    return s.replace(/请在 (?:Light Web Archive|Link Brain) 设置页检查状态，或运行 link-brain login。?\s*/g, '')
       .replace(/MCP\s+\w+\s+说「([\s\S]*?)」/g, '$1').trim();
   };
   const partial = st.message === '部分收藏未同步成功';

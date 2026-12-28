@@ -719,7 +719,7 @@ const mobile = !!(app.isMobile || (hasDoc && document.body && document.body.clas
 let starBusy = false, starTold = false, starHintTimer = null;
 function starOffText() {
   if (mobile) return '手机上只能看，收藏请在电脑上点';
-  if (typeof provider()?.starNote !== 'function') return '收藏要先启用 Link Brain Actions 插件（设置 → 第三方插件）';
+  if (typeof provider()?.starNote !== 'function') return '收藏要先启用 Light Web Archive 插件（设置 → 第三方插件）';
   return '';
 }
 function renderStar() {

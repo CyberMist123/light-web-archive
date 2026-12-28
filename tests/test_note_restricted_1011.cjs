@@ -88,7 +88,7 @@ async function noteActions() {
   // 插件太旧（没有 openNoteVerify）：说一句，不抛
   delete plugin.openNoteVerify;
   click(act); await tick(5);
-  assert.ok(notices.at(-1).includes('更新 Link Brain Actions'));
+  assert.ok(notices.at(-1).includes('更新 Light Web Archive'));
   inst.detach();
   console.log('PASS note page: 打开验证 → openNoteVerify(data-lb-item), single window at a time, Enter works, old plugin says update');
 }

@@ -83,7 +83,7 @@ def register_script(exe: str, args: list[str], workdir: str) -> str:
         "-ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1);"
         "$p=New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Limited;"
         f"Register-ScheduledTask -TaskName {name} -Action $a -Trigger @($t1,$t2) -Settings $s -Principal $p "
-        f"-Description {_q('LWA MCP 远程服务（搜索 / 阅读 / 主题 / 暗号 / 问收藏，只监听 127.0.0.1）。在 Obsidian → Link Brain 设置 → 远程 MCP 里停用会删掉本任务。')} -Force | Out-Null;"
+        f"-Description {_q('LWA MCP 远程服务（搜索 / 阅读 / 主题 / 暗号 / 问收藏，只监听 127.0.0.1）。在 Obsidian → Light Web Archive 设置 → 远程 MCP 里停用会删掉本任务。')} -Force | Out-Null;"
         f"Start-ScheduledTask -TaskName {name};'ok'"
     )
 

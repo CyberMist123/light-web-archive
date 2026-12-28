@@ -570,7 +570,7 @@ def nightly_install_script(exe: str, args: list[str], workdir: str, hh: int, mm:
         f"-ExecutionTimeLimit (New-TimeSpan -Hours {int(limit_hours)}) -MultipleInstances IgnoreNew;"
         "$p=New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Limited;"
         f"Register-ScheduledTask -TaskName {name} -Action $a -Trigger $t -Settings $s -Principal $p "
-        f"-Description {_psq('Link Brain 每晚同步收藏并补处理（python -m link_brain nightly）。日志在 ~/.link-brain/nightly.log；在 Link Brain 设置里关闭定时同步会停用或删除本任务。')} "
+        f"-Description {_psq('Light Web Archive 每晚同步收藏并补处理（python -m link_brain nightly）。日志在 ~/.link-brain/nightly.log；在 Light Web Archive 设置里关闭定时同步会停用或删除本任务。')} "
         "-Force | Out-Null;'ok'"
     )
 
@@ -779,7 +779,7 @@ def install_bili(at: str | None = None, vault: str | None = None, *, platform: s
         "-ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew;"
         "$p=New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Limited;"
         f"Register-ScheduledTask -TaskName {qname} -Action $a -Trigger $t -Settings $s -Principal $p "
-        f"-Description {_psq('Link Brain 定时同步 B 站收藏（python -m link_brain bilibili sync --from-settings）。可在设置页随时切回手动或改时间。')} "
+        f"-Description {_psq('Light Web Archive 定时同步 B 站收藏（python -m link_brain bilibili sync --from-settings）。可在设置页随时切回手动或改时间。')} "
         "-Force | Out-Null;'ok'"
     )
     ok, out = _ps(script)

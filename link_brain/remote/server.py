@@ -62,7 +62,7 @@ SCOPE = "read"
 
 log = logging.getLogger("link_brain.remote")
 
-INSTRUCTIONS = ("这是用户本机 LWA（Link Brain）网页收藏库的入口。先用 search 找（关键词或一句话），再用 read(id) 读机读版全文；"
+INSTRUCTIONS = ("这是用户本机 LWA（Light Web Archive）网页收藏库的入口。先用 search 找（关键词或一句话），再用 read(id) 读机读版全文；"
                 "用户说「暗号 / 选集 xxx」「最新的暗号」「暗号 345」用 selections；星标主题用 topics；最近收了什么用 recent；"
                 "files 浏览用户开放的 Obsidian 文件夹。用户问「我收藏里关于 X 有什么 / 收了几个」先看 index（用户自己写的索引树，"
                 "带篇数）；要给一个主题做汇总，先用 guide 取方法。"
@@ -394,7 +394,7 @@ class RemoteApp:
         if path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
             return await self._send(send, 200, {"resource": origin + "/mcp", "authorization_servers": [origin],
                                                 "scopes_supported": list(store_mod.SCOPES), "bearer_methods_supported": ["header"],
-                                                "resource_name": "LWA 收藏库（Link Brain）"})
+                                                "resource_name": "LWA 收藏库（Light Web Archive）"})
         if path in ("/.well-known/oauth-authorization-server", "/.well-known/oauth-authorization-server/mcp"):
             return await self._send(send, 200, {
                 "issuer": origin, "authorization_endpoint": origin + "/oauth/authorize",
@@ -493,12 +493,12 @@ class RemoteApp:
                 f"<h2>能看到的内容</h2><ul>{shown}</ul>"
                 f"<h2>将授予的权限</h2><ul>{perms}</ul>"
                 "<p class=\"muted\">不能改动或删除收藏本身，也读不到 .obsidian、插件设置、密钥、数据库和日志。"
-                "随时可以在 Obsidian → Link Brain 设置 → 远程 MCP →「已连接的客户端」里单独吊销它。</p>"
+                "随时可以在 Obsidian → Light Web Archive 设置 → 远程 MCP →「已连接的客户端」里单独吊销它。</p>"
                 f"<p class=\"muted\">授权后会跳回：<code>{html.escape(req['redirect_host'])}</code></p>{err}"
                 "<form method=\"post\" action=\"/oauth/approve\">"
                 f"<input type=\"hidden\" name=\"request_id\" value=\"{html.escape(req_id)}\">"
                 f"{options}"
-                "<label><b>输入远程 MCP 口令</b><br><span class=\"muted\">就是 Obsidian → Link Brain 设置 → 远程 MCP →「口令」里设的那个；"
+                "<label><b>输入远程 MCP 口令</b><br><span class=\"muted\">就是 Obsidian → Light Web Archive 设置 → 远程 MCP →「口令」里设的那个；"
                 "在那里点「复制口令」再粘贴到这里。连续输错 5 次会锁 15 分钟。</span><br>"
                 "<input type=\"password\" name=\"passphrase\" required autocomplete=\"current-password\" autofocus></label>"
                 "<br><button type=\"submit\">允许连接</button></form>")
@@ -524,7 +524,7 @@ class RemoteApp:
             return await bounce("invalid_request", "PKCE S256 required")
         if not self.store.passphrase_set():
             return await self._send_page(send, 400, "还没设口令",
-                                         "<p>远程 MCP 还没设口令。到 Obsidian → Link Brain 设置 → 远程 MCP →「口令」点「随机生成」（或自己设一个），再回到客户端重新连接。</p>")
+                                         "<p>远程 MCP 还没设口令。到 Obsidian → Light Web Archive 设置 → 远程 MCP →「口令」点「随机生成」（或自己设一个），再回到客户端重新连接。</p>")
         self._gc()
         req_id = secrets.token_urlsafe(24)
         parts = urlsplit(redirect_uri)

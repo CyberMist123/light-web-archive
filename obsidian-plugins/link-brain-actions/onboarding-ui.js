@@ -135,7 +135,7 @@ module.exports = function (obsidian, plugin) {
         try { plugin.openSetupPage?.(); } catch (e) { console.error('[lb] 设置页没打开', e); }
         const onTab = !!(plugin.app?.setting?.activeTab && plugin.app.setting.activeTab === plugin.settingTab);
         if (!onTab) {
-          plugin.notify('Link Brain 正在自动安装（后端、认字、读取组件，几百 MB）：进度在设置页「懒人安装」，上面的选项随时能改。', { ms: 12000,
+          plugin.notify('Light Web Archive 正在自动安装（后端、认字、读取组件，几百 MB）：进度在设置页「懒人安装」，上面的选项随时能改。', { ms: 12000,
             actions: [{ label: '看进度', run: () => plugin.openSetupPage?.() }] });
         }
         const got = await gotP;

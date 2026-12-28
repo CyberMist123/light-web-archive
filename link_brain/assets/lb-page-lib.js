@@ -219,11 +219,11 @@ function lbPageLib(dv, app, role) {
       try { if (typeof p.busyText === 'function') msg = p.busyText(); } catch {}
       throw new Error(msg || `插件正在跑「${p.running || '导入'}」，等它完成再点`);
     }
-    if (!app.plugins?.enablePlugin) throw new Error('请在第三方插件中启用 Link Brain Actions');
+    if (!app.plugins?.enablePlugin) throw new Error('请在第三方插件中启用 Light Web Archive');
     if (p) await app.plugins.disablePlugin(PID);
     await app.plugins.enablePlugin(PID);
     p = provider();
-    if (typeof p?.[method] !== 'function') throw new Error('插件未加载，请在第三方插件中启用 Link Brain Actions');
+    if (typeof p?.[method] !== 'function') throw new Error('插件未加载，请在第三方插件中启用 Light Web Archive');
     return p;
   }
 
@@ -678,8 +678,8 @@ function lbPageLib(dv, app, role) {
     const p = provider();
     if (typeof p?.[method] === 'function') return p;
     if (mobile) say(MOBILE_ONLY_TEXT, { kind: 'info' });
-    else if (!p) say('请在「设置 → 第三方插件」里启用 Link Brain Actions', { kind: 'error' });
-    else say('插件版本对不上：在「第三方插件」里重新加载 Link Brain Actions', { kind: 'error' });
+    else if (!p) say('请在「设置 → 第三方插件」里启用 Light Web Archive', { kind: 'error' });
+    else say('插件版本对不上：在「第三方插件」里重新加载 Light Web Archive', { kind: 'error' });
     return null;
   }
   // 手机上往页首插一次浅色小字（各页可传自己的话）；电脑上什么都不做
@@ -957,7 +957,7 @@ ${engrSel}::after{content:attr(data-text);position:absolute;left:0;top:0;color:t
     const target = toVaultPath(rebaseArchivePath(rel), opts.rawPath);
     const p = provider();
     if (p && typeof p.openAgentView === 'function') return p.openAgentView(target, opts);
-    say('需要启用 Link Brain 插件才能查看机读版', { kind: 'warn' });
+    say('需要启用 Light Web Archive 插件才能查看机读版', { kind: 'warn' });
     return false;
   }
   function openNote(rel, { newTab = false, useOtherPane = false, openState, onLeave, rawPath = false } = {}) {

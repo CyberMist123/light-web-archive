@@ -128,7 +128,7 @@ def _core() -> dict[str, Any]:
                      f"内存：一个后端 Python 进程载入模块和分词词典后实测约 {RAM_MEASURED['core']} MB"}
     if not py_ok:
         row = _row("core", "failed", f"Python 版本 {sys.version.split()[0]} 太旧，要 3.11 以上", fix="manual",
-                   hint="到 Link Brain 设置页顶部点「一键装好」重装后端（自带 Python 3.12，不用另装）")
+                   hint="到 Light Web Archive 设置页顶部点「一键装好」重装后端（自带 Python 3.12，不用另装）")
     elif missing:
         row = _row("core", "partial", f"缺 Python 依赖：{', '.join(missing)}", fix="auto", hint="点「安装」用 pip 补装")
     else:
@@ -402,7 +402,7 @@ def check(ids: list[str] | None = None) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 # 1102 托管模式：插件「一键装好」把 uv 放在 ~/.link-brain/bin/，后端环境是 uv 建的 venv（没有 pip）——补装依赖用它。
-MANAGED_UV_HINT = "后端环境里没有 pip，也没找到 ~/.link-brain/bin 下的 uv：到 Link Brain 设置页顶部点「一键装好」装后端（会一起装上 uv），或在终端里 pip install 这几个包"
+MANAGED_UV_HINT = "后端环境里没有 pip，也没找到 ~/.link-brain/bin 下的 uv：到 Light Web Archive 设置页顶部点「一键装好」装后端（会一起装上 uv），或在终端里 pip install 这几个包"
 # pip / uv 输出里认失败原因（CONVENTIONS §2：装不上的包 = PERMANENT，网络 = TRANSIENT）
 _BAD_PACKAGE_MARKS = ("Failed building wheel", "No matching distribution", "requires a different Python",
                       "No solution found", "has no wheels with a matching")

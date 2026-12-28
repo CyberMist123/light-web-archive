@@ -212,7 +212,7 @@ function backendArgv(backend, args) {
 }
 function backendMissingText(backend) {
   const cmd = (backend && backend.command) || BACKEND_DEFAULT;
-  return `没找到后端程序（${cmd}）：到 Link Brain 设置页顶部点「一键装好」自动安装（没有 Python 也行）；或在终端运行 \`${BACKEND_INSTALL}\` 后重启 Obsidian。`;
+  return `没找到后端程序（${cmd}）：到 Light Web Archive 设置页顶部点「一键装好」自动安装（没有 Python 也行）；或在终端运行 \`${BACKEND_INSTALL}\` 后重启 Obsidian。`;
 }
 // 1104（虚拟机实测）：第一次点登录要等 1–2 分钟才出窗口——读取组件先下载内置浏览器（约 150 MB，只一次），再用新的浏览器配置打开登录页。
 // 说清楚在等什么，别让人以为卡住了
@@ -223,7 +223,7 @@ const AFTER_LOGIN_SYNC_HINT = '已登录。需要时点「立即同步」收新�
 const COMMENT_FILL_BUDGET_MIN = 40;
 const BACKEND_INSTALLING_TEXT = '正在安装后端程序，装好就能用（进度在设置页「懒人安装」和底部状态栏）。';
 // 仓库模式找不到 Python（PATH 里没有、或只有 Windows 商店的别名桩）的那一句（runPy 起不来也是它）
-const PYTHON_MISSING_TEXT = '找不到 Python。到 Link Brain 设置页顶部点「一键装好」自动安装后端（没有 Python 也行），或按 README 安装 Python 3.11+ 与 link_brain，再重启 Obsidian。';
+const PYTHON_MISSING_TEXT = '找不到 Python。到 Light Web Archive 设置页顶部点「一键装好」自动安装后端（没有 Python 也行），或按 README 安装 Python 3.11+ 与 link_brain，再重启 Obsidian。';
 // 定时同步管哪个计划任务：两份 `sync-schedule` 读到的状态（freq='none' = 没这个任务）→ 任务名；都没有 = null（「开启」时自己注册）。
 function pickSyncTask(nightly, legacy) {
   const exists = s => !!s && s.freq && s.freq !== "none";
@@ -1182,8 +1182,8 @@ class LinkBrainActions extends Plugin {
 
     // 1026 作者（录屏 00:26）：日常入口留在手边、维护命令别挤——侧边两个图标换成日常的「目录」「导入网址」，
     // 重建目录 / 投喂文件 / 剪贴板这些统一叫「维护：…」，命令面板里照样能搜到
-    this.addRibbonIcon("library", "Link Brain：打开收藏目录", () => this.openLibraryPage('catalog'));
-    this.addRibbonIcon("download", "Link Brain：导入网址（可批量）", () => this.openImportModal());
+    this.addRibbonIcon("library", "Light Web Archive：打开收藏目录", () => this.openLibraryPage('catalog'));
+    this.addRibbonIcon("download", "Light Web Archive：导入网址（可批量）", () => this.openImportModal());
     // 体验预算「插件对 Obsidian 启动的拖慢 ≤ 0.5 秒」的量法（CONVENTIONS §5.8）
     this.onloadMs = Date.now() - started;
     try { console.debug(`[lb] plugin onload ${this.onloadMs}ms`); } catch {}

@@ -1310,7 +1310,7 @@ const histBtn = tools.createEl('button', { cls: 'lbchat-hist', attr: { 'aria-lab
 histBtn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l3.5 2"/></svg>';
 histBtn.onclick = e => { e?.stopPropagation?.(); toggleHistory(histBtn); };
 // A11：页顶一行只读说明
-if (readOnly) wrap.createEl('div', { cls: 'lbchat-ro', text: LB.mobile ? '手机上可以看历史问答；提问、导出、来源窗格要在电脑上用' : 'Link Brain Actions 插件没启用，这页只能看' });
+if (readOnly) wrap.createEl('div', { cls: 'lbchat-ro', text: LB.mobile ? '手机上可以看历史问答；提问、导出、来源窗格要在电脑上用' : 'Light Web Archive 插件没启用，这页只能看' });
 const composer = wrap.createEl('form', { cls: 'lbchat-composer' });
 // 0926 Owner：输入框照 Codex 的样子——左「+」、灰字提示（设置里可改）、右边模型下拉 + 麦克风 + 圆形发送。
 const cfg = () => provider()?.settings || {};

@@ -291,7 +291,7 @@ async function mobileAndPages() {
   A = dataviewBlock({ dom, app: made.app, code: LIB + `globalThis.__LB = lbPageLib(dv, app, 'catalog');` });
   await A.run(); LB = globalThis.__LB;
   assert.equal(LB.need('starNote'), null);
-  assert.match(A.notices.at(-1), /启用 Link Brain Actions/);
+  assert.match(A.notices.at(-1), /启用 Light Web Archive/);
   LB.mobileNote(top); assert.equal(top.querySelectorAll('.lb-mobile-note').length, 1, '电脑上 mobileNote 什么都不做');
   made.app.plugins.plugins['link-brain-actions'] = { settings: {} };
   assert.equal(LB.need('starNote'), null); assert.match(A.notices.at(-1), /版本对不上/);

@@ -60,7 +60,7 @@ function unknownPageBlocks(text) {
   }
   return out;
 }
-const PLUGIN_OUTDATED_TEXT = 'Link Brain 插件比后台程序旧，有些页面块它还不认识——不是笔记坏了，别点恢复。更新插件后就能正常显示。';
+const PLUGIN_OUTDATED_TEXT = 'Light Web Archive 插件比后台程序旧，有些页面块它还不认识——不是笔记坏了，别点恢复。更新插件后就能正常显示。';
 
 // 与 restore.diagnose 同顺序、同口径；空数组 = 没坏。块外手写不算坏（F1-c 处理）。
 function noteDamage(text) {

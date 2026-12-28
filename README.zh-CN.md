@@ -1,4 +1,4 @@
-# Link Brain
+# Light Web Archive
 
 [English](README.md)
 
@@ -13,7 +13,7 @@
 ## 安装插件
 
 1. 建议先用 Obsidian 新建空库。解压 ZIP，把含有 main.js 的 link-brain-actions 文件夹放进库内的 .obsidian/plugins/（没有 plugins 就新建）。
-2. 重启 Obsidian，在设置 → 第三方插件中启用 Link Brain Actions。首次启用会联网下载并运行 uv、Python 和本地后端，安装到用户目录下的 .link-brain。需要访问 GitHub 和 Python 软件包源，下载量可达数百 MB。
+2. 重启 Obsidian，在设置 → 第三方插件中启用 Light Web Archive（0.2.6 下载版仍显示为 Link Brain Actions）。首次启用会联网下载并运行 uv、Python 和本地后端，安装到用户目录下的 .link-brain。需要访问 GitHub 和 Python 软件包源，下载量可达数百 MB。
 3. 在插件设置查看安装进度，确认选项后点「继续安装」，按提示下载读取组件。登录后点「立即同步」。已有配置时请先核对收藏位置，保留原配置与笔记。
 
 预览版仍有测试失败，建议先用少量样本试用，避免批量删除。以下源码安装仅供开发调试。
@@ -23,7 +23,7 @@
 把下面这段复制给能在你电脑上执行命令的 AI。只想试用的话，直接用默认的新库。
 
 ```text
-请帮我在 Windows 上安装 Link Brain。
+请帮我在 Windows 上安装 Light Web Archive。
 仓库 https://github.com/CyberMist123/light-web-archive
 先读 main 分支的 docs/WINDOWS-BETA-CHECKLIST.md 和 scripts/install-windows.ps1。
 请检查 Obsidian、Git、uv、Go 1.24+。缺系统工具时先告诉我，别自行改安全设置。
@@ -40,7 +40,7 @@ git clone --depth 1 --branch main https://github.com/CyberMist123/light-web-arch
 if ($LASTEXITCODE -eq 0) { .\LinkBrain\scripts\install-windows.ps1 }
 ```
 
-看到 **Installed** 后，在 Obsidian 选择「打开文件夹作为仓库」，打开脚本打印的 `LinkBrain\vault`。进入「设置 → 第三方插件」，启用 **Link Brain Actions**。在插件设置中登录，再点「立即同步」。基础归档和搜索不需要 AI 密钥。
+看到 **Installed** 后，在 Obsidian 选择「打开文件夹作为仓库」，打开脚本打印的 `LinkBrain\vault`。进入「设置 → 第三方插件」，启用 **Light Web Archive**。在插件设置中登录，再点「立即同步」。基础归档和搜索不需要 AI 密钥。
 
 [安装到现有库、检查结果和排障](docs/WINDOWS-BETA-CHECKLIST.md) · [查看安装脚本](scripts/install-windows.ps1)
 
@@ -328,7 +328,7 @@ link-brain nightly                     # 一整套夜跑（同步 → 附件 →
 **必需**
 - Python 3.11+，以及 `pip install -e ".[full]"` 自动装上的：`mcp`、`httpx`、`pyyaml`、`pillow`、`pypinyin`、`jieba`、`rapidocr` + `onnxruntime`（本地 OCR）、`rapidfuzz`、`numpy`（向量检索；缺了自动退回关键词）、`pypdfium2` + `python-docx`（附件转 Markdown）、`websockets`（本机语音转写）
 - [Obsidian](https://obsidian.md)
-- 本仓库自带插件 **Link Brain Actions**（`obsidian-plugins/link-brain-actions`，仅桌面端）
+- 本仓库自带插件 **Light Web Archive**（`obsidian-plugins/link-brain-actions`，仅桌面端）
 - **link-brain-reader** 读取组件：所有要登录的操作都经过它。由 [xiaohongshu-mcp](https://github.com/xpzouying/xiaohongshu-mcp) 打补丁编译而来，源码安装脚本会用 Go 1.24+ 和 Git 编译，步骤见 [`reader/README.md`](reader/README.md)
 
 **可选**

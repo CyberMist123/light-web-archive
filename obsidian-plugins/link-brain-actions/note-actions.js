@@ -169,7 +169,7 @@ class NoteActions {
     const leaf = this.leafOf(el);
     const id = el.closest?.('.lb-note')?.getAttribute?.('data-lb-item') || this.itemIdOf(leaf && leaf.view && leaf.view.file);
     if (!id) { this.notify('没找到这篇笔记'); return null; }
-    if (typeof this.plugin.openNoteVerify !== 'function') { this.notify('「打开验证」要更新 Link Brain Actions 插件'); return null; }
+    if (typeof this.plugin.openNoteVerify !== 'function') { this.notify('「打开验证」要更新 Light Web Archive 插件'); return null; }
     if (this.verifying) { this.notify('验证窗口已经开着：过完验证、关掉窗口后这里会告诉你结果'); return null; }
     this.verifying = true;
     try { return await this.plugin.openNoteVerify(id); }

@@ -200,7 +200,7 @@ async function modalTests() {
   const dom = makeDom(), notices = [];
   const obsidian = fakeObsidian(dom, notices);
   const factory = require(path.join(ROOT, PLUGIN_DIR, 'problems-ui.js'));
-  const { plugin, calls, fixes, workspace } = makeProblemsPlugin(dom, { list: LIST, export: { ok: true, text: '# Link Brain 诊断信息（已脱敏）\n- 插件版本：0.4.2' } });
+  const { plugin, calls, fixes, workspace } = makeProblemsPlugin(dom, { list: LIST, export: { ok: true, text: '# Light Web Archive 诊断信息（已脱敏）\n- 插件版本：0.4.2' } });
   const ui = factory(obsidian, plugin);
   const m = ui.open(); await m.opened;
   const c = m.contentEl;
@@ -235,7 +235,7 @@ async function modalTests() {
   const m2 = ui.open(); await m2.opened;
   await m2.contentEl.querySelector('.lb-problems-copy').onclick();
   assert.deepEqual(calls.at(-1), ['problems', 'export', '--plugin-version', '0.4.2'], '带上 manifest.version');
-  assert.ok(clip.text.startsWith('# Link Brain 诊断信息'));
+  assert.ok(clip.text.startsWith('# Light Web Archive 诊断信息'));
   assert.equal(notices.at(-1), '已复制诊断信息（已去掉密钥和本机路径）');
   clip.fail = 'Document is not focused';
   await m2.contentEl.querySelector('.lb-problems-copy').onclick();

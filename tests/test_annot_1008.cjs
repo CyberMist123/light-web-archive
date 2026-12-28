@@ -160,7 +160,7 @@ async function open({ annotations = [{ id: 'a1', ts: '2026-09-01T00:00:00Z', tex
   }
   {
     const { box } = await open({ plugin: { settings: {} } });
-    assert.ok(box.querySelector('.lba-star').getAttribute('title').includes('启用 Link Brain Actions'), '电脑上插件没开：说怎么开');
+    assert.ok(box.querySelector('.lba-star').getAttribute('title').includes('启用 Light Web Archive'), '电脑上插件没开：说怎么开');
   }
 
   // ── 样式块：触屏常显、钉住紧凑（N15） ──
