@@ -48,6 +48,7 @@ function fakeMeta(text) {
 function fakeWikiPlugin() {
   let n = 0;
   const P = {
+    settings: {features: {personalWiki:true}},
     calls: [],
     V: null,
     pathOf(id) {

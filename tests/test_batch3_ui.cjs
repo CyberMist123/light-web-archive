@@ -210,11 +210,14 @@ async function pluginCancelTests() {
   const Plugin = loadPlugin(spawn);
   const p = new Plugin(); p.repoRoot = process.cwd(); const killed = []; p.killTree = async pid => { killed.push(pid); return [pid]; };
   // 兜底超时跟着后端模型超时走（验收④：旧版写死 150 秒，比后端 180 秒还短）
-  p.settings = { textAI: { timeoutSec: 180 } };
+  p.settings = Plugin.mergeSettings({ textAI: { timeoutSec: 180 } });
   assert.equal(p.answerBackstopMs(), 420000);
-  p.settings = { textAI: {} };
+  p.settings = Plugin.mergeSettings(null);
   assert.equal(p.answerBackstopMs(), 420000, '没填 timeoutSec 按后端默认 180');
-  p.settings = { textAI: { timeoutSec: 30 } };
+  p.settings = Plugin.mergeSettings({ textAI: { timeoutSec: 30 } });
+  assert.equal(p.settings.textOptions.ask.timeoutSec, 30);
+  assert.equal(p.settings.textAI, undefined);
+  p.settings = Plugin.mergeSettings(JSON.parse(JSON.stringify(p.settings)));
   assert.equal(p.answerBackstopMs(), 120000);
   const phases = [];
   const a = p.answerArchive({ question: '慢', onPhase: t => phases.push(t) });

@@ -63,11 +63,19 @@ assert.equal(Plugin.serializeCats(cats),'美食: 家常菜, ai食谱\n吃的: �
   await assert.rejects(p2.answerArchive({question:'x'}),/没内容/);
   await assert.rejects(p2.answerArchive({question:'  '}),/问题是空的/);
   // 设置默认值合到位（未存过 data 时用内置默认）
-  const p3=new Plugin();p3.app={vault:{adapter:{getBasePath:()=>'/repo/vault'}},workspace:{onLayoutReady:()=>{}}};p3.loadData=async()=>null;
+  const p3=new Plugin();p3.app={vault:{adapter:{getBasePath:()=>'/repo/vault'}},workspace:{onLayoutReady:()=>{}}};let saved=null;
+  p3.loadData=async()=>saved;
+  p3.saveData=async data=>{saved=JSON.parse(JSON.stringify(data));};
   p3.addSettingTab=()=>{};p3.addCommand=()=>{};p3.addRibbonIcon=()=>{};
   p3.addStatusBarItem=()=>({setText(){}});p3.readSyncFiles=async()=>({});
   await p3.onload();
-  assert.equal(p3.settings.textAI.mode,'http');assert.equal(p3.settings.asrAI.mode,'capswriter');assert.equal(p3.settings.summaryAI.mode,'inherit');assert.equal(p3.settings.retrieval.topK,8);
+  assert.deepEqual(saved.models, []);
+  for (const key of ['ask','summary','classify']) {
+    assert.deepEqual(saved.modelRoutes[key], {enabled:false, order:[]});
+  }
+  assert.ok(!('textAI' in saved) && !('summaryAI' in saved));
+  assert.equal(p3.settings.asrAI.mode,'capswriter');
+  assert.equal(p3.settings.retrieval.topK,8);
   assert.ok(p3.settings.prompts.answer.length>10);
   console.log('PASS: fuzzy/pinyin/tag search, URL cleaning, deduplication, import results and rebuild, answerArchive, settings defaults');
 })().catch(e=>{console.error(e);process.exitCode=1;});

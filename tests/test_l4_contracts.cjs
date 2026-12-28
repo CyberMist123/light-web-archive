@@ -37,8 +37,14 @@ plugin.running = null; plugin.externalSync = { state: 'running', updated_at: new
 plugin.runningProgress = ''; plugin.taskChanged(); assert.match(plugin.taskStatusEl.textContent, /夜跑同步.*3\/7/);
 plugin.externalSync.updated_at = '2000-01-01'; plugin.taskChanged(); assert.equal(plugin.taskStatusEl.hidden, true);
 off(); plugin.taskChanged(); assert.equal(called, 3);
-assert.equal(plugin.commandTable().length, 6);
-assert.ok(!plugin.commandTable().some(c => c.id.includes('wiki')));
+const commands = plugin.commandTable();
+const wikiCommands = commands.filter(c => c.id.includes('wiki'));
+assert.equal(commands.length - wikiCommands.length, 6);
+assert.equal(wikiCommands.length, 2);
+for (const on of [false, true, false]) {
+  plugin.settings.features = {personalWiki:on};
+  for (const cmd of wikiCommands) assert.equal(cmd.checkCallback(true), on, cmd.id);
+}
 assert.ok(plugin.commandTable().some(c => c.id === 'open-bili-pending'));
 assert.match(Plugin.resultMessage('同步', { code: 3 }).message, /只做了一部分/);
 assert.equal(Plugin.resultMessage('同步', { code: 0, json: { message: '已保存' } }).message, '已保存');
