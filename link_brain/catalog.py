@@ -1222,6 +1222,29 @@ def dump_cats_text() -> str:
     return "\n".join(f"{name}: {', '.join(kws)}" for name, kws in effective_big_cats())
 
 
+def refresh_existing_page_scripts(target_arc: Path) -> int:
+    """若目标归档目录里已有生成好的页面脚本，则用当前版本资产就地刷新（不新建原本不存在的脚本，保合成单测往返逐字节一致）。"""
+    if not target_arc.is_dir():
+        return 0
+
+    page_lib = _PAGE_LIB
+    bundles = {
+        CATALOG_SCRIPT_NAME: _CATALOG_SCRIPT,
+        STARRED_SCRIPT_NAME: _STARRED_SCRIPT,
+        CHAT_SCRIPT_NAME: _CHAT_SCRIPT,
+        WIKI_SCRIPT_NAME: _WIKI_SCRIPT,
+        "annotate-view.js": page_lib + "\n" + (_ASSETS / "annotate-view.js").read_text(encoding="utf-8"),
+        "trash-page.js": page_lib + "\n" + (_ASSETS / "trash-view.js").read_text(encoding="utf-8") + "\n",
+        "bili-pending-page.js": page_lib + "\n" + (_ASSETS / "bili-pending-view.js").read_text(encoding="utf-8") + "\n",
+    }
+    updated = 0
+    for name, content in bundles.items():
+        fp = target_arc / name
+        if fp.is_file() and _write_if_changed(fp, content):
+            updated += 1
+    return updated
+
+
 def run(args) -> int:
     if getattr(args, "print_cats", False):
         # 机器可读：设置页「载入当前大类」按钮读这份
@@ -1234,8 +1257,7 @@ def run(args) -> int:
         from .read import dump_json
         state = ensure_fresh(wait_s=0)
         if state == "clean":
-            from .archive_layout import _refresh_existing_page_scripts
-            _refresh_existing_page_scripts(storage.archive_root())
+            refresh_existing_page_scripts(storage.archive_root())
         dump_json({"ok": state != "failed", "code": "", "state": state,
                    "message": {"clean": "目录已是最新", "built": "目录已跟上", "busy": "目录正在别处重建"}.get(state, "目录没重建成")})
         return 0
