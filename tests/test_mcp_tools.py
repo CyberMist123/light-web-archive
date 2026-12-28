@@ -268,6 +268,21 @@ def test_selection_exact_name_beats_number(vault):
     assert [r["name"] for r in mt.resolve_selection_ref("2", rows)[0]] == ["2"]
 
 
+def test_same_millisecond_selections_keep_distinct_numbers(vault):
+    # New selections are prepended. Two writes may share the same millisecond.
+    _seed_selections(vault, 2)
+    rows = [
+        {"name": name, "ids": ["xhs-abc12345"], "created_at": "2026-12-20T12:00:00.000Z"}
+        for name in ("second", "first")
+    ]
+    path = vault / "_archive/selections.json"
+    rows.extend(storage.read_json(path)["selections"])
+    storage.write_json(path, {"selections": rows})
+    assert [(r["name"], r["no"]) for r in mt.numbered_selections()] == [
+        ("second", 4), ("first", 3), ("组2", 2), ("组1", 1),
+    ]
+
+
 def test_selections_save_list_get(vault):
     c = ctx(vault)
     _seed_selections(vault, 2)

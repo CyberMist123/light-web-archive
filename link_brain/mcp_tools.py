@@ -763,11 +763,11 @@ def _parse_time(s: Any) -> datetime:
 def numbered_selections() -> list[dict[str, Any]]:
     """所有暗号，带编号（按创建时间从 1 编起，最早的是 1），新的在前。"""
     from . import selections as smod
-    rows = smod.load()
-    ordered = sorted(rows, key=lambda r: _parse_time(r["created_at"]))
-    for i, r in enumerate(ordered, 1):
-        r["no"] = i
-    return sorted(ordered, key=lambda r: _parse_time(r["created_at"]), reverse=True)
+    # 新选集插在最前。同毫秒时保留文件顺序，编号与列表从同一次排序得出。
+    newest = sorted(smod.load(), key=lambda r: _parse_time(r["created_at"]), reverse=True)
+    for i, row in enumerate(reversed(newest), 1):
+        row["no"] = i
+    return newest
 
 
 _LATEST = {"latest", "最新", "最近", "最新的", "最近的", "上一个", "刚才", "刚存的", "last", "newest"}
