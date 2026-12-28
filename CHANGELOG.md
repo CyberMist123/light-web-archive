@@ -5,6 +5,8 @@
 
 ## 未发布
 
+当前开发分支中的新功能未随 0.2.7 发布。
+
 - **读取组件要一起升级**：夜跑和后台补评论要求新版读取组件（契约 v2：开浏览器前先记账、能按编号安全取消）。仓库里的补丁已更新到对应源码；发版顺序是先发 `reader-v0.3.0`、把地址和 sha256 填进 `reader_install.py`，再发 Python 包和插件，反过来新装用户的定时同步会被挡下。
 - 全屏看视频：一层新的控制条，能发弹幕、选集、收藏、小窗播放，悬停不弹提示气泡。按标签连播打开更快。
 - 导入完点「打开《…》→」不再弹英文「File already exists.」。
@@ -17,6 +19,10 @@
 - 读取组件第一个预编译件发布：GitHub Release `reader-v0.2.0`（Windows x64）。程序里内置了它的地址和 sha256，首次引导的「读取组件」可以一键下载安装，不用再装 Go 自己编译。`reader install` 只给 `--url` 或只给 `--sha256` 时不再拿内置的另一半凑。
 - 开源前 P1：一页 `docs/ARCHITECTURE.md`；读取组件预编译发布工作流（`reader-v*` 标签 → GitHub Release，Windows x64 zip + sha256，上游基线钉在 `reader/UPSTREAM`）；
   问题记录旁路并回后删不掉时放 `.merged` 标记，不再卡住压实；`docs/FORMAT.md` 补 `tombstones.jsonl` / `problems.pending/` / `eid`；版本号统一为 0.2.0 并新增本文件。
+
+## 0.2.7 · 2026-12-28
+
+- 仅将插件显示名由 Link Brain Actions 改为 Light Web Archive。插件 ID、设置目录、运行代码与样式均沿用 0.2.6，可直接更新。
 
 ## 0.2.0 — 2026-10-25
 

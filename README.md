@@ -1,8 +1,10 @@
 # Light Web Archive
 
-[中文完整指南](README.zh-CN.md) · [安装插件](README.zh-CN.md#安装插件) · [隐私与安全](README.zh-CN.md#隐私与安全) · [Download the Windows preview](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.6)
+[中文完整指南](README.zh-CN.md) · [安装插件](README.zh-CN.md#安装插件) · [隐私与安全](README.zh-CN.md#隐私与安全) · [Download the Windows preview](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.7)
 
 **Light Web Archive** archives your Xiaohongshu favorites in an Obsidian vault. Browse saved posts, images, videos and comments, search locally, or ask an optional AI provider a question and follow the citations back to your notes. Archiving and keyword search work without an AI key.
+
+Version 0.2.7 renames Link Brain Actions to Light Web Archive. Existing users can update in place. The plugin ID and settings folder are unchanged.
 
 ## Getting started
 
@@ -21,7 +23,7 @@ The desktop preview targets **Windows x64**. The interface is primarily in Chine
 
 ## 中文快速安装
 
-下载 [Windows 预览版 ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.6/link-brain-actions-0.2.6.zip)，把解压出的 `link-brain-actions` 文件夹放到测试库的 `.obsidian/plugins/`。重启 Obsidian，在第三方插件里启用。首次启动会联网安装本地后端，进度和后续操作见插件设置。请先用空库试用，避免批量删除。
+下载 [Windows 预览版 ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.7/link-brain-actions-0.2.7.zip)，把解压出的 `link-brain-actions` 文件夹放到测试库的 `.obsidian/plugins/`。重启 Obsidian，在第三方插件里启用。首次启动会联网安装本地后端，进度和后续操作见插件设置。请先用空库试用，避免批量删除。
 
 ## License
 

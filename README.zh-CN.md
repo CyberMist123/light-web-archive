@@ -8,7 +8,9 @@
 
 另有可选的 **B 站收藏**、**个人 Wiki**、**分类 wiki** 和 **目录编排**，默认关闭，在设置「03 目录与批注 → ＋ 其他功能」里打开。归档保存在本机，不配任何 AI key 也能归档、浏览、搜索。
 
-> **Windows x64 桌面预览版 · 0.2.6**　[下载插件 ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.6/link-brain-actions-0.2.6.zip) · [版本说明和已知问题](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.6)
+> **Windows x64 桌面预览版 · 0.2.7**　[下载插件 ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.7/link-brain-actions-0.2.7.zip) · [版本说明和已知问题](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.7)
+
+0.2.7 仅将 Link Brain Actions 更名为 Light Web Archive。已安装的用户可直接在第三方插件中更新，无需重装，设置目录不变。
 
 ## 安装插件
 
