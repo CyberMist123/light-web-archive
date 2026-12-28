@@ -15626,6 +15626,16 @@ var require_backend_install = __commonJS({
       }
       return { ok: true, exe, python: py, version };
     }
+    async function needsManagedUpgrade(backend, { home = homeDir(), runImpl = run, release = BACKEND_RELEASE } = {}) {
+      if (backend?.mode !== "managed" || !backend.dir || !insideManaged(home, backend.dir)) return false;
+      const probe = await runImpl(backend.exe, ["version"], { timeoutMs: 15e3 });
+      const current = versionText(probe.out);
+      if (probe.code !== 0 || !/^\d+\.\d+\.\d+$/.test(current)) return true;
+      const want = release.version.split(".").map(Number);
+      const have = current.split(".").map(Number);
+      const index = have.findIndex((n, i) => n !== want[i]);
+      return index !== -1 && have[index] < want[index];
+    }
     function versionText(out) {
       const last = String(out || "").trim().split("\n").pop() || "";
       try {
@@ -15888,6 +15898,7 @@ var require_backend_install = __commonJS({
       };
     }
     module2.exports = {
+      needsManagedUpgrade,
       takeInstallLock,
       killTree,
       withKiller,
@@ -18933,31 +18944,63 @@ var LinkBrainActions = class extends Plugin {
       console.error("[lb] agent-view.js 没挂上", e);
     }
     this.taskStatusEl.onclick = () => this.openSyncLog();
+    const raw = await this.loadData();
+    this.snapDisk(raw);
+    this.settings = mergeSettings(raw);
+    await this.locateCollection();
+    const start = () => this.finishDesktopLoad(started, raw);
+    if (this.backend?.mode === "managed" && raw?.routeVersion !== this.settings.routeVersion) {
+      this.app.workspace.onLayoutReady(() => {
+        this._readyPromise = this.startWithManagedBackend(start);
+      });
+      return;
+    }
+    this._readyPromise = start();
+    await this._readyPromise;
+  }
+  async startWithManagedBackend(start) {
+    if (this.unloading) return;
+    const bi = this.backendInstall();
+    if (await bi.needsManagedUpgrade(this.backend)) {
+      if (this.unloading) return;
+      const notice = this.notify("正在更新 Light Web Archive 托管后端…", { ms: 0 });
+      let result;
+      try {
+        result = await bi.ensureBackend(this, { upgrade: true });
+      } finally {
+        notice?.hide?.();
+      }
+      if (this.unloading) return;
+      if (!result.ok) {
+        this.notify("后端更新失败，旧配置已保留。" + result.message, {
+          kind: "error",
+          ms: 0,
+          actions: [{ label: "重试", run: () => this.startWithManagedBackend(start) }]
+        });
+        return;
+      }
+    }
+    if (!this.unloading) await start();
+  }
+  async finishDesktopLoad(started, raw) {
     const refreshTask = async () => {
-      const { raw, sum, fill } = await this.readSyncFiles();
-      this.externalSync = mergeSyncStatus(raw, sum);
+      const { raw: raw2, sum, fill } = await this.readSyncFiles();
+      this.externalSync = mergeSyncStatus(raw2, sum);
       this.commentFill = fill;
       this.taskChanged();
     };
-    this._readyPromise = (async () => {
-      const raw = await this.loadData();
-      this.snapDisk(raw);
-      this.settings = mergeSettings(raw);
-      this.watchSettingsFile();
-      if (this.syncSetupSelectionWithAI() || raw?.routeVersion !== this.settings.routeVersion) await this.saveSettings();
-      try {
-        if (this.declarePageFormats()) await this.saveSettings();
-      } catch (e) {
-        console.error("[lb] 页面块写法没告诉后端", e);
-      }
-      await this.locateCollection();
-      try {
-        if (await this.ensureFeatures()) await this.saveSettings();
-      } catch (e) {
-        console.error("[lb] 功能开关没定下来", e);
-      }
-    })();
-    await this._readyPromise;
+    this.watchSettingsFile();
+    if (this.syncSetupSelectionWithAI() || raw?.routeVersion !== this.settings.routeVersion) await this.saveSettings();
+    try {
+      if (this.declarePageFormats()) await this.saveSettings();
+    } catch (e) {
+      console.error("[lb] 页面块写法没告诉后端", e);
+    }
+    try {
+      if (await this.ensureFeatures()) await this.saveSettings();
+    } catch (e) {
+      console.error("[lb] 功能开关没定下来", e);
+    }
     const recordDir = () => {
       try {
         this.recordObsidianDir();

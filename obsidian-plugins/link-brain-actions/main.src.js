@@ -1020,26 +1020,54 @@ class LinkBrainActions extends Plugin {
       this.agentView.attach();
     } catch (e) { console.error('[lb] agent-view.js 没挂上', e); }
     this.taskStatusEl.onclick = () => this.openSyncLog();
+    const raw = await this.loadData();
+    this.snapDisk(raw);
+    this.settings = mergeSettings(raw);
+    await this.locateCollection();
+    // 旧后端只认识旧配置。联网升级放在窗口就绪后，切换成功才开始迁移。
+    const start = () => this.finishDesktopLoad(started, raw);
+    if (this.backend?.mode === 'managed' && raw?.routeVersion !== this.settings.routeVersion) {
+      this.app.workspace.onLayoutReady(() => {
+        this._readyPromise = this.startWithManagedBackend(start);
+      });
+      return;
+    }
+    this._readyPromise = start();
+    await this._readyPromise;
+  }
+
+  async startWithManagedBackend(start) {
+    if (this.unloading) return;
+    const bi = this.backendInstall();
+    if (await bi.needsManagedUpgrade(this.backend)) {
+      if (this.unloading) return;
+      const notice = this.notify('正在更新 Light Web Archive 托管后端…', {ms:0});
+      let result;
+      try {
+        result = await bi.ensureBackend(this, {upgrade:true});
+      } finally { notice?.hide?.(); }
+      if (this.unloading) return;
+      if (!result.ok) {
+        this.notify('后端更新失败，旧配置已保留。' + result.message, {
+          kind:'error', ms:0, actions:[{label:'重试', run:()=>this.startWithManagedBackend(start)}],
+        });
+        return;
+      }
+    }
+    if (!this.unloading) await start();
+  }
+
+  async finishDesktopLoad(started, raw) {
     const refreshTask = async () => {
       const { raw, sum, fill } = await this.readSyncFiles();
       this.externalSync = mergeSyncStatus(raw, sum);
       this.commentFill = fill;   // 1009：后台补评论的进度（comments-fill-status.json）
       this.taskChanged();
     };
-    this._readyPromise = (async () => {
-      const raw = await this.loadData();
-      this.snapDisk(raw);
-      this.settings = mergeSettings(raw);
-      this.watchSettingsFile();
-      if (this.syncSetupSelectionWithAI() || raw?.routeVersion !== this.settings.routeVersion) await this.saveSettings();
-      try { if (this.declarePageFormats()) await this.saveSettings(); } catch (e) { console.error('[lb] 页面块写法没告诉后端', e); }
-      // 收藏库位置 + 后端（第 5 批 B2）：收藏库可能被 junction 挂进别的库的子目录——先找库里哪层带归档目录（或首次引导选的子文件夹），
-      // 再解 junction 拿真路径；它的上一级是 LWA 仓库就照旧 python -m link_brain（作者本机），否则用设置里的后端命令。
-      await this.locateCollection();
-      // 1218：可选功能开关第一次落盘（按库里已有的东西认，之后以设置为准；后端读同一份）
-      try { if (await this.ensureFeatures()) await this.saveSettings(); } catch (e) { console.error('[lb] 功能开关没定下来', e); }
-    })();
-    await this._readyPromise;
+    this.watchSettingsFile();
+    if (this.syncSetupSelectionWithAI() || raw?.routeVersion !== this.settings.routeVersion) await this.saveSettings();
+    try { if (this.declarePageFormats()) await this.saveSettings(); } catch (e) { console.error('[lb] 页面块写法没告诉后端', e); }
+    try { if (await this.ensureFeatures()) await this.saveSettings(); } catch (e) { console.error('[lb] 功能开关没定下来', e); }
     // 1219：只有后台任务被拉起时才读它，等界面出来再记，不占启动时间
     const recordDir = () => { try { this.recordObsidianDir(); } catch (e) { console.error('[lb] 没记下插件所在的 Obsidian 目录', e); } };
     if (this.app.workspace?.onLayoutReady) this.app.workspace.onLayoutReady(recordDir); else recordDir();

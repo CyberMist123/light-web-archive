@@ -273,6 +273,18 @@ async function selfCheck(dir, { platform = process.platform, runImpl = run, env 
   }
   return { ok: true, exe, python: py, version };
 }
+// Only the venv created by this installer can be upgraded in place. Never downgrade a newer backend.
+async function needsManagedUpgrade(backend, { home = homeDir(), runImpl = run, release = BACKEND_RELEASE } = {}) {
+  if (backend?.mode !== 'managed' || !backend.dir || !insideManaged(home, backend.dir)) return false;
+  const probe = await runImpl(backend.exe, ['version'], { timeoutMs: 15000 });
+  const current = versionText(probe.out);
+  if (probe.code !== 0 || !/^\d+\.\d+\.\d+$/.test(current)) return true;
+  const want = release.version.split('.').map(Number);
+  const have = current.split('.').map(Number);
+  const index = have.findIndex((n, i) => n !== want[i]);
+  return index !== -1 && have[index] < want[index];
+}
+
 function versionText(out) {
   const last = String(out || '').trim().split('\n').pop() || '';
   try { const j = JSON.parse(last); if (j && j.version) return String(j.version); } catch {}
@@ -489,5 +501,5 @@ function managedInfo({ env = process.env, platform = process.platform, home = ho
     installed: fs.existsSync(venvBackend(dir, platform)), prev: typeof cfg[PREV_DIR_KEY] === 'string' && cfg[PREV_DIR_KEY] ? cfg[PREV_DIR_KEY] : '' };
 }
 
-module.exports = { takeInstallLock, killTree, withKiller, versionText, ensureBackend, rollbackBackend, managedInfo, download, extractUv, selfCheck, run, uvAsset, uvEnv, homeDir, managedDir, uvExe, venvPython, venvBackend,
+module.exports = { needsManagedUpgrade, takeInstallLock, killTree, withKiller, versionText, ensureBackend, rollbackBackend, managedInfo, download, extractUv, selfCheck, run, uvAsset, uvEnv, homeDir, managedDir, uvExe, venvPython, venvBackend,
   readConfig, writeConfig, fileUrl, uvInstallMeter, pythonLineText, UV_RELEASE, BACKEND_RELEASE, BACKEND_EXTRAS, PYTHON_VERSION, STAGES };

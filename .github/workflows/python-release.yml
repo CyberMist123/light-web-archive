@@ -83,6 +83,9 @@ jobs:
           node-version: "20"
 
       - name: 插件构建产物是最新的且 Node 单测全绿
+        # 同 test.yml 中的 Linux 单测，时间样例以悉尼本地时间为准。
+        env:
+          TZ: Australia/Sydney
         shell: bash
         run: |
           set -euo pipefail
