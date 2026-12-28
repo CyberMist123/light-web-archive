@@ -157,3 +157,17 @@ def test_convert_leaves_other_blocks_alone():
 def test_stray_lines_ignore_lb_page_annotate_block():
     human, _ = render.stray_human_lines("---\na: 1\n---\n" + NEW_ANNOT + "\n用户写的\n")
     assert human == ["用户写的"]
+
+
+def test_clean_catalog_refreshes_old_scripts_without_touching_notes(vault, monkeypatch):
+    from types import SimpleNamespace
+    catalog.build()
+    before = _pages(vault)
+    script = storage.archive_root() / catalog.CHAT_SCRIPT_NAME
+    script.write_text("old client", encoding="utf-8")
+    monkeypatch.setattr(catalog, "build", lambda *a, **kw: pytest.fail("no rebuild on upgrade"))
+    assert catalog.run(SimpleNamespace(if_dirty=True)) == 0
+    assert script.read_text(encoding="utf-8") == catalog._CHAT_SCRIPT
+    stamp = script.stat().st_mtime_ns
+    assert catalog.run(SimpleNamespace(if_dirty=True)) == 0
+    assert script.stat().st_mtime_ns == stamp and _pages(vault) == before

@@ -1230,9 +1230,12 @@ def run(args) -> int:
         dump_json({"text": dump_cats_text(), 'ok': True, 'code': '', 'message': '已载入当前分类'})
         return 0
     if getattr(args, "if_dirty", False):
-        # 1023：插件启动 / 打开目录页时调：没有待重建就秒回，不碰任何文件
+        # 旧库升级也要更新页面脚本，不重抓收藏、不改笔记。
         from .read import dump_json
         state = ensure_fresh(wait_s=0)
+        if state == "clean":
+            from .archive_layout import _refresh_existing_page_scripts
+            _refresh_existing_page_scripts(storage.archive_root())
         dump_json({"ok": state != "failed", "code": "", "state": state,
                    "message": {"clean": "目录已是最新", "built": "目录已跟上", "busy": "目录正在别处重建"}.get(state, "目录没重建成")})
         return 0
