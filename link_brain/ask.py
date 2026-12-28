@@ -305,19 +305,13 @@ def detect_intent(question: str) -> str:
 
 def call_text(instruction, input_text, settings):
     from .text_stream import call
-    from . import usage
+    from . import usage, providers
     with usage.tag('ask'):
-        cfg = settings.get("textAI") or {}
+        cfg = providers.raw_config("textAI", settings) if "modelRoutes" in settings else (settings.get("textAI") or {})
         result = call(instruction, input_text, cfg, _ON_DELTA.get())
-        if cfg.get("mode") == "http":
-            from . import ai_health
-            entry = settings.get("_askEntry", "")
-            if result.get("code") == "NEEDS_HUMAN.AUTH_FAILED":
-                ai_health.record("textAI", result, cfg={**cfg, "_askEntry": entry})
-            elif result.get("status") == "ok":
-                failed = ai_health.status().get("textAI")
-                if failed and failed.get("entry") == entry and failed.get("code") == "NEEDS_HUMAN.AUTH_FAILED":
-                    ai_health.clear("textAI")
+        from . import ai_health
+        ai_health.record_text("textAI", {**cfg, "_askEntry": settings.get("_askEntry") or cfg.get("name", "")},
+                              result, settings=settings)
         return result
 
 
@@ -481,6 +475,9 @@ def expand_model() -> tuple[str, dict[str, Any] | None]:
     from . import providers
     try:
         raw = ai_config.load()
+        if "modelRoutes" in raw:
+            cfg = providers.resolve("textAI", raw)
+            return ("textAI", {**cfg, "_single": True}) if cfg and cfg["mode"] == "http" else ("", None)
         for cap in ("textAI", "summaryAI"):
             cfg = providers.resolve(cap, raw)
             if cfg and cfg.get("mode") == "http":
@@ -727,6 +724,7 @@ def _card(item: dict[str, Any], excerpt: str) -> dict[str, Any]:
         "url": url if _URL_RE.match(str(url or "")) else "",
         "excerpt": excerpt,
         "author": item.get("author", ""),
+        **({"source_kind": "wiki"} if item.get("source_kind") == "wiki" else {}),
         **({"source_kind": "saved", "saved_id": item.get("saved_id"), "saved_kind": item.get("saved_kind")}
            if item.get("source_kind") == "saved" else {}),
         "agent_md": str(storage.vault_root() / item["agent_md"]) if item.get("agent_md") else None,
@@ -1272,7 +1270,7 @@ def rerank_pool(question, pool, settings, trace=None):
         return pool, None
     cfg = settings.get("rerank") or (settings.get("retrieval") or {}).get("rerank")
     enabled = cfg.get("enabled") if isinstance(cfg, dict) else bool(cfg)
-    if not enabled:
+    if not enabled or ("modelRoutes" in settings and not settings["modelRoutes"]["ask"]["enabled"]):
         return pool, None
     try:
         from . import rerank as _rr
@@ -1410,6 +1408,8 @@ ATTRIBUTION_RULE = (
 def source_header(n, item):
     """送给作答模型的一条来源的开头：[来源N] 标题 + 作者昵称（没有就不写）；「我保存的」标类型。"""
     head = f"[来源{n}] {item.get('title') or '未命名'}\n"
+    if item.get("source_kind") == "wiki":
+        return head + "类型：个人 Wiki。涉及用户偏好时优先采用，引用时标明来源编号。\n"
     if item.get("source_kind") == "saved":
         return head + "类型：我保存的（用户自己" + ("写的判断" if item.get("saved_kind") == "note" else "保存的回答") + "）\n"
     author = str(item.get("author") or "").strip()
@@ -2018,6 +2018,9 @@ def toc_entries(strong, terms, limit=TOC_MAX):
     out = []
     for n, it in enumerate(strong[:limit], 1):
         kinds, hit = item_kinds(it), hit_point(it, terms)
+        if it.get("source_kind") == "wiki":
+            kinds = ["Wiki"]
+            hit = {**hit, "type": "wiki", "label": "Wiki"}
         s = " ".join(str(it.get("summary") or "").split())
         line = re.split(r"(?<=[。！？!?])", s)[0][:60] if s else ""
         # chat 车约定字段：source_type = 命中来源类型（同 hit.type），kind = 主类型，line = 一句话
@@ -2052,11 +2055,12 @@ def _new_turn_id():
     return ask_turns.new_id()
 
 
-def _turn_record(turn_id, question, mode, ids, understood, skill_id, expanded_from=None, primary_ids=None, extra=None):
+def _turn_record(turn_id, question, mode, ids, understood, skill_id, expanded_from=None, primary_ids=None, extra=None, sources=()):
     """登记一轮（ask_turns）。extra（1018 v2.1 §5.2）：thread_id / parent_turn_id / who / ordered_sources / objects / scope / head。"""
     try:
         from . import ask_turns
-        ask_turns.record(turn_id, {"q": question[:1000], "mode": mode, "ids": list(ids)[:200],
+        wiki_ids = [s["id"] for s in sources if s.get("source_kind") == "wiki"]
+        ask_turns.record(turn_id, {"q": question[:1000], "mode": mode, "ids": list(ids)[:200], "wiki_ids": wiki_ids,
                                    **({"primary_ids": list(primary_ids)[:5]} if primary_ids else {}),
                                    "understanding": {k: understood.get(k) for k in ("goal", "core", "filters", "depth", "relations",
                                                                                    "constraints", "negation", "task") if understood and understood.get(k)},
@@ -2118,49 +2122,37 @@ def _relation_rules(understood):
 
 WIKI_HITS_MAX = 3         # 10-31：问收藏最多带几页用户的个人 Wiki
 WIKI_PAGE_CHARS = 1500    # 每页最多带多少字正文
-_WIKI_MARK = "【证据】仅供取证"
 
 
-def personal_wiki_hits(question, settings):
-    """用户的个人 Wiki 里和这一问相关的页（过 ASK_MIN_SCORE 门槛，最多 3 页）：[{id, title, tags, text}]。
-    开关：设置 retrieval.personalWiki = false 关掉。读不了 / 出任何错 = 当没有 Wiki，不影响问收藏。
-    1218：个人 Wiki 功能开关（features.personalWiki）关着也不读——和 MCP 工具表同一个开关。"""
+def turn_uses_wiki(turn):
+    """Old turns have no source types. Only replay them if every ID is independently accounted for."""
+    if "wiki_ids" in turn:
+        return bool(turn["wiki_ids"])
+    ids = set(turn.get("ids") or [])
+    ids.update(s.get("id") for s in turn.get("ordered_sources") or [] if isinstance(s, dict))
+    if not ids:
+        return False
+    ids.difference_update(it.get("id") for it in load_items())
+    if ids:
+        ids.difference_update(it.get("id") for it in _saved_sources())
+    return bool(ids)
+
+
+def personal_wiki_hits(question, settings, *, ids=(), excluded=(), search=True):
+    """Only use explicitly requested pages when rerunning a fixed selection."""
+    if not ai_config.features(settings if "features" in settings else None)["personalWiki"]:
+        return []
+    from . import personal_wiki_search as pws
     try:
-        if ((settings or {}).get("retrieval") or {}).get("personalWiki", True) is False:
-            return []
-        from .ai_config import features
-        if not features(settings if isinstance(settings, dict) and "features" in settings else None).get("personalWiki"):
-            return []
-        from . import personal_wiki_search as pws
-        vault = storage.vault_root()
-        rows = pws.search(question, vault, limit=WIKI_HITS_MAX, min_score=pws.ASK_MIN_SCORE)
-        out = []
-        for r in rows:
-            page = pws.get(r["id"], vault) or {}
-            body = str(page.get("body") or r.get("snippet") or "").strip()
-            if len(body) > WIKI_PAGE_CHARS:
-                body = body[:WIKI_PAGE_CHARS] + "…（后面略）"
-            out.append({"id": r["id"], "title": r["title"], "tags": r.get("tags") or [], "text": body})
-        return out
-    except Exception:  # noqa: BLE001 - Wiki 只是加成
+        pages = pws.search(question if search else "", storage.vault_root(), limit=WIKI_HITS_MAX,
+                           min_score=pws.ASK_MIN_SCORE, include_body=True, ids=ids, excluded=excluded)
+        return [pws.source_item(page) for page in pages]
+    except Exception:  # Wiki 读取失败不妨碍收藏检索
         return []
 
 
-def with_wiki_block(user_text, hits):
-    """把「用户的 Wiki」一段插在【证据】前面（找不到就接在最后）。不进来源编号，模型不给它标 [来源N]。"""
-    parts = []
-    for h in hits:
-        tags = " ".join("#" + t for t in h.get("tags") or [])
-        parts.append(f"《{h['title']}》" + (f" {tags}" if tags else "") + "\n" + h["text"])
-    block = ("【用户的 Wiki（用户自己写的判断 / 偏好，优先于收藏里别人的说法；不是来源，不标 [来源N]，"
-             "用到时说「你在 Wiki《标题》里写过…」；和收藏冲突时以用户写的为准并指出不同）】\n"
-             + "\n\n".join(parts) + "\n【Wiki 结束】")
-    i = user_text.find(_WIKI_MARK)
-    return user_text[:i] + block + "\n\n" + user_text[i:] if i >= 0 else user_text + "\n\n" + block
-
-
 def _answer_qa(question, items, settings, history=None, source_ids=None, exclude_ids=None, pin_ids=None, probe=None,
-               *, force_mode=None, expand_of=None, understood=None, thread_id=None, parent=None, who=None, avoid=None):
+               *, force_mode=None, expand_of=None, understood=None, thread_id=None, parent=None, who=None, avoid=None, allow_wiki=True):
     from .retrieval import evidence, query_facets
     from . import answer_prompt, ask_turns
     _phase(f"检索收藏：共 {len(items)} 条")
@@ -2237,10 +2229,21 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
         _phase(f"检索收藏：相关 {min(len(matches), POOL_MAX)} / 共 {len(items)} 条{more}{held_note}")
     if not pinned:
         matches = _with_saved(question, matches, saved_items, base_terms, excluded, len(pins))
+    fixed = _id_list(pin_ids) + _id_list(source_ids)
+    if not pinned and not used_filters and found_mode == "followup" and parent and parent.get("mode") != "toc":
+        previous = parent.get("wiki_ids", parent.get("primary_ids") or parent.get("ids") or [])
+        fixed.extend(i for i in previous if i not in by_id)
+    wiki_hits = personal_wiki_hits(
+        question, settings, ids=[i for i in fixed if i not in by_id],
+        excluded=excluded, search=not pinned and not used_filters,
+    ) if allow_wiki else []
+    if wiki_hits:
+        total += len(wiki_hits)
+        cache_hit = None
     turn_id = _new_turn_id()
     skill_id = (skill or {}).get("id")
     scope = _scope_of(understood, question, excluded, pins)
-    if not matches:
+    if not matches and not wiki_hits:
         hint_line = suggest_line(understood)
         _turn_record(turn_id, question, "direct", [], understood, skill_id, expand_of, extra={**turn_extra, "scope": scope})
         return {"kind": "answer", "markdown": "收藏里没有找到足够相关的材料。可以换个关键词，或先导入相关内容。"
@@ -2263,7 +2266,7 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
     # 1015 第三批 R1：rerank 调用点（R2 模块；关着 / 不在 / 失败 = RRF 原顺序）
     select_trace: dict[str, Any] = {}
     rr_scores = None
-    if not pinned and not pins:
+    if pool and not pinned and not pins:
         rr_query = question
         if found_mode in ("followup", "switch"):
             prev_q = [str(m.get("content") or "") for m in history if m.get("role") == "user"]
@@ -2302,14 +2305,14 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
     mode_info: dict[str, Any] = {}
     mode = "direct"
     # 追问（「需要哪些调料？」）接着上一答，不出目录
-    if not pinned and not pins and found_mode in ("standalone", "switch"):
+    if notes_pool and not pinned and not pins and found_mode in ("standalone", "switch"):
         try:
             mode, mode_info = decide_mode(understood, notes_pool, items, deep=deep, expansion_terms=expansion["terms"],
                                           used_filters=used_filters, force=force_mode)
         except Exception:  # noqa: BLE001 - 判档失败 = 直接答（老路）
             mode, mode_info = "direct", {}
     if mode == "toc":
-        strong = mode_info.get("strong_items") or notes_pool
+        strong = wiki_hits + (mode_info.get("strong_items") or notes_pool)
         toc_terms = list(dict.fromkeys((core_words(understood, items) or []) + terms + expansion["terms"]))
         entries = toc_entries(strong, toc_terms)
         listed = {e["id"] for e in entries}
@@ -2321,7 +2324,7 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
         core = str(understood.get("core") or question)[:20]
         markdown = toc_markdown(entries, len(strong), core)
         ordered_toc = [{"n": e["n"], "id": e["id"], "title": e.get("title") or "", "role": "A"} for e in entries]
-        _turn_record(turn_id, question, "toc", [e["id"] for e in entries], understood, skill_id,
+        _turn_record(turn_id, question, "toc", [e["id"] for e in entries], understood, skill_id, sources=toc_sources,
                      extra={**turn_extra, "ordered_sources": ordered_toc, "objects": [], "scope": scope})
         _phase(f"出目录：{len(strong)} 篇相关，先列 {len(entries)} 篇")
         from .mdsafe import neutralize
@@ -2330,8 +2333,8 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
                 "coverage_note": coverage, "suggest": "",
                 "turn_id": turn_id, "source_ids": [e["id"] for e in entries], "sources": toc_sources, "related": related_toc,
                 "thread_id": thread_id, "turn": _turn_payload(turn_id, thread_id, parent, ordered_toc, [], scope),
-                "matches": len(matches), "materials": 0, "candidates": len(pool), "model_called": False,
-                "candidate_set": {"total": total, "shown": len(pool), "more": beyond},
+                "matches": len(matches) + len(wiki_hits), "materials": 0, "candidates": len(pool) + len(wiki_hits), "model_called": False,
+                "candidate_set": {"total": total, "shown": len(pool) + len(wiki_hits), "more": beyond},
                 "understanding": _public_understanding(understood, used_filters), "skill": skill_id,
                 "mode_reason": mode_info.get("reason"), "usage": None,
                 **({"intent_model": intent} if intent else {}),
@@ -2341,7 +2344,7 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
     # deep_read / tentative / reject（recall_table.judge_select，和召回表评测同一个函数），deep_read 的全部送读（≤ SELECT_HARD_MAX）、
     # 排前面；模型没配 / 失败 / 一篇都没判 = 退回上面的规则（fail-open）。基线实测：金标 94% 在首屏窗口、只有 37% 被规则送读。
     # 1018：核心词全库零命中的「没有」判定提前到判定选篇之前（省一次模型调用；以前先判 40 篇再说没有）
-    if (not pinned and not pins and found_mode == "standalone" and understood.get("core")
+    if (not wiki_hits and not pinned and not pins and found_mode == "standalone" and understood.get("core")
             and core_words(understood, items) is None
             and not semantic_clear(sem, pool)   # R1：核心词零命中、但语义上有明确证据（换了说法 / 外文）时不误杀
             and not any(it.get("source_kind") == "saved" for it in pool)   # 「我保存的」里有就不算没有
@@ -2359,7 +2362,7 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
 
     judged = None
     if _cancelled(): return _stopped()   # 停了就不该再调判定模型
-    if (not pinned and not pins and not expand_of and found_mode in ("standalone", "switch")
+    if (notes_pool and not pinned and not pins and not expand_of and found_mode in ("standalone", "switch")
             and (settings.get("retrieval") or {}).get("judgeSelect", True) is not False):
         try:
             from . import recall_table
@@ -2427,6 +2430,11 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
         held = set(pins)
         order = [it for it in order if it["id"] in held] + [it for it in order if it["id"] not in held]
     primary, related = order[:n], order[n:]
+    if wiki_hits:
+        by_id.update({it["id"]: it for it in wiki_hits})
+        primary = wiki_hits + primary
+        matches = wiki_hits + matches
+        candidate_count += len(wiki_hits)
     blocks, sources, overflow = [], [], []
     if _LAYOUT_REQ.get() == "board":
         cap = max(cap, min(max(len(primary), BOARD_MIN_POSTS), SELECT_HARD_MAX) * BOARD_PER_POST)
@@ -2444,7 +2452,9 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
         except Exception:  # noqa: BLE001
             packed = {}
     for it in primary:
-        if packed.get(it["id"]):
+        if it.get("source_kind") == "wiki":
+            snippets = [{"field": "body", "text": it["search_text"][:min(per, WIKI_PAGE_CHARS)]}]
+        elif packed.get(it["id"]):
             snippets = locate_excerpts(it, packed[it["id"]], terms=ev_terms)
         else:
             snippets = locate_excerpts(it, _with_comment_budget(it, ev_terms, per, sem,
@@ -2533,10 +2543,6 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
     _phase(f"生成回答：用 {len(sources)} 条材料")
     user_text = answer_prompt.user_message(question, note=answer_prompt.research_note(understood, question),
                                            today=answer_prompt.today_line(), blocks=blocks, dialog=dialog, avoid=avoid, lead=lead)
-    # 10-31：作者的个人 Wiki 命中几页 → 作为「用户自己的判断 / 偏好」一段放在证据前面。检索 / 选篇 / 来源编号都不动（召回评测口径不变）
-    wiki_hits = personal_wiki_hits(question, settings)
-    if wiki_hits:
-        user_text = with_wiki_block(user_text, wiki_hits)
     configured = (settings.get("textAI") or {}).get("maxTokens")
     layout = "board" if _LAYOUT_REQ.get() == "board" else None   # 1020：只有页面开关选了报告才出陈列版
     out_cap = answer_prompt.max_tokens(task, configured)
@@ -2586,7 +2592,7 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
         objects = ask_followup.objects_from(markdown)
     except Exception:  # noqa: BLE001
         objects = []
-    if not pinned:
+    if not pinned and not wiki_hits:
         if not (excluded or pins):  # 带会话约束的回答不进答案缓存：换个会话同一问不该沿用被约束过的结论
             answer_cache.record(question, base_terms, sources, markdown, qvec)
     hint_line = suggest_line(understood) if strong_n == 0 and not pinned and understood.get("goal") in ("find", "ask") else ""
@@ -2606,7 +2612,7 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
         checks = None
     head = next((ln.strip() for ln in markdown.splitlines() if ln.strip() and not ln.strip().startswith(("![[", ">"))), "")[:300]
     _turn_record(turn_id, question, "direct", [x["id"] for x in sources], understood, skill_id, expand_of,
-                 primary_ids=[x["id"] for x in sources if x.get("tier") == "primary"],
+                 sources=sources, primary_ids=[x["id"] for x in sources if x.get("tier") == "primary"],
                  extra={**turn_extra, "ordered_sources": ordered, "objects": objects, "scope": scope, "head": head})
     result={"kind": "answer", "markdown": markdown, "mode": "direct", "turn_id": turn_id, "thread_id": thread_id,
             "turn": _turn_payload(turn_id, thread_id, parent, ordered, objects, scope), "task": task,
@@ -2620,8 +2626,10 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
             "selection": {"n": len(primary), "reason": select_reason, **select_trace}, "checks": checks,
             **({"intent_model": intent} if intent else {}),
             "usage": res.get("usage"), "expansion": {"terms": expansion["terms"], "status": expansion.get("status")}}
+    if res.get("model_attempts"):
+        result.update(used_model=res["used_model"], model_attempts=res["model_attempts"])
     if wiki_hits:
-        result["wiki"] = [{"id": w["id"], "title": w["title"]} for w in wiki_hits]
+        result["wiki"] = [{"id": w["id"], "title": w["title"]} for w in sources if w.get("source_kind") == "wiki"]
     result["cached"] = bool(cache_hit)
     if cache_hit:result["answer_cache"]={"asked_at":cache_hit["ts"],"question":cache_hit["question"],"match":cache_hit.get("match")}
     if selection_failed:result["selection_failed"]=True
@@ -2666,7 +2674,7 @@ def delivery_payload(result: dict[str, Any], include=None) -> dict[str, Any]:
 
 def answer(question: str, history=None, include=None, on_delta=None, model: str = '', on_phase=None,
            source_ids=None, exclude_ids=None, pin_ids=None, expand=None, mode=None, *, thread_id=None, parent_turn_id=None,
-           who=None, avoid=None) -> dict[str, Any]:
+           who=None, avoid=None, allow_wiki=True) -> dict[str, Any]:
     """source_ids（第 10 批「按剩下的重新回答」）：只用这些来源作答，不重新检索；None = 正常检索。
     exclude_ids / pin_ids（R2 会话面）：本会话排除 / 保留的来源 id，页面每一问都显式带上；不是字符串数组就当没给。
     expand（1015 第二批）：{"turn_id": 那一答的 turn_id, "ids": [要展开的来源 id…]}（ids 省略或 "all": true = 那一答目录全部）——
@@ -2691,7 +2699,7 @@ def answer(question: str, history=None, include=None, on_delta=None, model: str 
     ltoken = _LAYOUT_REQ.set("board" if report else None)
     try:
         return _answer(question, history, include, model, source_ids, exclude_ids, pin_ids, expand, mode,
-                       thread_id=thread_id, parent_turn_id=parent_turn_id, who=who, avoid=avoid)
+                       thread_id=thread_id, parent_turn_id=parent_turn_id, who=who, avoid=avoid, allow_wiki=allow_wiki)
     finally:
         _LAYOUT_REQ.reset(ltoken)
         _ON_PHASE.reset(ptoken)
@@ -2750,7 +2758,8 @@ def chat_followup(question, history=None, model='', avoid=None):
     markdown = neutralize(visible)
     if res.get("truncated"):
         markdown += "\n\n> 回答达到输出上限，尚未完成。"
-    return {"status": "ok", "mode": "chat", "markdown": markdown, "sources": [], "related": [], "model_called": True}
+    return {"status": "ok", "mode": "chat", "markdown": markdown, "sources": [], "related": [], "model_called": True,
+            **{k: res[k] for k in ("used_model", "model_attempts") if k in res}}
 
 
 def resolve_expand(question, expand):
@@ -2777,7 +2786,7 @@ def resolve_expand(question, expand):
 
 def _answer(question: str, history=None, include=None, model: str = '', source_ids=None,
             exclude_ids=None, pin_ids=None, expand=None, mode=None, *, thread_id=None, parent_turn_id=None, who=None,
-            avoid=None) -> dict[str, Any]:
+            avoid=None, allow_wiki=True) -> dict[str, Any]:
     question = (question or "").strip()
     # 1018 v2.1 §5：上一轮登记（客户端带 parent_turn_id 最准；只带 thread_id 就取那条线最近一轮）
     parent = None
@@ -2788,6 +2797,8 @@ def _answer(question: str, history=None, include=None, model: str = '', source_i
             parent = ask_turns.latest_in_thread(thread_id)
     except Exception:  # noqa: BLE001 - 登记读不了 = 没有上一轮
         parent = None
+    if parent and not (allow_wiki and ai_config.feature("personalWiki")) and turn_uses_wiki(parent):
+        parent = thread_id = history = None
     if parent and not history:
         # 没传对话也能理解追问：上一问 + 上一答开头当上下文（只用来理解，不是事实来源）
         history = [{"role": "user", "content": str(parent.get("q") or "")}, {"role": "assistant", "content": str(parent.get("head") or "（上一答略）")}]
@@ -2801,6 +2812,8 @@ def _answer(question: str, history=None, include=None, model: str = '', source_i
             question, source_ids, expand_turn = resolve_expand(question, expand)
         except ValueError as exc:
             return {"status": "error", "markdown": f"展开失败：{exc}", "error_kind": "bad_request"}
+        if expand_turn and not (allow_wiki and ai_config.feature("personalWiki")) and turn_uses_wiki(expand_turn):
+            return {"status": "error", "markdown": "这次目录包含已关闭的来源，请重新检索。", "error_kind": "bad_request"}
         expand_of = str(expand.get("turn_id") or "") or "unregistered"
     if mode not in (None, "", "direct", "toc"):
         return {"status": "error", "markdown": "mode 只能是 direct 或 toc。"}
@@ -2823,7 +2836,8 @@ def _answer(question: str, history=None, include=None, model: str = '', source_i
         # 再把两份原样交给检索，不多调一次模型、不加等待。没 key / 失败 / 旧缓存 = 没意图，退回正则启发式。
         from . import recall_core
         _phase("理解问题")   # A13：扩词 / 意图先跑，冷启动时用户看到的第一步是真的
-        probe = recall_core.Probe(question, history)
+        probe = (recall_core.Probe(question, history, expand=False)
+                 if model and "modelRoutes" in settings else recall_core.Probe(question, history))
         intent, intent_source = route_intent(question, probe.llm().get("intent"))
     handler = {"github": _answer_github, "links": _answer_links}.get(intent, _answer_qa)
     understood = None
@@ -2831,7 +2845,7 @@ def _answer(question: str, history=None, include=None, model: str = '', source_i
         understood = {"goal": "ask", "filters": {}, **expand_turn["understanding"], "skill": expand_turn.get("skill")}
     result = (handler(question, items, settings, history, source_ids, exclude_ids, pin_ids, probe,
                       force_mode=mode or None, expand_of=expand_of, understood=understood, thread_id=thread_id, parent=parent,
-                      who=who, avoid=avoid) if intent == "qa"
+                      who=who, avoid=avoid, allow_wiki=allow_wiki) if intent == "qa"
               else handler(question, items, settings))
     if intent != "qa":
         # 链接 / GitHub 清单也发 turn_id + 来源 id（前端「展开」/ 绑来源统一按这两个字段走）
@@ -2927,10 +2941,13 @@ def _outcome(kind: str, res: dict[str, Any], detail: str = "", **extra: Any) -> 
 
 
 def chat_model_name(settings: dict[str, Any]) -> str:
-    """问答页下拉此刻显示的模型名（和 chat-view.js fillModels 同一规则）：activeModel 在列表里就是它，否则列表第一个；没有列表 = ''。"""
+    """问收藏顺位里的首选，旧库才从原有的下拉列表取值。"""
     names = [m.get("name") for m in settings.get("models") or [] if isinstance(m, dict) and m.get("name")]
     if not names:
         return ""
+    if "modelRoutes" in settings:
+        ids = settings["modelRoutes"]["ask"].get("order") or []
+        return next((m["name"] for m in settings["models"] if ids and m["id"] == ids[0]), "")
     active = settings.get("activeModel") or ""
     return active if active in names else names[0]
 
@@ -2971,10 +2988,20 @@ def _selftest_vision(settings: dict[str, Any]) -> dict[str, Any]:
             "detail": f"{vis_line}；{ocr_line}{note}", "sample": sample.name, "model": model}
 
 
-def selftest(kind: str) -> dict[str, Any]:
+def selftest(kind: str, entry_id: str = '') -> dict[str, Any]:
     """设置页「测试」按钮的后端（CONVENTIONS §4.7）：每个能力调 providers.resolve + 和生产同一个函数，真发一次最小调用。"""
     from . import providers
     settings = ai_config.load()
+    if kind in ("model", "classify"):
+        ids = (settings.get("modelRoutes", {}).get("classify", {}).get("order") or []) if kind == "classify" else [entry_id]
+        ident = ids[0] if ids else ""
+        cfg = ai_config.entry_config(settings, ident, "test")
+        from . import usage, text_stream
+        with usage.tag("test"):
+            res = text_stream.call("只回答 ok", "连接测试", {**cfg, "_single": True, "_probe": True})
+        detail = cfg.get("name", "未选择模型") + " · " + ("连接正常" if res.get("status") == "ok" else
+                   str(res.get("error") or res.get("text") or "未配置")[:180])
+        return _outcome(kind, res, detail, entry_id=ident)
     if kind == "mcp":
         import subprocess
         msg = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
@@ -2986,15 +3013,14 @@ def selftest(kind: str) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 - 测试按钮只报结果
             return {"kind": "mcp", "ok": False, "detail": f"MCP 没起来：{type(exc).__name__}"}
     if kind == "text":
-        # 问答：和 _answer 同一条路——问答页下拉此刻显示的那个模型（chat-view.js：activeModel 在列表里就用它，
-        # 不在就用列表第一个）叠在文本 AI 上，再走 text_stream.call。结果里说清测的是哪个（第 5 批 4.3）。
         name = chat_model_name(settings)
         chosen = ai_config.with_model(settings, name)
-        res = call_text("只回复两个字：ok", "连通测试", chosen)
-        cfg = chosen.get("textAI") or {}
+        from . import usage
+        cfg = {**(chosen.get("textAI") or {}), "_single": True, "_probe": True}
+        res = call_text("只回复两个字：ok", "连通测试", {**chosen, "textAI": cfg})
         which = (f"问答页选的「{name}」" if name else "文本 AI") + (
             f"（{cfg.get('model')}）" if cfg.get("mode") == "http" and cfg.get("model") else
-            "（本机命令行）" if cfg.get("mode") == "cli" else "")
+            f"（本机命令行 {usage.model_name(cfg)}）" if cfg.get("mode") == "cli" else "")
         if res.get("status") == "ok":
             detail = f"{which}能用，回复：{' '.join(str(res.get('text') or '').split())[:60]}"
         else:
@@ -3011,17 +3037,18 @@ def selftest(kind: str) -> dict[str, Any]:
         cfg = providers.resolve("summaryAI", settings)
         if cfg is None:
             return _outcome("summary", providers.skipped_for("summaryAI", settings))
-        res = llm.call_model(llm.INSTRUCTION, _SELFTEST_NOTE, cfg)
+        from .usage import model_name
+        res = llm.call_model(llm.INSTRUCTION, _SELFTEST_NOTE, {**cfg, "_probe": True})
         if res.get("status") == "ok":
             try:
                 data = llm.validate_and_clean(llm.parse_json(res.get("text") or ""), known_labels=set(), vocab={},
                                               max_tags=8)
                 return _outcome("summary", res, f"概要：{data['summary']}；标签：{'、'.join(data['tags'])}",
-                                model=cfg.get("model") if cfg else "")
+                                model=model_name(cfg))
             except ValueError as exc:
                 return {"kind": "summary", "ok": False, "skipped": False, "code": "PERMANENT.MODEL_OUTPUT_INVALID",
                         "detail": f"接口通了，但回的不是要求的 JSON：{exc}"}
-        return _outcome("summary", res, model=(cfg or {}).get("model", ""))
+        return _outcome("summary", res, model=model_name(cfg))
     if kind == "vision":
         return _selftest_vision(settings)
     if kind == "ocr":
@@ -3043,6 +3070,6 @@ def selftest(kind: str) -> dict[str, Any]:
 
 
 def run_selftest(args) -> int:
-    result = selftest(getattr(args, "kind", "") or "")
+    result = selftest(args.kind, getattr(args, "entry_id", ""))
     dump_json(result)
     return EXIT_OK if result.get("ok") or result.get("skipped") else EXIT_ERROR

@@ -177,7 +177,10 @@ class Policy:
 
     @property
     def user_folders(self) -> tuple[str, ...]:
-        return tuple(f for f in self.folders if f != XHS)
+        # Policy instances can outlive a settings change. Filter existing grants on use.
+        from .. import ai_config
+        return tuple(f for f in self.folders if f != XHS and
+                     (f.split("/", 1)[0].casefold() != "personalwiki" or ai_config.feature("personalWiki")))
 
     def roots(self) -> list[str]:
         """开放的根（list 不给路径时列它们）。"""

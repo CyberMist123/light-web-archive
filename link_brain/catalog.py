@@ -1091,9 +1091,9 @@ def build(vault: Path | None = None, *, source: str | None = None) -> tuple[Path
     _write_if_changed(catalog_path, _PAGE_HEADER.replace("---\n", "---\nlb-page: catalog\n", 1) + _page_bootstrap(CATALOG_SCRIPT_NAME, mode=mode) + "\n")
 
     _write_if_changed(vault / pages["chat"], _CHAT_HEADER.replace("---\n", "---\nlb-page: chat\n", 1) + _page_bootstrap(CHAT_SCRIPT_NAME, mode=mode) + "\n")
-    # 1218：个人 Wiki 是可选功能——新库没开就不建 Wiki.md；已经有这页的照常更新（作者已有的不丢）
+    # 开启个人 Wiki 时只补缺失的入口，已有页面保留原文。
     from .ai_config import feature
-    if (vault / pages["wiki"]).exists() or feature("personalWiki"):
+    if feature("personalWiki") and not (vault / pages["wiki"]).exists():
         _write_if_changed(vault / pages["wiki"], _WIKI_HEADER + _page_bootstrap(WIKI_SCRIPT_NAME, mode=mode) + "\n")
 
     # 12-03 作者：目录页已有「已收藏」筛选，独立星标收藏页不再自动生成（已有旧文件也不强行重建）

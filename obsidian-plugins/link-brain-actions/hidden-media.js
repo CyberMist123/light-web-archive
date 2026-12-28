@@ -76,7 +76,8 @@ function rewriteContainer(el, sourcePath, adapter) {
     if (node.classList?.contains('internal-embed')) {
       const [path, size] = (node.getAttribute('src') || '').split('|');
       const rel = normalizePosix(path);
-      if (!rel || !/(^|\/)\._archive\/.+\/raw\/v\d+\/assets\/[^/]+\.(webp|png|jpe?g|gif)$/i.test(rel)) continue;
+      const archive = archiveLayout.extractArchiveRel(rel);
+      if (!archive?.hidden || !/^.+\/raw\/v\d+\/assets\/[^/]+\.(webp|png|jpe?g|gif)$/i.test(archive.tail)) continue;
       const img = node.ownerDocument.createElement('img');
       img.setAttribute('src', adapter.getResourcePath(rel));
       const width = node.getAttribute('width') || size || node.getAttribute('alt');

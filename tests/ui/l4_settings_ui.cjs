@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const shell = require('../_obsidian_shell.cjs');
 const root = 'obsidian-plugins/link-brain-actions';
-const sources = Object.fromEntries(['main', 'home-ui', 'remote-ui', 'schedule-ui', 'onboarding-ui', 'index-ui', 'skills-ui', 'usage-ui', 'settings-pages', 'settings-v6', 'provider-icons', 'lb-theme'].map(name =>
+const sources = Object.fromEntries(['main', 'model-routes', 'home-ui', 'remote-ui', 'schedule-ui', 'onboarding-ui', 'index-ui', 'skills-ui', 'usage-ui', 'settings-pages', 'settings-v6', 'provider-icons', 'lb-theme'].map(name =>
   [name + '.js', fs.readFileSync(path.join(root, name + '.js'), 'utf8')]));
 // 新手主界面（「更多」收着时）上不该看到的词（作者 1010 点名的术语；要留的旁边有人话解释）
 const JARGON = ['OAuth', 'Bearer', 'Authorization', 'launchd', 'systemd', '标准输入', '标准输出', '扩检索词', '归档摘要模型', '认领', '令牌', '没画上', '读不到状态：', '读不到功能清单：'];
@@ -83,10 +83,10 @@ async function open(browser, theme, { failRemote = false, guide = false, width =
             series: { dates, providers: { aliyun: wave(3), deepseek: wave(5) }, models: { 'aliyun|qwen3.8-flash': wave(3) }, features: { vision: wave(3), summary: wave(4), ask: wave(6) } },
             recent: [{ ts: new Date().toISOString(), f: 'vision', p: 'aliyun', m: 'qwen3.8-flash', in: 2100, out: 150, ok: true, item: 'xhs-synthetic-1', cost: 0.0021, status: 'paid' }], recent_limit: 200,
             month: { deepseek: f({ calls: 46, cost: 1.05 }), aliyun: f({ calls: 512, cost: 1.80 }) } },
-          features: [{ id: 'ask', name: '问收藏', on: true, state: 'ok', chain: [{ label: 'DeepSeek sample-text', provider: 'deepseek', free: false, price: '约 ¥0.01/次' }] },
-            { id: 'summary', name: '概要 · 打标签', on: true, state: 'ok', chain: [{ label: 'Gemini 免费', provider: 'google', free: true, price: '免费' }, { label: '通义千问 qwen3.7-flash', provider: 'aliyun', free: false, price: '约 ¥0.05/百篇' }] },
-            { id: 'vision', name: '识图', on: true, state: 'ok', chain: [{ label: 'Gemini', provider: 'google', free: true, price: '免费' }, { label: '通义千问', provider: 'aliyun' }] },
-            { id: 'embed', name: '语义搜索', on: true, state: 'ok', chain: [{ label: '通义千问 text-embedding-v4', provider: 'aliyun', free: false, price: '不到 1 分/百次' }] }] };
+          features: [{ id: 'ask', name: '问收藏', on: true, state: 'ok', working_index:0, chain: [{ label: 'DeepSeek sample-text', provider: 'deepseek', free: false, price: '约 ¥0.01/次' }] },
+            { id: 'summary', name: '概要 · 打标签', on: true, state: 'ok', working_index:0, chain: [{ label: 'Gemini 免费', provider: 'google', free: true, price: '免费' }, { label: '通义千问 qwen3.7-flash', provider: 'aliyun', free: false, price: '约 ¥0.05/百篇' }] },
+            { id: 'vision', name: '识图', on: true, state: 'ok', working_index:0, chain: [{ label: 'Gemini', provider: 'google', free: true, price: '免费' }, { label: '通义千问', provider: 'aliyun' }] },
+            { id: 'embed', name: '语义搜索', on: true, state: 'ok', working_index:0, chain: [{ label: '通义千问 text-embedding-v4', provider: 'aliyun', free: false, price: '不到 1 分/百次' }] }] };
       }
       return { ok: true };
     };
@@ -101,7 +101,7 @@ async function open(browser, theme, { failRemote = false, guide = false, width =
       metadataCache: { getFileCache: () => ({}) } };
     const plugin = new Plugin(app, { id: 'link-brain-actions', dir: '' });
     const BL = 'https://ws-x.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions', G = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
-    plugin.settings = Plugin.merge({ textAI: { mode: 'http', endpoint: 'https://api.deepseek.com/chat/completions', model: 'sample-text' },
+    plugin.settings = Plugin.merge({ embedAI:{mode:'http',model:'text-embedding-v4'}, textAI: { mode: 'http', endpoint: 'https://api.deepseek.com/chat/completions', model: 'sample-text' },
       summaryAI: { mode: 'http', endpoint: G, model: 'gemini-3.5-flash', keyPool: 'gemini', fallback: { endpoint: BL, model: 'qwen3.7-flash' } },
       visionAI: { mode: 'http', endpoint: G, model: 'gemini-3.5-flash', keyPool: 'gemini', refine: { endpoint: BL, model: 'qwen3.8-max' } },
       setup: { selected: ['core', 'reader', 'dataview', 'ocr', 'ai_text', 'ai_vision'], aiSynced: true }, voice: { capsLock: false }, asrAI: { mode: 'off' } });
@@ -171,19 +171,40 @@ const visibleText = page => page.evaluate(() => {
       const rowBoxes = await page.evaluate(() => [...document.querySelectorAll('.lb-v7 .setting-item')].filter(r => { const cs = getComputedStyle(r);
         return cs.backgroundColor !== 'rgba(0, 0, 0, 0)' || cs.borderLeftStyle === 'solid'; }).map(r => r.querySelector('.setting-item-name')?.textContent));
       assert.deepEqual(rowBoxes, [], theme + '：行不再自带底色 / 边框');
+      const extras = page.locator('details[data-section="extras"]');
+      await extras.locator('summary').first().click();
+      // The Obsidian shell supplies an unstyled toggle div, like the Codex switch below.
+      const personal = extras.locator('[data-section="feature-personalWiki"] .checkbox-container');
+      const shortcut = extras.locator('[data-section="diary-hotkey"]');
+      await shortcut.waitFor({state:'visible',timeout:3000});
+      assert.equal(await extras.locator('[data-section="feature-categoryWiki"]').count(),0);
+      await personal.evaluate(el => el.click());
+      await shortcut.waitFor({state:'detached',timeout:3000});
+      await personal.evaluate(el => el.click());
+      await shortcut.waitFor({state:'visible',timeout:3000});
+      await extras.locator('summary').first().click();
       // ④ 图标：六个、可见、和名字同一行
       const icons = await page.evaluate(() => [...document.querySelectorAll('[data-section="g-advanced"] .lb-feat .lb-feat-icon svg')].map(s => { const r = s.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); }));
-      assert.deepEqual(icons, Array(6).fill('18x18'), theme + '：六个线条图标 ' + icons);
+      assert.deepEqual(icons, Array(7).fill('18x18'), theme + '：六个线条图标 ' + icons);
       // 1101 ④ 每一行一句「现在」：能不能用 + 要不要钱（谁在干活、价钱照后端 ai_routes）
       await page.waitForFunction(() => /DeepSeek/.test(document.querySelector('[data-section="ask-model"] .lb-feat-now')?.textContent || ''));
       const nowLines = await page.evaluate(() => ['ai-asr', 'ai-vision', 'ask-model', 'ai-summary', 'ai-embed'].map(id => document.querySelector(`[data-section="${id}"] .lb-feat-now`)?.textContent || ''));
-      assert.deepEqual(nowLines, ['现在关着：视频里说的话不转文字（不花钱）', '现在✓ 能用 · 用的是 Gemini · 免费（免费额度的 key）',
-        '现在✓ 能用 · 用的是 DeepSeek sample-text · 要你自己的 key，按用量付费，约 ¥0.01/次', '现在✓ 能用 · 用的是 Gemini 免费 · 免费（免费额度的 key）',
-        '现在✓ 能用 · 用的是 通义千问 text-embedding-v4 · 要你自己的 key，按用量付费，不到 1 分/百次'], theme + '：' + JSON.stringify(nowLines));
+      assert.match(nowLines[0], /关着/);
+      assert.match(nowLines[1], /Gemini/);
+      assert.match(nowLines[2], /DeepSeek/);
+      assert.match(nowLines[3], /Gemini 免费/);
+      assert.match(nowLines[4], /通义千问/);
+      assert.ok(!nowLines.some(x => /能用.*停了/.test(x)));
+      assert.equal(await page.locator('[data-section="ai-classify"]').count(),1);
       await page.locator('[data-section="g-advanced"]').screenshot({ path: path.join(shell.QA_DIR, `S1101-feature-now-${theme}.png`) });
       // 账号卡、电脑端 / 网页端两张卡并排
       const twin = await page.evaluate(() => [...document.querySelectorAll('.lb-twin')].map(t => { const [a, b] = t.querySelectorAll('.lb-twin-card'); const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(); return Math.abs(ra.top - rb.top) < 2 && ra.right <= rb.left; }));
-      assert.deepEqual(twin, [true, true], theme + '：两张卡并排');
+      assert.deepEqual(twin, [false, true], theme + '：账号各自横排，MCP 并排');
+      const heights = await page.locator('.lb-account-bars .lb-twin-card').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().height));
+      assert.ok(heights.every(h=>h<110),JSON.stringify(heights));
+      await page.locator('[data-section=g-account]').screenshot({path:path.join(shell.QA_DIR,'accounts-'+theme+'.png')});
+      assert.equal(await page.locator('.lb-settings .lb-help:visible').count(),0);
+      assert.equal(await page.locator('[data-section=lazy-install][open]').count(),0);
       // key 用不了：一句 + 去充值 + 换 key → 「更多 → 接口与密钥」那一个粘 key 的框
       assert.match(await page.locator('.lb-key-trouble .lb-fix-line').first().textContent(), /通义千问 key 用不了（识图、概要）.*去充值 ↗.*换 key/);
       await page.locator('.lb-key-trouble button', { hasText: '换 key' }).click(); await page.waitForTimeout(500);

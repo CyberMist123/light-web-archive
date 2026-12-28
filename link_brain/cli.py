@@ -418,8 +418,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--include", action="append", choices=["body", "links", "files"], help="可重复：正文之外返回链接或文件；默认只有正文")
 
     p = sub.add_parser("selftest", help="设置页「测试」按钮的后端：发一次最小调用验证接口")
-    p.add_argument("kind", choices=["text", "summary", "vision", "ocr", "asr", "mcp"],
+    p.add_argument("kind", choices=["text", "summary", "vision", "ocr", "asr", "mcp", "model", "classify"],
                    help="测哪个能力：text 问答 / summary 归档摘要 / vision 识图 / ocr 本地 OCR / asr 语音识别 / mcp")
+
+    p.add_argument("--entry-id", default="", help="只测试指定的模型接入")
 
     p = sub.add_parser("usage", help="设置页「用量与余额」：按功能 / 提供商汇总 token 和花费，可带余额")
     p.add_argument("--balance", action="store_true", help="顺带查余额（DeepSeek 有接口；千问只给跳转）")

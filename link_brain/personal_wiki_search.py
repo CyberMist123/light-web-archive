@@ -136,24 +136,43 @@ def score_page(query: str, parts: list[str], row: dict[str, Any]) -> tuple[float
     return round(s, 2), hits
 
 
-def search(query: str, vault: Path, limit: int = 5, *, min_score: float = SEARCH_MIN_SCORE) -> list[dict[str, Any]]:
-    """[{id, title, tags, snippet, score, file}]，分高的在前（同分按更新时间新→旧）。查询空 / 没有 Wiki = []。"""
+def search(query: str, vault: Path, limit: int | None = 5, *, min_score: float = SEARCH_MIN_SCORE,
+           include_body: bool = False, ids=(), excluded=()) -> list[dict[str, Any]]:
+    """同一次扫描先按 ID 取指定页，再按相关性补足检索结果。显式排除优先。"""
     query = str(query or "").strip()
     parts = pieces(query)
-    if not query or not parts:
+    if not parts and not ids:
         return []
+    wanted = dict.fromkeys(ids)
     rows = []
     for row in _pages(vault):
+        page = row["page"]
+        ident = page["id"]
+        if ident in excluded:
+            continue
+        if ident in wanted:
+            wanted[ident] = {**page, "file": row["file"]}
+            continue
+        if not parts:
+            continue
         s, hits = score_page(query, parts, row)
         if s < min_score:
             continue
-        page = row["page"]
-        rows.append({"id": page["id"], "title": page["title"], "role": page.get("role") or "page", "tags": row["all_tags"],
+        rows.append({**({"body": page.get("body") or ""} if include_body else {}),
+                     "id": ident, "title": page["title"], "role": page.get("role") or "page", "tags": row["all_tags"],
                      "snippet": _snippet(row["plain"], hits) if row["plain"] else row["lead"], "score": s,
                      "file": row["file"], "updated": page.get("updated") or ""})
     rows.sort(key=lambda r: r["updated"], reverse=True)
     rows.sort(key=lambda r: r["score"], reverse=True)
-    return rows[:max(1, int(limit or 5))]
+    fixed = [p for p in wanted.values() if p]
+    return fixed + (rows if limit is None else rows[:max(0, limit - len(fixed))])
+
+
+def source_item(page):
+    """The same page ID and vault-relative path are used in search and citations."""
+    return {"id": page["id"], "title": page["title"], "tags": page.get("tags") or [],
+            "source_kind": "wiki", "note": f"{wp.DIR_NAME}/{page['file']}",
+            "search_text": page.get("body") or page.get("snippet") or ""}
 
 
 def list_pages(vault: Path) -> list[dict[str, Any]]:

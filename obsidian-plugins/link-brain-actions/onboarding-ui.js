@@ -38,12 +38,7 @@ module.exports = function (obsidian, plugin) {
     catch (e) { return { ok: false, code: 'PERMANENT.BAD_PACKAGE', message: '安装后端时出错：' + (e && e.message || e) }; }
   }
 
-  function aiConfigured(s) {
-    const t = (s && s.textAI) || {};
-    if (t.mode === 'cli') return !!(t.command || t.preset);
-    if (t.mode === 'http') return !!(t.endpoint && (t.apiKey || t.keyFile));
-    return false;
-  }
+  const {textConfigured: aiConfigured} = require('./model-routes.js');
 
   // 收藏存放位置：本库里的文件夹。改了存插件设置；后端命令模式下顺手写 ~/.link-brain/config.json 的 vault（仓库模式不碰）。
   async function saveFolder(value) {

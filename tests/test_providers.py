@@ -404,7 +404,7 @@ def test_vision_switches_thinking_level_and_remembers(monkeypatch, tmp_path):
     cfg = {"endpoint": GEMINI_URL, "model": "gemini-3.8-flash", "apiKey": "k", "free": True}
     for _ in range(2):
         assert visual._chat(img, "看图", cfg, max_tokens=10, timeout=5)["text"] == "海边的小船"
-    assert sent == ["none", "low", "low"], "被拒一次后换 low 重发，同一进程里之后直接用 low"
+    assert sent == ["low", "low"], "已知不支持关闭思考的型号，首试直接 low"
 
 
 def test_other_400_is_not_retried_and_keeps_the_reason(monkeypatch):

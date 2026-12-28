@@ -188,7 +188,7 @@ def tag_batch(batch: list[dict[str, Any]], vocab_hint: list[str], cfg: dict[str,
     from .indexai import _as_int, _call, _rows, item_line
     text = ("【已有标签】" + ("、".join(vocab_hint) or "无") + "\n\n【收藏】\n"
             + "\n".join(item_line(i, it, summary=120) for i, it in enumerate(batch, 1)))
-    res = _call(_INSTRUCTION, text, cfg, max_tokens=120 + 40 * len(batch))
+    res = _call(_INSTRUCTION, text, {**cfg, "_batch_ids": [it["id"] for it in batch]}, max_tokens=120 + 40 * len(batch))
     meter.add(res)
     if res.get("status") != "ok":
         return None

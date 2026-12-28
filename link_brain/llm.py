@@ -245,7 +245,7 @@ def call_model(instruction: str, input_text: str, cfg: dict[str, Any] | None) ->
     from . import providers, text_stream
     if cfg is None:
         return providers.skipped_for("summaryAI")
-    return text_stream.call(instruction, input_text, cfg, cap="summaryAI")
+    return text_stream.call(instruction, input_text, {**cfg, "_single": True}, cap="summaryAI")
 
 
 # --------------------------------------------------------------------------
@@ -430,6 +430,13 @@ def summary_fallbacks(primary: dict[str, Any], settings: dict[str, Any]) -> list
     """1016：概要的备用（按顺序）：summaryAI.fallback（支持 http 如百炼，也支持 cli 如 agy/opencode）→ 文本 AI。
     拿不到 key / 没命令、和主模型同一个的不算。"""
     from . import providers
+    from .ai_config import text_backups
+    if "modelRoutes" in settings:
+        return text_backups(primary, settings)
+    if settings.get("textModelOrder"):
+        backups = text_backups(primary, settings)
+        if backups:
+            return backups
     out: list[dict[str, Any]] = []
     fb = (settings.get("summaryAI") or {}).get("fallback")
     if isinstance(fb, dict):
@@ -549,18 +556,19 @@ def _extract(source_key: str, source_id: str, *, force: bool = False, verbose: b
     data: dict[str, Any] | None = None
     # 10-04 当场自愈：第一次 + 失败重试 1 次（上次是格式不对就把「只回 JSON」说得更死）；
     # 还不行、又不是 key / 欠费 / 没配这类重试没用的，换另一个已配置的文本模型再试一次（alternate_summary_config）
-    plan = [(model_cfg, False), (model_cfg, True)]
     alts = summary_fallbacks(model_cfg, settings)
     alt_cfg = alts[0] if alts else None
+    ordered = bool(alt_cfg and alt_cfg.get("_automatic"))
+    plan = [(model_cfg, False), (model_cfg, True)]
     plan.extend((c, True) for c in alts)
     used_cfg = model_cfg
     primary_fail: dict[str, Any] | None = None
     for attempt, (cfg_now, strict) in enumerate(plan):
-        if attempt == 1 and primary_fail is not None:
+        if attempt == 1 and (primary_fail is not None or (ordered and code != "PERMANENT.MODEL_OUTPUT_INVALID")):
             continue  # 主模型 key 失效 / 欠费：同一个再试没用，直接去备用（1016）
         if attempt >= 2 and (data or (code.startswith(("NEEDS_HUMAN.", "SKIPPED.")) and primary_fail is None)):
             break
-        attempts = attempt + 1
+        attempts += 1
         used_cfg = cfg_now
         if verbose:
             print(f"[llm] {meta['item_id']} 第 {attempts} 次调用", file=sys.stderr)
@@ -571,9 +579,15 @@ def _extract(source_key: str, source_id: str, *, force: bool = False, verbose: b
         if result.get("status") != "ok":
             error = result.get("error") or "模型调用失败"
             code = result.get("code") or "TRANSIENT.SERVICE_BUSY"
-            if attempt != 1 and alt_cfg is not None and attempt + 1 < len(plan) and                     code in ("NEEDS_HUMAN.AUTH_FAILED", "NEEDS_HUMAN.QUOTA_EXCEEDED", "TRANSIENT.HTTP_429"):
+            if code == "TRANSIENT.BUDGET" and ordered and attempt + 1 < len(plan):
+                primary_fail = primary_fail or result
+                continue
+            if result.get("status") == "cancelled" or code == "TRANSIENT.BUDGET":
+                break
+            if attempt != 1 and alt_cfg is not None and attempt + 1 < len(plan) and (ordered or code in (
+                    "NEEDS_HUMAN.AUTH_FAILED", "NEEDS_HUMAN.QUOTA_EXCEEDED", "TRANSIENT.HTTP_429")):
                 # 1016：主提供商 403 / 欠费 → 换设置里另一个已配置的文本模型（如 DeepSeek），问题面板照实写「已换用 X」
-                primary_fail = {**result, "code": code}
+                primary_fail = primary_fail or {**result, "code": code}
                 continue
             if result.get("status") == "skipped" or code.startswith(("NEEDS_HUMAN.", "SKIPPED.")):
                 break  # 重试也没用：key 失效 / 欠费 / 没配
@@ -635,16 +649,15 @@ def _extract(source_key: str, source_id: str, *, force: bool = False, verbose: b
         problems.resolve("enrich.summary", item_id)
         problems.resolve("enrich.summary", None, "SKIPPED.NOT_CONFIGURED")
         if primary_fail is not None and used_cfg is not model_cfg:
-            label = f"{ai_health.provider_name(used_cfg)} {used_cfg.get('model') or used_cfg.get('command') or ''}".strip()
+            label = usage.model_name(used_cfg) if used_cfg.get("mode") == "cli" else f"{ai_health.provider_name(used_cfg)} {model}".strip()
             if verbose:
                 print(f"[llm] {item_id} 主概要模型 {primary_fail.get('code')}，已换用 {label}", file=sys.stderr)
-            ai_health.record("summaryAI", primary_fail, cfg=model_cfg, switched_to=label)
+            ai_health.record("summaryAI", primary_fail, item_id=item_id, cfg=model_cfg, switched_to=label)
         else:
-            ai_health.clear("summaryAI")
+            ai_health.clear("summaryAI", item_id=item_id)
     elif api_side:
         # 1008 Owner：key 失效 / 欠费 / 断网一个原因一条，归并到 ai.summary，不按篇刷屏
-        ai_health.record("summaryAI", primary_fail or {**result, "code": code}, item_id=item_id,
-                         cfg=model_cfg if primary_fail else used_cfg)
+        ai_health.record("summaryAI", {**result, "code": code}, item_id=item_id, cfg=used_cfg)
     else:
         problems.report("enrich.summary", code, error or "概要没生成", item_id=item_id, title=title)
     return doc

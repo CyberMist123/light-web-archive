@@ -203,13 +203,14 @@ def plan(row: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
         return dict(NONE)
     if step == "render.check" and sub == "NOTE_DAMAGED":   # 只认这个码；别的码照通用规则（账号类永远 human）
         return _restore_plan(row, now)
-    if step.startswith("ai.") and (transient or sub in ("AUTH_FAILED", "QUOTA_EXCEEDED")):
-        # 1008：AI 接口故障归并的那一条（ai_health）。key / 欠费要人先换 key（面板保留「打开设置」），换好点「现在修」= 补跑；
-        # 断网 / 限流 / 服务挂这类临时的，自愈轮自动补
+    if sub in ("AUTH_FAILED", "QUOTA_EXCEEDED"):
+        return dict(HUMAN)
+    if step.startswith("ai.") and transient:
+        # 仅对临时故障补跑，密钥和额度问题不启动批处理。
         name = {"ai.summary": "enrich_pending", "ai.vision": "enrich_pending", "ai.refine": "refine_run",
                 "ai.embed": "embed"}.get(step)
         if not name:
-            return _manual("问答接口出错：到设置里点「测试」看文本 AI 能不能用")
+            return _manual("到高级功能里测试归类所用的模型" if step == "ai.classify" else "到高级功能里测试问收藏所用的模型")
         return _run(name, auto=transient)
     if sub == "ARCHIVE_LAYOUT_CONFLICT":   # 1202：两种布局的归档目录同时在 / 迁移没做完——自愈轮不碰，写清下一步
         return _manual(f"收藏库里 {layout.ARCHIVE_NAMES[0]} 和 {layout.ARCHIVE_NAMES[1]} 同时存在（或归档布局迁移没做完）："

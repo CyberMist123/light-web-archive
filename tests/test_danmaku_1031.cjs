@@ -132,6 +132,11 @@ const key = (E, target, k, extra = {}) => { const e = E.dom.event('keydown', { k
   // ── 设置：缺的补默认、越界夹住、不认识的就近取档 ──
   {
     assert.deepEqual(DM.normalizeSettings(undefined), { on: true, opacity: 0.9, scale: 1, area: 0.5, speed: 1, block: { scroll: false, top: false, bottom: false } });
+    const filter = new DM.Engine({ownerDocument:{},clientWidth:720,clientHeight:405});
+    filter.setSettings({rules:[{text:'[unclosed',regex:true},{text:'高级.*两行',regex:true},{text:'普通 词',regex:false}]});
+    assert.equal(filter.filters.length,2);
+    assert.ok(filter.filters[0]('高级弹幕\n静态两行'));
+    assert.ok(filter.filters[1]('普通\r\n词'));
     const s = DM.normalizeSettings({ on: false, opacity: 5, scale: 0.1, area: 0.3, speed: 9, block: { top: 1 } });
     assert.deepEqual(s, { on: false, opacity: 1, scale: 0.5, area: 0.25, speed: 1.7, block: { scroll: false, top: true, bottom: false } });
     assert.equal(DM.sourceIdOf('bili-BV1aa4a1a7a1', ''), 'BV1aa4a1a7a1');
@@ -210,7 +215,7 @@ const key = (E, target, k, extra = {}) => { const e = E.dom.event('keydown', { k
     assert.ok(c, 'B 站视频挂上弹幕');
     assert.ok(!B.media.__lbDanmaku && !B.media.querySelector('.lb-dm-toggle') && !B.media.querySelector('.lb-dm-ovbtn'), '小红书视频不出弹幕控件');
     const bar = A.media.querySelector('.lb-media-tools');
-    assert.deepEqual(bar.children.map(b => b.textContent).slice(-2), ['弹幕', '弹幕设置'], '工具行末尾「弹幕」「弹幕设置」');
+    assert.deepEqual(bar.children.slice(-2).map(b => b.querySelector('.lb-visually-hidden').textContent), ['弹幕', '弹幕设置'], '工具行末尾「弹幕」「弹幕设置」');
     assert.ok(A.slide.querySelector('.lb-dm-layer'), '弹幕层叠在视频那一格里（.lb-media 里：全屏照样在）');
     assert.ok(!E.D.body.querySelector('.lb-dm-send') && !A.media.querySelector('.lb-dm-input'), '没有另一个发弹幕框了（写批注就是发弹幕）');
     // 1104 作者（参考 B 站）：两个都是电视形「弹」图标（字只给读屏），画面上不再浮一个圆「弹」
@@ -270,12 +275,11 @@ const key = (E, target, k, extra = {}) => { const e = E.dom.event('keydown', { k
     // 设置弹层：显示区域 / 速度 / 屏蔽 / 透明度
     c.menuBtn.click();
     assert.equal(c.panel.hidden, false, '「弹幕设置」打开弹层');
-    assert.match(c.panel.textContent, /按 D 开关弹幕/, '可见文字里说明了 D 键');
-    assert.match(c.panel.textContent, /不会发到 B 站/);
-    assert.match(c.panel.textContent, /原弹幕 3 条 · 我的批注弹幕 1 条/);
-    assert.match(c.panel.textContent, /发弹幕/, '说明了自己的弹幕从「发弹幕」框发');
+    assert.match(c.panel.textContent, /全局屏蔽词/);
+    assert.match(c.panel.textContent, /原弹幕 3 条 · 我的 1 条/);
+    assert.ok(c.panel.querySelector('.lb-dm-close'));
     const opt = text => c.panel.querySelectorAll('button').find(b => b.textContent === text);
-    for (const t of ['1/4 屏', '半屏', '全屏', '慢', '标准', '快', '很快', '滚动', '顶部', '底部', '收起']) assert.ok(opt(t), '弹层里有「' + t + '」');
+    for (const t of ['1/4 屏', '半屏', '全屏', '慢', '标准', '快', '很快', '滚动', '顶部', '底部', '关键词', '正则']) assert.ok(opt(t), '弹层里有「' + t + '」');
     opt('全屏').click(); await settle();
     assert.equal(host.settings.media.danmaku.area, 1); assert.equal(opt('全屏').getAttribute('aria-pressed'), 'true');
     opt('快').click(); await settle(); assert.equal(host.settings.media.danmaku.speed, 1.35);
@@ -288,7 +292,7 @@ const key = (E, target, k, extra = {}) => { const e = E.dom.event('keydown', { k
     assert.equal(host.saves, savesBefore + 1, '松手才存');
     ranges[1].value = '150'; ranges[1].dispatchEvent({ type: 'change' }); await settle();
     assert.equal(host.settings.media.danmaku.scale, 1.5);
-    opt('收起').click(); assert.equal(c.panel.hidden, true);
+    c.panel.querySelector('.lb-dm-close').click(); assert.equal(c.panel.hidden, true);
 
     // ④ 批注框存了一条带时间的批注（发 link-brain:annotations）→ 立刻飘出来（带细框）
     A.video.currentTime = 12.3456;
@@ -305,7 +309,7 @@ const key = (E, target, k, extra = {}) => { const e = E.dom.event('keydown', { k
     const mineRec = c.engine.live.find(r => r.d.mine && r.d.id === 'a5');
     assert.ok(mineRec && mineRec.el.classList.contains('is-mine'), '立刻飘出来、带 is-mine 细框');
     assert.equal(mineRec.d.text, '刚写的 一条批注', '换行压成空格');
-    assert.match(c.panel.textContent, /我的批注弹幕 2 条/);
+    assert.match(c.panel.textContent, /我的 2 条/);
     // 很长的批注只飘前 40 个字
     const long = '长'.repeat(60);
     W.trigger('link-brain:annotations', 'bili-' + SID, { annotations: [...notes1.annotations, { id: 'a6', ts: 'x', text: long, video_t: 100 }], deleted: [] });
@@ -359,7 +363,7 @@ const key = (E, target, k, extra = {}) => { const e = E.dom.event('keydown', { k
 
     // ⑥ 1219 全屏底部发弹幕框：Enter 唤出聚焦、记开始打字秒数、IME 组字不误发、超时打字照样立刻飘过、写坏 .corrupt 保护
     assert.ok(c3.fsBox && c3.fsField && c3.fsBtn, '工具行内置全屏发弹幕框');
-    assert.deepEqual(A2.media.querySelector('.lb-media-tools').children.map(b => b.textContent).slice(-2), ['弹幕', '弹幕设置'], '工具行末尾两项保持不变');
+    assert.deepEqual(A2.media.querySelector('.lb-media-tools').children.slice(-2).map(b => b.querySelector('.lb-visually-hidden').textContent), ['弹幕', '弹幕设置'], '工具行末尾两项保持不变');
     A2.media.classList.add('is-lb-fullscreen');
     E.D.fullscreenElement = A2.media;
     A2.video.currentTime = 18.5;

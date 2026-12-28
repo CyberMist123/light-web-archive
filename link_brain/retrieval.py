@@ -773,7 +773,7 @@ def keyword_hits(query, items):
     return _keyword_sort(hits)
 
 
-def search(query, limit=20, offset=0):
+def search(query, limit=20, offset=0, *, allow_wiki=True):
     from .ask import load_items, query_terms
     from . import storage
     items = load_items()
@@ -781,12 +781,17 @@ def search(query, limit=20, offset=0):
     if not hits and not query.startswith("#"):
         fallback = query_terms(query)
         hits = _keyword_sort([(s, fuzzy, it) for it in items for s, fuzzy in [match(it, fallback)] if s > 0])
+    from . import ai_config, personal_wiki_search as pws
+    if query and allow_wiki and ai_config.feature("personalWiki"):
+        pages = pws.search(query, storage.vault_root(), limit=None)
+        hits = [(p["score"], False, pws.source_item(p)) for p in pages] + hits
     terms = keyword_terms(query, items)
     offset = max(0, int(offset or 0))
     page = hits[offset:offset + max(0, int(limit))]
     results = []
     for s, fuzzy, it in page:
-        results.append({"item_id": it["id"], "title": it["title"], "score": s, "starred": bool(it.get("starred")),
+        results.append({"item_id": it["id"], "title": it["title"], "score": s,
+                        **({"source_kind": "wiki"} if it.get("source_kind") == "wiki" else {}), "starred": bool(it.get("starred")),
                         "match": "possible" if fuzzy else "exact",
                         "excerpts": excerpts(it, terms, 700), "url": it.get("url"),
                         "visible_note": str(storage.vault_root() / it["note"]) if it.get("note") else None,

@@ -802,16 +802,10 @@ ${engrSel}::after{content:attr(data-text);position:absolute;left:0;top:0;color:t
   // 1221 作者「wiki 先隐藏」：没开个人 Wiki 的库，各页的 WIKI 按钮都不出；设置里一开 / 一关马上跟着变
   function wikiJump(btn) {
     if (!btn) return btn;
-    // 手机上没有插件可问：库里真有 Wiki 页就出
-    const inRoot = f => (f.parent ? (f.parent.path === '/' ? '' : f.parent.path) : (f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '')) === root;
-    const has = () => (app?.vault?.getMarkdownFiles?.() || []).some(f => inRoot(f) && app.metadataCache?.getFileCache?.(f)?.frontmatter?.['lb-page'] === 'wiki');
-    const sync = () => { btn.style.display = (mobile ? has() : feature('personalWiki')) ? '' : 'none'; };
+    const sync = () => { btn.style.display = feature('personalWiki') ? '' : 'none'; };
     sync();
-    if (app && app.workspace && typeof app.workspace.on === 'function') {
-      const ref = app.workspace.on('link-brain:settings', sync);
-      const mref = mobile && typeof app.metadataCache?.on === 'function' ? app.metadataCache.on('resolved', sync) : null;   // 冷启动时页头可能晚到
-      onUnload(() => { try { app.workspace.offref(ref); } catch {} try { if (mref) app.metadataCache.offref(mref); } catch {} });
-    }
+    const ref = app.workspace?.on?.('link-brain:settings', sync);
+    if (ref) onUnload(() => app.workspace.offref(ref));
     return btn;
   }
   function openSpace(r) { const p = provider(); if (r !== 'chat' && typeof p?.openLibraryPage === 'function') p.openLibraryPage(r); else openPage(r); }
@@ -819,8 +813,8 @@ ${engrSel}::after{content:attr(data-text);position:absolute;left:0;top:0;color:t
   function spaceSwitch(parent, current, { onCurrent = null } = {}) {
     const nav = parent.createEl('nav', { cls: 'lb-space-switch' });   // 不设 aria-label / title：Obsidian 会渲染成悬浮框
     for (const [r, label] of SPACES) {
-      if (r === 'wiki' && r !== current && !feature('personalWiki')) continue;   // 1218：个人 Wiki 没开不出 WIKI 胶囊
       const b = nav.createEl('button', { cls: 'lb-space lb-space-' + r + (r === current ? ' is-current' : ''), text: label }); b.type = 'button';
+      if (r === 'wiki') wikiJump(b);
       if (r === current) { b.setAttribute('aria-current', 'page'); if (onCurrent) b.onclick = () => onCurrent(); }
       else b.onclick = () => openSpace(r);
     }

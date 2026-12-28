@@ -370,6 +370,7 @@ ${LB.brandCss('.lbc-title', '.lbc-engr')}
 .lbc-wrap button.lbi-add-btn{display:block;width:auto!important;height:28px!important;margin:8px 0 0 14px!important;padding:0 12px!important;border:1px dashed var(--c-line)!important;border-radius:999px!important;background:transparent!important;box-shadow:none!important;color:var(--c-muted);font:12.5px/1 var(--f-sans);cursor:pointer;}
 .lbc-wrap button.lbi-add-btn:hover{border-color:var(--c-ink)!important;color:var(--c-ink);}
 .lbi-tree-tip{margin:8px 0 0 14px;font-size:11.5px;line-height:1.6;color:var(--c-faint);}
+.lbc-wiki-results:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0;color:var(--text-muted);font-size:var(--font-ui-small)}
 .lbi-wiki-mark{flex:none;font-size:10.5px;color:var(--text-faint);}
 .lbi-wiki-mark.has-page{color:var(--text-muted);}
 .lbi-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin:2px 5px 4px;font-size:13px;line-height:1.7;}
@@ -3033,6 +3034,33 @@ function askName(title) {
 }
 
 // ── 网格 ──
+const wikiResults = imain.createEl('div', { cls: 'lbc-wiki-results' });
+wikiResults.hidden = true;
+let wikiTerm = '', wikiTimer;
+function searchWiki(query) {
+  const p = provider();
+  const term = !simplePage && LB.feature('personalWiki') && p?.wikiCall ? query : '';
+  if (term === wikiTerm) return;
+  wikiTerm = term;
+  clearTimeout(wikiTimer);
+  wikiResults.empty(); wikiResults.hidden = true;
+  if (!term) return;
+  wikiTimer = setTimeout(async () => {
+    try {
+      const {results} = await p.wikiCall('search', {args:['--', term]});
+      if (term !== wikiTerm || !results?.length || !LB.feature('personalWiki')) return;
+      wikiResults.empty();
+      wikiResults.createEl('span', {text:'Wiki'});
+      for (const page of results) {
+        const link = wikiResults.createEl('button', {cls:'lbc-pick', text:page.title});
+        link.type = 'button';
+        link.onclick = () => LB.openNote('PersonalWiki/' + page.file);
+      }
+      wikiResults.hidden = false;
+    } catch (e) { console.debug('[LWA] Wiki search', e.message); }
+  }, 220);
+}
+cleanups.push(() => clearTimeout(wikiTimer));
 const grid = imain.createEl('div', { cls: 'lbc-grid' });
 const listBox = imain.createEl('div', { cls: 'lbc-list' }); listBox.hidden = true;   // 1021「列表」视图（1023 起入口藏了，代码留着）
 // 「索引编辑」= 分类树视图（拖拽调层级、改名、合并、空分类删 / 留；每个分类后面生成 / 打开它的 wiki）：入口在「管理 → 索引编辑」
@@ -4172,6 +4200,7 @@ function render() {
   if (showIndex) { renderIndexBar(); renderIndexPanel(); renderIndexHead(); paintIndexSticky(); }
   else ihead.hidden = true;
   renderIndexFacets();
+  searchWiki(showIndex || viewMode === 'recent' ? '' : search.value.trim());
   const r = rankRows();
   // 1021「列表」：有结果时网格藏起来、画表格；没结果照旧在网格里出空状态（清除筛选 / 去问收藏）
   const listMode = viewMode === 'list' && !showIndex && !simplePage && (r.exact.length + r.possible.length) > 0;
@@ -4301,6 +4330,7 @@ if (app.workspace?.on && dv.component?.registerEvent) {
   }));
   // 10-03：「…→改标题 / 每行几列」改完就地换（不重建卡片）
   lbEvent(app.workspace, app.workspace.on('link-brain:catalog-prefs', () => { setTitle(); if (likesHideFrom() !== likesShownFor) { likesShownFor = likesHideFrom(); laidKey = null; render(); } histTool.hidden = !devLog(); paintSyncProg(); updatedBtn.classList.toggle('is-plain', !devLog()); const c = savedCols(); if (c !== cols) { cols = c; applyCols(); relayoutIfNeeded(); } reloadLayout(); }));
+  lbEvent(app.workspace, app.workspace.on('link-brain:settings', () => searchWiki(indexView || viewMode === 'recent' ? '' : search.value.trim())));
   lbEvent(app.workspace, app.workspace.on('link-brain:catalog-query', () => { if (takePendingQuery()) saveState(); }));
 }
 { const winTarget = typeof window !== 'undefined' && window && typeof window.addEventListener === 'function' ? window : null;

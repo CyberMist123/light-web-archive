@@ -53,6 +53,8 @@ function normalizeSettings(raw) {
     scale: num(r.scale, DEFAULTS.scale, 0.5, 2),
     area: nearest(r.area, AREAS, DEFAULTS.area),
     speed: nearest(r.speed, SPEEDS, DEFAULTS.speed),
+    ...(r.rules?.length ? { rules: r.rules } : {}),
+    ...(r.cc === false ? { cc: false } : {}),
     block: { scroll: !!b.scroll, top: !!b.top, bottom: !!b.bottom },
   };
 }
@@ -141,7 +143,21 @@ class Engine {
   setItems(items) { this.items = items.slice().sort((a, b) => a.time - b.time); this.reset(this.t); }
   setSettings(s) {
     const next = normalizeSettings(s), cur = this.settings;
-    const relayout = next.scale !== cur.scale || next.area !== cur.area || next.speed !== cur.speed || JSON.stringify(next.block) !== JSON.stringify(cur.block);
+    const changed = JSON.stringify(next.rules) !== JSON.stringify(cur.rules);
+    if (changed) {
+      this.filters = [];
+      for (const {text, regex} of next.rules || []) {
+        if (!regex) {
+          this.filters.push(value => value.replace(/[\r\n]+/g, ' ').includes(text));
+          continue;
+        }
+        try {
+          const re = new RegExp(text, 'us');
+          this.filters.push(value => re.test(value));
+        } catch { /* A damaged saved rule can still be removed from the list. */ }
+      }
+    }
+    const relayout = changed || next.scale !== cur.scale || next.area !== cur.area || next.speed !== cur.speed || JSON.stringify(next.block) !== JSON.stringify(cur.block);
     this.settings = next;
     if (relayout) { this.layout(); this.reset(this.t); }
   }
@@ -165,6 +181,7 @@ class Engine {
   emit(d, start, { force = false, visibleNow = false } = {}) {
     const s = this.settings;
     if (!force && (s.block[d.mode] || this.live.length >= MAX_LIVE)) return null;
+    if (!d.mine && this.filters?.some(match => match(d.text))) return null;
     const px = this.fontPx(d);
     if (d.mode === 'adv') return this.emitAdv(d, start, px);
     const w = this.measure(d.text, px, this.doc) + (d.mine ? 10 : 0);
@@ -430,15 +447,35 @@ function appendNoteDanmaku({ adapter, plugin, app: explicitApp = null, notesPath
 }
 
 function ensureStyle(doc) {
-  if (!doc || !doc.head || (typeof doc.getElementById === 'function' && doc.getElementById(STYLE_ID))) return;
-  if (typeof doc.getElementById !== 'function' && doc.head.querySelector && doc.head.querySelector('#' + STYLE_ID)) return;
+  if (!doc?.head) return;
+  const existing = doc.getElementById?.(STYLE_ID) || doc.head.querySelector?.('#' + STYLE_ID);
+  if (existing) {
+    if (existing.textContent !== CSS) existing.textContent = CSS;
+    return;
+  }
   const st = doc.createElement('style');
   st.id = STYLE_ID;
   st.textContent = CSS;
   doc.head.appendChild(st);
 }
 // 颜色只用样式集变量；弹幕字本身照 XML 的颜色，黑描边（和 B 站一样）
+function parseSrt(raw) {
+  const seconds = stamp => {
+    const [h, m, s] = stamp.replace(',', '.').split(':').map(Number);
+    return h * 3600 + m * 60 + s;
+  };
+  return raw.trim().split(/\r?\n\s*\r?\n/).flatMap(block => {
+    const m = block.match(/([\d:,.]+)\s*-->\s*([\d:,.]+)[^\n]*\n([\s\S]+)/);
+    if (!m) return [];
+    const time = seconds(m[1]), end = seconds(m[2]);
+    return end > time ? [{ time, end, text: m[3].replace(/<[^>]*>/g, '').trim() }] : [];
+  }).sort((a, b) => a.time - b.time);
+}
+
 const CSS = [
+  '.lb-dm-layer:not(.lb-preview) .lb-dm-item:not(.is-mine){pointer-events:auto;cursor:pointer}',
+  '.lb-cc{position:absolute;bottom:12%;left:5%;width:90%;text-align:center;white-space:pre-line;pointer-events:none;z-index:6;color:white;font:600 clamp(15px,2vw,34px)/1.4 system-ui;text-shadow:0 1px 3px black,0 0 4px black;-webkit-text-stroke:2px #0009;paint-order:stroke fill}',
+  '.lb-cc-raised .lb-cc{bottom:min(32%,116px)}.lb-dm-flash.is-on{bottom:35%;z-index:15}',
   '.lb-dm-layer{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:hidden;contain:strict;font-family:var(--lb-font-body);font-weight:700;line-height:1.25;}',
   '.lb-dm-layer[hidden]{display:none!important;}',
   '.lb-dm-item{position:absolute;left:0;top:0;white-space:pre;will-change:transform;user-select:none;text-shadow:1px 0 1px #000,-1px 0 1px #000,0 1px 1px #000,0 -1px 1px #000;}',
@@ -447,28 +484,47 @@ const CSS = [
   '.lb-dm-flash{position:absolute;left:12px;bottom:56px;z-index:5;pointer-events:none;padding:2px 10px;border-radius:var(--lb-radius-pill);background:rgb(0 0 0 / .6);color:#fff;font-family:var(--lb-font-body);font-size:var(--lb-fs-small);opacity:0;transition:opacity .2s;}',
   '.is-lb-fullscreen .lb-dm-flash{bottom:68px;left:16px;}',
   '.lb-dm-flash.is-on{opacity:1;}',
-  '.lb-dm-panel{position:absolute;left:8px;z-index:8;width:min(320px,calc(100% - 16px));box-sizing:border-box;padding:var(--lb-space-3);display:flex;flex-direction:column;gap:var(--lb-space-2);border:1px solid var(--lb-line);border-radius:var(--lb-radius);background:var(--lb-surface);color:var(--lb-ink);font-family:var(--lb-font-body);font-size:var(--lb-fs-small);box-shadow:0 6px 24px rgb(0 0 0 / .2);}',
-  '.lb-dm-panel[hidden]{display:none!important;}',
-  '.lb-dm-row{display:flex;align-items:center;gap:var(--lb-space-2);flex-wrap:wrap;}',
-  '.lb-dm-label{flex:0 0 4.5em;color:var(--lb-muted);}',
-  '.lb-dm-row input[type="range"]{flex:1;min-width:90px;margin:0;}',
-  '.lb-dm-val{min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums;}',
-  '.lb-dm-seg{display:flex;flex-wrap:wrap;gap:4px;}',
-  '.lb-dm-panel button{height:24px;padding:0 9px;border:1px solid var(--lb-line);border-radius:var(--lb-radius-pill);background:transparent;box-shadow:none;color:var(--lb-muted);font:inherit;cursor:pointer;}',
-  '.lb-dm-panel button[aria-pressed="true"]{background:var(--lb-accent);border-color:var(--lb-accent);color:var(--lb-surface);}',
-  '.lb-dm-panel .lb-dm-close{align-self:flex-end;}',
-  '.lb-dm-tip,.lb-dm-count{margin:0;color:var(--lb-muted);line-height:1.5;}',
-  // 高级弹幕：多行照原样（\n 换行），左上角对齐它写的坐标
-  '.lb-dm-item.is-adv{line-height:1.15;}',
-  // 1104 作者（参考 B 站播放器底栏）：「弹幕」「弹幕设置」是两个电视形图标——框里一个「弹」，右下角小角标：开关关着 = ⊘，设置 = 齿轮；颜色跟工具行的字
-  '.xhs-note .lb-media-tools button.lb-dm-icobtn,.lb-player-tools button.lb-dm-icobtn{display:inline-flex;align-items:center;justify-content:center;width:38px;min-width:0;padding:0 6px!important;color:#fff;}',
-  '.lb-dm-ico{position:relative;display:inline-block;width:24px;height:19px;box-sizing:border-box;margin-top:3px;border:2px solid currentColor;border-radius:5px;}',
-  '.lb-dm-ico::before{content:"弹";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:700 11px/1 var(--lb-font-body);}',
-  '.lb-dm-ico::after{content:"";position:absolute;right:-7px;bottom:-6px;width:12px;height:12px;box-sizing:border-box;border-radius:50%;background:#000;color:inherit;display:flex;align-items:center;justify-content:center;font:700 10px/1 var(--lb-font-body);}',
-  '.lb-dm-toggle[aria-pressed="true"] .lb-dm-ico::after{display:none;}',
-  '.lb-dm-toggle[aria-pressed="false"] .lb-dm-ico{opacity:.7;}',
-  '.lb-dm-toggle[aria-pressed="false"] .lb-dm-ico::after{border:1.6px solid currentColor;background:#000 linear-gradient(45deg,transparent 43%,currentColor 43%,currentColor 57%,transparent 57%);}',
-  '.lb-dm-menu .lb-dm-ico::after{content:"⚙";font-size:11px;}',
+  '.lb-dm-panel {--dm-blue:#44c9f4;position:absolute;z-index:14;left:8px;width:min(344px,calc(100% - 16px));box-sizing:border-box;display:flex;flex-direction:column;gap:13px;padding:15px 18px 13px;border:1px solid #ffffff10;border-radius:9px;background:rgb(17 19 24 / .90);backdrop-filter:blur(14px);box-shadow:0 6px 22px #0003;color:#fafafa;font:500 13px/1.45 system-ui,"Microsoft YaHei",sans-serif;max-height:calc(100% - 54px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;color-scheme:dark}',
+  '.lb-dm-panel[hidden]{display:none!important}',
+  '.lb-dm-panel>*{flex-shrink:0}',
+  '.lb-dm-row,.lb-dm-heading,.lb-dm-rule,.lb-dm-rule-mode{display:flex;align-items:center;gap:9px}',
+  '.lb-dm-heading,.lb-dm-rule-mode{justify-content:space-between}',
+  '.lb-dm-heading{font-size:14px;font-weight:600}',
+  '.lb-dm-label{flex:0 0 4.25em;white-space:nowrap}',
+  '.lb-dm-panel .lb-dm-row input[type=range]{flex:1;min-width:50px;margin:0;height:4px;box-shadow:none;background:linear-gradient(to right,var(--dm-blue) var(--fill),#ffffff45 var(--fill));border:0;border-radius:4px;appearance:none;cursor:pointer}',
+  '.lb-dm-panel .lb-dm-row input[type=range]::-webkit-slider-thumb{appearance:none;width:14px;height:14px;background:white;border:none;border-radius:50%}',
+  '.lb-dm-val{min-width:3em;font-weight:400;color:#ddd;text-align:right;font-variant-numeric:tabular-nums}',
+  '.lb-dm-seg{display:flex;gap:2px;flex:1;background:#ffffff14;border-radius:5px;padding:2px}',
+  '.lb-dm-panel button:not(.lb-dm-x){height:25px;min-width:0;flex:1;box-shadow:none;border:0;padding:0 4px;border-radius:4px;font:inherit;color:#dedfe2;cursor:pointer;background:transparent}',
+  '.lb-dm-panel button:hover{color:white;background:#ffffff1a}',
+  '.lb-dm-panel button[aria-pressed=true]{background:#ffffff1c;color:var(--dm-blue)}',
+  '.lb-dm-panel button.lb-dm-close{flex:none;font-size:21px;height:22px;line-height:1;color:#ddde}',
+  '.lb-dm-panel .lb-dm-rule-mode{border-top:1px solid #ffffff26;padding-top:12px}',
+  '.lb-dm-rule-mode .lb-dm-seg{flex:0 0 116px;font-size:12px}',
+  '.lb-dm-panel .lb-dm-rule input{flex:1;width:0;min-width:0;background:#ffffff12;border:1px solid #ffffff29;color:white;box-shadow:none;border-radius:5px;font:inherit;height:31px;padding:0 9px}',
+  '.lb-dm-panel .lb-dm-rule input::placeholder{color:#ffffff97}',
+  '.lb-dm-panel .lb-dm-rule input:focus{border-color:var(--dm-blue)}',
+  '.lb-dm-panel button.lb-dm-add{flex:0 0 54px;color:#091721;height:30px;background:var(--dm-blue);font-weight:600}',
+  '.lb-dm-rules{display:flex;gap:7px;flex-wrap:wrap}',
+  '.lb-dm-rules:empty{display:none}',
+  '.lb-dm-chip{display:inline-flex;align-items:center;max-width:100%;gap:5px;padding:3px 5px 3px 9px;border-radius:4px;background:#ffffff1c;font-size:12px}',
+  '.lb-dm-chip span{overflow-wrap:anywhere}',
+  '.lb-dm-chip button.lb-dm-x{background:transparent;box-shadow:none;border:none;color:#fff9;padding:0;width:16px;height:17px;font-size:16px}',
+  '.lb-dm-chip button.lb-dm-x:hover{color:white}',
+  '.lb-dm-count{color:#ffffffac;font-size:12px;line-height:1.4;margin:0!important}',
+  '.lb-dm-item.is-adv{line-height:1.15}',
+  '.xhs-note .lb-media-tools button.lb-dm-icobtn,.lb-player-tools button.lb-dm-icobtn{display:inline-flex;align-items:center;justify-content:center;width:37px;min-width:0;padding:0 6px!important;color:white;line-height:1}',
+  '.lb-dm-ico,.lb-dm-ico svg{display:block;width:24px;height:24px;flex:none}',
+  '.lb-dm-icobtn .lb-dm-ico{color:#fff}',
+  '.lb-dm-toggle[aria-pressed=true] .dm-minus,.lb-dm-toggle[aria-pressed=false] .dm-check{display:none}',
+  '.lb-dm-other{border-top:1px solid #fff3;padding-top:10px}',
+  '.lb-dm-other summary{display:flex;justify-content:space-between;align-items:center;cursor:pointer;list-style:none}',
+  '.lb-dm-other summary::after{content:"";width:6px;height:6px;border:solid #ddd;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-right:5px}',
+  '.lb-dm-other[open] summary::after{transform:rotate(225deg)}',
+  '.lb-dm-panel button.lb-cc-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;padding:0;margin-top:9px;color:white;background:none}',
+  '.lb-dm-panel button.lb-cc-toggle::after{content:"";width:30px;height:17px;border-radius:10px;background:radial-gradient(circle at 8.5px center,#fff 6px,transparent 6.5px) #ffffff45}',
+  '.lb-dm-panel button.lb-cc-toggle[aria-checked=true]::after{background:radial-gradient(circle at 21.5px center,#fff 6px,transparent 6.5px) var(--dm-blue)}',
+  '.lb-player-stage .lb-dm-panel,.is-lb-fullscreen .lb-dm-panel{left:auto!important;right:16px!important;top:auto!important;bottom:84px!important;max-height:calc(100% - 96px)}',
   // 1219：全屏底部感应发弹幕框（非全屏隐藏，不与笔记左栏批注框重复；全屏下移或按 Enter 浮出）
   '.lb-dm-fsbox{display:none!important;}',
   '.is-lb-fullscreen .lb-dm-fsbox{display:inline-flex!important;align-items:center;flex:1 1 200px;min-width:130px;max-width:460px;height:32px;margin:0 4px 0 2px;padding:0 3px 0 12px;box-sizing:border-box;border-radius:var(--lb-radius-pill,999px);background:rgb(255 255 255 / .13);border:1px solid rgb(255 255 255 / .18);order:3;transition:background-color .15s,border-color .15s;}',
@@ -482,7 +538,6 @@ const CSS = [
   '.is-lb-fullscreen .lb-dm-fsbtn:disabled{opacity:.5;cursor:default;}',
   '.is-lb-fullscreen .lb-dm-toggle{order:1;}',
   '.is-lb-fullscreen .lb-dm-menu{order:2;}',
-  '.is-lb-fullscreen .lb-dm-panel{top:auto!important;bottom:112px!important;left:clamp(16px,calc(50% - 220px),calc(100% - 336px))!important;right:auto!important;z-index:14;}',
   '@media (max-width: 720px){.is-lb-fullscreen .lb-dm-fsbox{flex:1 1 100%;max-width:none;order:-1;margin:0 0 4px 0;}}',
   '@media print{.lb-dm-layer,.lb-dm-panel,.lb-dm-flash,.lb-dm-fsbox{display:none!important;}}',
 ].join('\n');
@@ -508,6 +563,11 @@ function icoBtn(doc, cls, label) {
   const b = doc.createElement('button');
   b.type = 'button'; b.className = cls + ' lb-dm-icobtn'; b.setAttribute('aria-label', label);
   const ico = doc.createElement('span'); ico.className = 'lb-dm-ico'; ico.setAttribute('aria-hidden', 'true'); b.appendChild(ico);
+  // Both HUDs use the same 28 × 28 TV and status mark.
+  const badge = cls === 'lb-dm-toggle'
+    ? '<path class="dm-check" d="m16.6 21.6 2.9 2.8 6.2-6.2" stroke-width="2.2"/><g class="dm-minus"><circle cx="21" cy="21" r="4.9"/><path d="M18.6 21h4.8" stroke-width="1.8"/></g>'
+    : '<path d="m21 16 4.2 2.5v5L21 26l-4.2-2.5v-5z"/><circle cx="21" cy="21" r="1.65"/>';
+  ico.innerHTML = '<svg viewBox="0 0 28 28" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 2.2 3.2m7-3.2L15 5.2M13.3 22H7.5Q2 22 2 16.6v-6Q2 5.2 7.5 5.2h10.4q5.5 0 5.5 5.4v3.2"/><text x="12.6" y="17.5" text-anchor="middle" stroke="none" fill="currentColor" font-size="12" font-weight="700" font-family="Microsoft YaHei,sans-serif">弹</text>' + badge + '</svg>';
   const t = doc.createElement('span'); t.className = 'lb-visually-hidden'; t.textContent = label; b.appendChild(t);
   return b;
 }
@@ -553,11 +613,21 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
   };
 
   // 原弹幕：当前版本 manifest 里 role=danmaku、download_status=ok 的那个文件
+  let cues = [], ccError = '';
   let orig = [], origState = 'none', origError = '';
   const ver = Number(meta.current_version) || 0;
   if (ver > 0) {
     const vdir = `raw/v${String(ver).padStart(4, '0')}`;
     const manifest = await readJson(adapter, `${base}/${vdir}/manifest.json`);
+    if (!preview) {
+      const tracks = (manifest?.media || []).filter(m => m?.role === 'subtitle' && m.download_status === 'ok' && m.file && !m.file.includes('..'));
+      const track = tracks.find(m => /^zh/i.test(m.lang)) || tracks[0];
+      if (track) {
+        try { cues = parseSrt(await adapter.read(base + '/' + track.file)); }
+        catch (e) { ccError = '字幕读取失败：' + e.message; }
+        if (!cues.length && !ccError) ccError = '字幕文件没有可播放的时间轴';
+      }
+    }
     const entry = manifest && Array.isArray(manifest.media) ? manifest.media.find(m => m && m.role === 'danmaku' && m.download_status === 'ok' && typeof m.file === 'string') : null;
     if (entry && !/(^|\/)\.\.(\/|$)/.test(entry.file)) {
       const file = `${base}/${entry.file}`, key = file + '#' + (entry.sha256 || entry.bytes || '');
@@ -592,6 +662,7 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
   // 画面上的层：挂在视频那一格（.lb-slide）里，全屏的是整块 .lb-media，所以全屏照样在
   const slide = (typeof video.closest === 'function' && video.closest('.lb-slide')) || video.parentElement || media;
   const layer = div(doc, 'lb-dm-layer'); layer.setAttribute('aria-hidden', 'true');
+  if (preview) layer.classList.add('lb-preview');
   slide.appendChild(layer);
   const flash = div(doc, 'lb-dm-flash'); slide.appendChild(flash);
   const engine = new Engine(layer, { measure: makeMeasure(doc, layer), kMin: preview ? PREVIEW_K_MIN : 0.55 });
@@ -619,11 +690,29 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
   }
   const toggleBtn = icoBtn(doc, 'lb-dm-toggle', '弹幕');
   const menuBtn = icoBtn(doc, 'lb-dm-menu', '弹幕设置');
-  if (bar) { bar.appendChild(toggleBtn); bar.appendChild(menuBtn); }
 
+
+  let ccBtn, caption;
+  const paintCC = () => {
+    if (!caption) return;
+    const t = video.currentTime, cue = cues[upperBound(cues, t) - 1];
+    const line = !caption.hidden && cue && t < cue.end ? cue.text : '';
+    if (caption.textContent !== line) caption.textContent = line;
+  };
+  if (bar && !preview && cues.length) {
+    caption = div(doc, 'lb-cc');
+    slide.appendChild(caption);
+    video.addEventListener('timeupdate', paintCC);
+    video.addEventListener('seeking', paintCC);
+  }
+
+  if (bar) { bar.appendChild(toggleBtn); bar.appendChild(menuBtn); }
   // 设置弹层（挂在 .lb-media 里：全屏里打开也看得见）
   const panel = div(doc, 'lb-dm-panel'); panel.hidden = true;
   panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', '弹幕设置');
+  const heading = div(doc, 'lb-dm-heading', '弹幕设置');
+  const closeBtn = btn(doc, 'lb-dm-close', '×'); closeBtn.setAttribute('aria-label', '收起');
+  heading.appendChild(closeBtn); panel.appendChild(heading);
   const row = (label) => { const r = div(doc, 'lb-dm-row'); r.appendChild(div(doc, 'lb-dm-label', label)); panel.appendChild(r); return r; };
   const range = (label, min, max, step, key, toVal, fromVal) => {
     const r = row(label);
@@ -633,28 +722,100 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
     r.appendChild(input); r.appendChild(val);
     input.addEventListener('input', () => { setSetting({ [key]: fromVal(input.value) }, false); });
     input.addEventListener('change', () => { setSetting({ [key]: fromVal(input.value) }, true); });
-    return { sync: s => { input.value = String(toVal(s[key])); val.textContent = Math.round(s[key] * 100) + '%'; }, input };
+    return { sync: s => { input.value = String(toVal(s[key])); input.style?.setProperty?.('--fill', (Number(input.value)-min)/(max-min)*100 + '%'); val.textContent = Math.round(s[key] * 100) + '%'; }, input };
   };
   const seg = (label, list, key) => {
     const r = row(label), box = div(doc, 'lb-dm-seg'); r.appendChild(box);
     const bs = list.map(([v, text]) => { const b = btn(doc, 'lb-dm-opt', text); b.addEventListener('click', () => setSetting({ [key]: v }, true)); box.appendChild(b); return [v, b]; });
     return { sync: s => { for (const [v, b] of bs) b.setAttribute('aria-pressed', String(s[key] === v)); }, buttons: bs };
   };
-  const ctlOpacity = range('透明度', 10, 100, 5, 'opacity', v => Math.round(v * 100), x => Number(x) / 100);
-  const ctlScale = range('字号', 50, 200, 10, 'scale', v => Math.round(v * 100), x => Number(x) / 100);
-  const ctlArea = seg('显示区域', AREAS, 'area');
-  const ctlSpeed = seg('滚动速度', SPEEDS, 'speed');
-  const blockRow = row('屏蔽'), blockBox = div(doc, 'lb-dm-seg'); blockRow.appendChild(blockBox);
+  const blockRow = row('类型屏蔽'), blockBox = div(doc, 'lb-dm-seg'); blockRow.appendChild(blockBox);
   const blockBtns = BLOCKS.map(([k, text]) => {
     const b = btn(doc, 'lb-dm-opt', text);
     b.addEventListener('click', () => { const cur = settingsOf(plugin); setSetting({ block: { ...cur.block, [k]: !cur.block[k] } }, true); });
     blockBox.appendChild(b); return [k, b];
   });
+  const ctlArea = seg('显示区域', AREAS, 'area');
+  const ctlOpacity = range('不透明度', 10, 100, 5, 'opacity', v => Math.round(v * 100), x => Number(x) / 100);
+  const ctlScale = range('弹幕字号', 50, 200, 10, 'scale', v => Math.round(v * 100), x => Number(x) / 100);
+  const ctlSpeed = seg('弹幕速度', SPEEDS, 'speed');
+  const editor = div(doc, 'lb-dm-rule');
+  const modeRow = div(doc, 'lb-dm-rule-mode');
+  modeRow.appendChild(div(doc, '', '全局屏蔽词'));
+  panel.appendChild(modeRow);
+  panel.appendChild(editor);
+  const keyword = doc.createElement('input');
+  keyword.placeholder = '输入屏蔽词';
+  const regex = btn(doc, 'lb-dm-regex', '正则');
+  const add = btn(doc, 'lb-dm-add', '添加');
+  const plain = btn(doc, 'lb-dm-plain', '关键词');
+  const types = div(doc, 'lb-dm-seg');
+  types.appendChild(plain); types.appendChild(regex); modeRow.appendChild(types);
+  editor.appendChild(keyword); editor.appendChild(add);
+  const rulesBox = div(doc, 'lb-dm-rules');
+  panel.appendChild(rulesBox);
+  const setRegex = on => {
+    regex.setAttribute('aria-pressed', String(on));
+    plain.setAttribute('aria-pressed', String(!on));
+    keyword.placeholder = on ? '输入正则表达式' : '输入关键词';
+  };
+  setRegex(false);
+  plain.addEventListener('click', () => setRegex(false));
+  regex.addEventListener('click', () => setRegex(true));
+  const addRule = async () => {
+    const text = keyword.value.trim(), pattern = regex.getAttribute('aria-pressed') === 'true';
+    if (!text) return;
+    if (pattern) {
+      try { new RegExp(text, 'us'); }
+      catch { say('正则表达式有误，请检查后再添加', 'warn'); return; }
+    }
+    const rules = settingsOf(plugin).rules || [];
+    if (rules.some(r => r.text === text && r.regex === pattern)) return showFlash('已在屏蔽列表');
+    if (await setSetting({ rules: [...rules, { text, regex: pattern }] }, true)) keyword.value = '';
+  };
+  add.addEventListener('click', addRule);
+  keyword.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addRule(); }
+  });
+  if (!preview) layer.addEventListener('click', e => {
+    const item = e.target.closest('.lb-dm-item:not(.is-mine)');
+    if (!item) return;
+    e.stopPropagation();
+    openPanel();
+    keyword.value = item.textContent.replace(/[\r\n]+/g, ' ');
+    setRegex(false);
+    keyword.scrollIntoView?.({block:'nearest'});
+    keyword.focus();
+    keyword.select();
+  });
+  let lastRules;
+  function renderRules(rules = []) {
+    const key = JSON.stringify(rules);
+    if (lastRules === key) return;
+    lastRules = key;
+    rulesBox.textContent = '';
+    for (const rule of rules) {
+      const line = div(doc, 'lb-dm-chip'), label = doc.createElement('span');
+      label.textContent = (rule.regex ? '正则 · ' : '') + rule.text;
+      const remove = btn(doc, 'lb-dm-x', '×');
+      remove.setAttribute('aria-label', '移除 ' + rule.text);
+      remove.addEventListener('click', () => setSetting({ rules: rules.filter(r => r !== rule) }, true));
+      line.appendChild(label); line.appendChild(remove); rulesBox.appendChild(line);
+    }
+  }
   const count = doc.createElement('p'); count.className = 'lb-dm-count'; panel.appendChild(count);
-  const tip = doc.createElement('p'); tip.className = 'lb-dm-tip';
-  tip.textContent = '点一下画面再按 D 开关弹幕（全屏里也能按，或点工具行的「弹」图标）。自己的弹幕 = 视频下面「发弹幕」框里发的，带细框飘，只存在本机，不会发到 B 站。';
-  panel.appendChild(tip);
-  const closeBtn = btn(doc, 'lb-dm-close', '收起'); panel.appendChild(closeBtn);
+  if (caption || ccError) {
+    const other = doc.createElement('details'); other.className = 'lb-dm-other';
+    const summary = doc.createElement('summary'); summary.textContent = '其他设置';
+    other.appendChild(summary);
+    if (caption) {
+      ccBtn = btn(doc, 'lb-cc-toggle', 'CC 字幕');
+      ccBtn.setAttribute('role', 'switch');
+      ccBtn.addEventListener('click', () => setSetting({ cc: caption.hidden }, true));
+      other.appendChild(ccBtn);
+    } else other.appendChild(div(doc,'lb-dm-count',ccError));
+    panel.appendChild(other);
+  }
   media.appendChild(panel);
 
 
@@ -691,7 +852,7 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
   const updateCount = () => {
     const nMine = engine.items.reduce((n, d) => n + (d.mine ? 1 : 0), 0);
     const head = origState === 'ok' ? `原弹幕 ${orig.length} 条` : origState === 'failed' ? `原弹幕没读出来（${origError}）` : '这条视频没存下原弹幕';
-    count.textContent = `${head} · 我的批注弹幕 ${nMine} 条` + (notesDoc.broken ? `（${NOTES_FILE} 读不懂，先没播）` : '');
+    count.textContent = `${head} · 我的 ${nMine} 条` + (notesDoc.broken ? `（${NOTES_FILE} 读不懂，先没播）` : '');
   };
 
   const placePanel = () => {
@@ -719,6 +880,12 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
   function applySettings() {
     if (!alive()) { ctl.destroy(); return; }
     const s = settingsOf(plugin);
+    renderRules(s.rules);
+    if (caption) {
+      caption.hidden = s.cc === false;
+      ccBtn.setAttribute('aria-checked', String(!caption.hidden));
+      paintCC();
+    }
     layer.style.opacity = String(s.opacity);
     layer.hidden = !s.on;
     media.classList.toggle('lb-dm-off', !s.on);
@@ -955,6 +1122,38 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
     toggle(true);
   };
   doc.addEventListener('keydown', onKey);
+  // 只接管当前视频。焦点可能在全屏的 shadow DOM 里。
+  const markActive = e => { doc.__lbActiveMedia = e.target === video ? media : e.target?.closest?.('.lb-media,.lb-player-stage'); };
+  const playbackKey = e => {
+    if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !alive()) return;
+    const target = e.composedPath?.()[0] || e.target;
+    if (target?.isContentEditable || target?.closest?.('input,textarea,select,.cm-editor,[contenteditable=true]')) return;
+    const full = media.classList.contains('is-lb-fullscreen');
+    const inView = media.contains(e.target) || (media.classList.contains('lb-player-stage') && e.target === media.parentElement?.parentElement);
+    if (!full && (doc.fullscreenElement || (!inView && !(doc.__lbActiveMedia === media && e.target === doc.body)))) return;
+    const key = e.key;
+    if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(key)) return;
+    if (key === ' ' && target?.closest?.('button,a,summary') && !target.closest('.hud-btn')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (key === ' ') {
+      if (!e.repeat) video.paused ? video.play() : video.pause();
+    } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+      const value = video.muted ? 0 : Math.round(video.volume * 100);
+      video.volume = clamp(value + (key === 'ArrowUp' ? 5 : -5), 0, 100) / 100;
+      video.muted = false;
+      showFlash('音量 ' + Math.round(video.volume * 100) + '%');
+    } else if (Number.isFinite(video.duration)) {
+      const t = clamp(video.currentTime + (key === 'ArrowRight' ? 5 : -5), 0, video.duration);
+      video.currentTime = t;
+      showFlash((key === 'ArrowRight' ? '快进  ' : '快退  ') + Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'));
+    }
+  };
+  if (!preview) {
+    doc.addEventListener('pointerdown', markActive, true);
+    video.addEventListener('play', markActive);
+    doc.addEventListener('keydown', playbackKey, true);
+  }
 
   const blurAfterMouse = (b, e) => { if (e && e.detail && typeof b.blur === 'function') b.blur(); };
   toggleBtn.addEventListener('click', e => { blurAfterMouse(toggleBtn, e); toggle(false); });
@@ -984,10 +1183,17 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
       if (destroyed) return;
       destroyed = true;
       cinema?.();
+      video.removeEventListener('timeupdate', paintCC);
+      video.removeEventListener('seeking', paintCC);
+      caption?.remove();
       stopLoop(); clearTimeout(flashTimer);
       try { if (ro) ro.disconnect(); } catch {}
       try { if (wsRef && ws && typeof ws.offref === 'function') ws.offref(wsRef); } catch {}
       doc.removeEventListener('keydown', onKey);
+      doc.removeEventListener('keydown', playbackKey, true);
+      doc.removeEventListener('pointerdown', markActive, true);
+      video.removeEventListener('play', markActive);
+      if (doc.__lbActiveMedia === media) doc.__lbActiveMedia = null;
       doc.removeEventListener('pointerdown', onDocDown, true);
       for (const [t, fn] of [['play', onPlay], ['playing', onPlay], ['pause', onPause], ['ended', onPause], ['seeked', onSeeked], ['emptied', onReset]]) video.removeEventListener(t, fn);
       engine.clear();

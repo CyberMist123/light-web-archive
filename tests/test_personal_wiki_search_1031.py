@@ -96,9 +96,14 @@ def test_mcp_pwiki_registered_and_described():
     assert tool["inputSchema"]["additionalProperties"] is False
 
 
-def test_mcp_pwiki_list_search_and_read(vault):
+@pytest.fixture
+def wiki_enabled(monkeypatch):
+    monkeypatch.setattr(ask.ai_config, "features", lambda raw=None: {"personalWiki": True})
+
+
+def test_mcp_pwiki_list_search_and_read(vault, wiki_enabled):
     write_pages(vault)
-    c = ctx(vault)
+    c = ctx(vault, folders=("PersonalWiki",))
     listed = mt.call(c, "pwiki", {})
     assert listed["count"] == 3 and {p["title"] for p in listed["pages"]} == {"住宿偏好", "辣椒酱清单", "机场交通"}
     assert set(listed["pages"][0]) == {"id", "title", "role", "tags", "lead", "updated"}
@@ -116,27 +121,30 @@ def test_mcp_pwiki_list_search_and_read(vault):
     assert e.value.code == "NOT_FOUND"
 
 
-def test_mcp_pwiki_needs_open_library(vault):
+def test_mcp_pwiki_needs_open_library(vault, wiki_enabled):
     write_pages(vault)
     with pytest.raises(Denied) as e:
         mt.call(ctx(vault, folders=()), "pwiki", {})
     assert e.value.code == "NOT_OPEN"
     assert mt.call(ctx(vault, folders=("PersonalWiki",)), "pwiki", {})["count"] == 3
-    assert mt.call(ctx(vault), "pwiki", {"query": "量子计算"})["found"] == 0
+    with pytest.raises(Denied):
+        mt.call(ctx(vault), "pwiki", {})
+    assert mt.call(ctx(vault, local=True), "pwiki", {"query": "量子计算"})["found"] == 0
 
 
 # ---------------------------------------------------------------- 问收藏注入
 
-def test_ask_puts_wiki_block_before_evidence_and_returns_wiki(monkeypatch, tmp_path):
+def test_ask_returns_numbered_wiki_evidence(monkeypatch, tmp_path, wiki_enabled):
     seen = _setup(monkeypatch, tmp_path)
     write_pages(tmp_path)
     r = ask.answer("机场到市区怎么走")
     _prompt, material = seen[-1]
-    assert "【用户的 Wiki" in material and "《机场交通》" in material and "机场快线" in material
-    assert material.index("【用户的 Wiki") < material.index("【证据】")
+    assert "机场快线" in material
     assert r["status"] == "ok" and r["wiki"] == [{"id": "pw-aaaaaaaaaaaa03", "title": "机场交通"}]
-    # 来源编号不动：Wiki 不进 sources
-    assert all(not str(s.get("id", "")).startswith("pw-") for s in r["sources"])
+    src = next(s for s in r["sources"] if s.get("source_kind") == "wiki")
+    assert src["note"].startswith("PersonalWiki/") and src["note"].endswith(".md")
+    assert f"[来源{src['citation']}] 机场交通" in material
+    assert src["id"] in r["source_ids"]
 
 
 def test_ask_without_wiki_hit_or_switched_off_is_unchanged(monkeypatch, tmp_path):
@@ -150,7 +158,7 @@ def test_ask_without_wiki_hit_or_switched_off_is_unchanged(monkeypatch, tmp_path
     assert "【用户的 Wiki" not in seen[-1][1] and "wiki" not in r and r["status"] == "ok"
 
 
-def test_ask_wiki_error_does_not_break_answer(monkeypatch, tmp_path):
+def test_ask_wiki_error_does_not_break_answer(monkeypatch, tmp_path, wiki_enabled):
     seen = _setup(monkeypatch, tmp_path)
     write_pages(tmp_path)
 
@@ -161,6 +169,127 @@ def test_ask_wiki_error_does_not_break_answer(monkeypatch, tmp_path):
     assert r["status"] == "ok" and "wiki" not in r and "【用户的 Wiki" not in seen[-1][1] and "【证据】" in seen[-1][1]
 
 
-def test_with_wiki_block_falls_back_to_append():
-    out = ask.with_wiki_block("没有证据段的文字", [{"id": "x", "title": "T", "tags": ["a"], "text": "正文"}])
-    assert out.startswith("没有证据段的文字") and "《T》 #a\n正文" in out
+def test_only_wiki_hit_and_explicit_scope(monkeypatch, tmp_path, wiki_enabled):
+    seen = _setup(monkeypatch, tmp_path)
+    monkeypatch.setattr(ask, "load_items", lambda: [])
+    write_pages(tmp_path)
+    reply = ask.answer("机场到市区怎么走")
+    assert reply["source_ids"] == ["pw-aaaaaaaaaaaa03"] and "机场快线" in seen[-1][1]
+    assert ask.answer("它怎么走", source_ids=reply["source_ids"])["source_ids"] == reply["source_ids"]
+    for kwargs in ({"source_ids":[]}, {"exclude_ids":reply["source_ids"]}, {"allow_wiki":False}):
+        assert not ask.answer("机场到市区怎么走", **kwargs)["sources"]
+
+
+def test_wiki_toggle_and_remote_grants(tmp_path, monkeypatch):
+    from link_brain import ai_config, retrieval
+    seen = _setup(monkeypatch, tmp_path)
+    monkeypatch.setattr(ask, "load_items", lambda: [])
+    write_pages(tmp_path)
+    config = tmp_path / "plugin-settings.json"
+    monkeypatch.setattr(ai_config, "data_json_path", lambda: config)
+    shared = ctx(tmp_path, folders=("@xhs", "PersonalWiki"))
+    public = ctx(tmp_path)
+    local = ctx(tmp_path, local=True)
+    for enabled in (False, True, False):
+        storage.write_json(config, {"features":{"personalWiki":enabled}})
+        assert bool(retrieval.search("机场交通")["results"]) == enabled
+        assert ("pwiki" in [t["name"] for t in mt.remote_tools("read", shared.policy)]) == enabled
+        assert "pwiki" not in [t["name"] for t in mt.remote_tools("read", public.policy)]
+        assert bool(mt.call(local, "search", {"query":"机场交通"})["results"]) == enabled
+        assert bool(mt.call(shared, "ask", {"question":"机场到市区怎么走"})["sources"]) == enabled
+        assert not mt.call(public, "ask", {"question":"机场到市区怎么走"})["sources"]
+        assert not mt.call(public, "lb_search", {"query":"机场交通"})["results"]
+        if enabled:
+            page = mt.call(shared, "pwiki", {"id":"机场交通"})
+            assert "机场快线" in page["text"]
+            assert shared.policy.allowed_file(page["file"])
+            assert not public.policy.allowed_file(page["file"])
+        else:
+            assert "PersonalWiki" not in shared.policy.roots()
+            assert not mt.call(shared, "search", {"query":"机场交通"})["results"]
+            with pytest.raises(Denied):
+                mt.call(shared, "pwiki", {})
+            with pytest.raises(Denied):
+                mt.call(shared, "files", {"path":"PersonalWiki"})
+    assert not shared.policy.allowed_file(page["file"])
+    assert len(seen) == 1
+
+def test_cli_search_needs_opt_in(vault, monkeypatch, capsys):
+    import json
+    from link_brain import ai_config
+    write_pages(vault)
+    config = vault / "settings.json"
+    monkeypatch.setattr(ai_config, "data_json_path", lambda: config)
+    assert pw.main_fast(["list"]) == 2
+    assert json.loads(capsys.readouterr().out)["code"] == "DISABLED"
+    storage.write_json(config, {"features": {"personalWiki": True}})
+    assert pw.main_fast(["search", "--", "机场交通"]) == 0
+    assert json.loads(capsys.readouterr().out)["results"][0]["title"] == "机场交通"
+
+
+def test_revoked_wiki_context_not_replayed_from_thread(tmp_path, monkeypatch):
+    from link_brain import ai_config
+    seen = _setup(monkeypatch, tmp_path, answer="私有偏好测试 [来源1]")
+    config = tmp_path / "plugin-settings.json"
+    monkeypatch.setattr(ai_config, "data_json_path", lambda: config)
+    storage.write_json(config, {"features": {"personalWiki": True}})
+    write_pages(tmp_path)
+    initial = ask.answer("机场到市区怎么走", mode="direct")
+    assert initial["wiki"] and initial["turn_id"]
+    storage.write_json(config, {"features": {"personalWiki": False}})
+    seen.clear()
+    result = ask.answer("机场交通", thread_id=initial["thread_id"], mode="direct")
+    assert seen and not result.get("wiki")
+    assert all("私有偏好测试" not in material for _, material in seen)
+
+@pytest.mark.parametrize("ident", ["tr-stay", "aios-7", "airport", None])
+def test_wiki_ids_are_opaque_through_followup_and_revocation(tmp_path, monkeypatch, ident):
+    from link_brain import ai_config, ask_turns
+    seen = _setup(monkeypatch, tmp_path, answer="私密结论 [来源1]")
+    monkeypatch.setattr(ask, "load_items", lambda: [])
+    config = tmp_path / "settings.json"
+    monkeypatch.setattr(ai_config, "data_json_path", lambda: config)
+    storage.write_json(config, {"features": {"personalWiki": True}})
+    if ident:
+        write_pages(tmp_path, [(ident, "私有机场交通", [], "机场交通要坐机场快线")])
+    else:
+        root = tmp_path / "PersonalWiki"
+        root.mkdir()
+        (root / "私有机场交通.md").write_text("机场交通要坐机场快线", encoding="utf-8")
+        ident = pws.list_pages(tmp_path)[0]["id"]
+        assert ident.startswith("pf-")
+    local = ctx(tmp_path, local=True)
+    remote = ctx(tmp_path)
+    first = ask.answer("机场交通", mode="direct")
+    assert first["source_ids"] == [ident]
+    tid = first["thread_id"]
+    assert ask.answer("需要提前买票吗", thread_id=tid)["source_ids"] == [ident]
+    for field in ("source_ids", "pin_ids"):
+        reply = ask.answer("需要提前买票吗", **{field: [ident]})
+        assert reply["source_ids"] == [ident]
+    args = {"question":"那第一篇呢", "thread_id":tid}
+    assert mt.call(local, "ask", args)["source_ids"] == [ident]
+    assert "私有机场交通" not in str(mt.call(remote, "ask", args))
+    context = {"previous_question": "机场交通", "source_ids": [ident]}
+    bare = {"question": "那第一篇呢", "context": context}
+    new_client = ctx(tmp_path, folders=("@xhs", "PersonalWiki"))
+    new_client.who = "another-connection"
+    assert mt.call(new_client, "ask", bare)["source_ids"] == [ident]
+    assert "私有机场交通" not in str(mt.call(remote, "ask", bare))
+    assert ask_turns.get(first["turn_id"])["wiki_ids"] == [ident]
+    storage.write_json(config, {"features": {"personalWiki": False}})
+    seen.clear()
+    assert "私有机场交通" not in str(mt.call(local, "ask", args))
+    assert not ask.answer("继续", parent_turn_id=first["turn_id"])["sources"]
+    assert not seen
+
+
+def test_old_turn_without_source_metadata_cannot_replay_private_text(tmp_path, monkeypatch):
+    from link_brain import ask_turns
+    seen = _setup(monkeypatch, tmp_path)
+    ask_turns.record("legacy", {"thread_id":"old", "ids":["tr-stay"], "head":"旧的私密结论",
+                     "q":"旧问题", "ordered_sources":[{"id":"tr-stay", "n":1, "title":"隐私标题"}]})
+    reply = mt.call(ctx(tmp_path), "ask", {"thread_id":"old","question":"那第一篇呢"})
+    assert "隐私标题" not in str(reply)
+    ask.answer("机场交通", mode="direct", thread_id="old")
+    assert seen and all("旧的私密结论" not in material for _, material in seen)

@@ -168,7 +168,7 @@ def test_reader_install_without_args_uses_builtin_pair(tmp_path, monkeypatch):
 def test_builtin_release_is_the_published_one():
     """内置的一对要指向本仓库 Release 的 reader-v* 包、校验和 64 位十六进制（发新版时两行一起改）。"""
     assert reader_install.RELEASE_URL.startswith(
-        "https://github.com/CyberMist123/link-brain/releases/download/reader-v")
+        "https://github.com/CyberMist123/light-web-archive/releases/download/reader-v")
     assert reader_install.RELEASE_URL.endswith("/link-brain-reader-windows-amd64.zip")
     assert len(reader_install.RELEASE_SHA256) == 64 and all(c in "0123456789abcdef" for c in reader_install.RELEASE_SHA256)
 

@@ -53,7 +53,10 @@ module.exports = function (obsidian, plugin) {
     const d = new Date(t), p = n => String(n).padStart(2, '0');
     return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
+  const canRepair = r => !isHidden(r) && r.repairable && !AI_SETTINGS.has(subOf(r.code))
+    && (groupOf(r) !== 'needs_you' || subOf(r.code) === 'STUCK');
   function actionText(r) {
+    if (AI_SETTINGS.has(subOf(r.code))) return '需手动处理';
     if (r.status_text) return r.status_text;
     const base = ACTION_TEXT[r.action] || '';
     const at = r.action === 'retry_later' || r.action === 'retrying' ? shortTime(r.next_at) : '';
@@ -183,6 +186,8 @@ module.exports = function (obsidian, plugin) {
       const copy = head.createEl('button', { cls: 'lb-problems-copy', text: '复制报错' });
       copy.onclick = async () => { copy.disabled = true; try { await copyReport(); } finally { copy.disabled = false; } };
       const repair = head.createEl('button', { cls: 'lb-problems-repair-all', text: '全部修一遍' });
+      this.repairAll = repair;
+      repair.style.display = 'none';
       repair.onclick = () => this.repair(repair);
       this.body = c.createDiv({ cls: 'lb-problems-body' });
       const cache = plugin.problemsCache;
@@ -281,6 +286,7 @@ module.exports = function (obsidian, plugin) {
         tmp.remove();
       }
       this.rows = fresh;
+      this.repairAll.style.display = fresh.some(canRepair) ? '' : 'none';
       this.updateCounts();
     }
     // 修好的那一行停一会儿后拿掉（还标着已修好才拿：期间整体重画过就不用管了）；组空了连组拿掉，全空了画「没有问题」
@@ -329,6 +335,7 @@ module.exports = function (obsidian, plugin) {
       body.empty();
       const rows = (problems || []).filter(visibleRow);
       this.rows = rows;
+      this.repairAll.style.display = rows.some(canRepair) ? '' : 'none';
       this.auth = authNow();
       Promise.resolve().then(() => this.syncAuth()).catch(() => {});
       const shown = rows.filter(x => !isHidden(x)), hidden = rows.filter(isHidden);
@@ -391,7 +398,9 @@ module.exports = function (obsidian, plugin) {
       if (act) line.createSpan({ cls: 'lb-problem-action', text: act });
       if (Number(x.count) > 1) line.createSpan({ cls: 'lb-problem-count', text: `${x.count} 次` });
       if (isHidden(x) && Number(x.hidden_repeats) > 0) line.createSpan({ cls: 'lb-problem-hidden-repeats', text: `隐藏后又出现 ${x.hidden_repeats} 次` });
-      const why = x.hover || x.reason;
+      const reason = x.hover || x.reason;
+      const why = AI_SETTINGS.has(subOf(x.code)) && reason
+        ? reason.replace(/[，、 ]*再?点「现在修」/g, '') : reason;
       if (why) row.createDiv({ cls: 'lb-problem-why', text: why });
       if (Array.isArray(x.items) && x.items.length) {
         const list = row.createDiv({ cls: 'lb-problem-items' });
@@ -421,8 +430,7 @@ module.exports = function (obsidian, plugin) {
         b.onclick = () => this.undismiss(b, x.key);
       }
       // 风控 / 登录 / key 这类（等你处理）保持人工按钮；「连续几天没修好」不是风控，也给「现在修」
-      // 1008：AI 接口归并的那一条（step ai.*）换好 key 后也能点「现在修」补跑；已放弃的叫「再试一次」
-      if (!isHidden(x) && x.repairable && (groupOf(x) !== 'needs_you' || subOf(x.code) === 'STUCK' || String(x.step || '').startsWith('ai.'))) {
+      if (canRepair(x)) {
         n++;
         const repair = btns.createEl('button', { cls: 'lb-problem-repair', text: groupOf(x) === 'gave_up' ? '再试一次' : '现在修' });
         if (x.repairing) { repair.disabled = true; repair.textContent = `正在修 / 预计 ${Math.max(1, Number(x.repair_minutes) || 5)} 分钟`; }

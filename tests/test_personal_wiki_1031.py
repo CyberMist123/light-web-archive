@@ -61,7 +61,7 @@ def test_undelete_when_title_or_id_taken_does_not_clobber():
     assert e.value.code == "BAD_ARGS"
 
 
-def test_cli_trash_and_undelete(monkeypatch, capsys):
+def test_cli_trash_and_undelete(monkeypatch, capsys, personal_wiki_enabled):
     p = pw.create_page("京都")["page"]
     pw.delete_page(p["id"])
     code, j = run_cli(["trash"], monkeypatch, capsys)
@@ -70,7 +70,7 @@ def test_cli_trash_and_undelete(monkeypatch, capsys):
     assert code == 0 and j["message"] == "已找回《京都》"
 
 
-def test_fast_entry_does_not_import_the_whole_cli():
+def test_fast_entry_does_not_import_the_whole_cli(personal_wiki_enabled):
     """pwiki 每次保存都起一次 Python：轻入口只载 personal_wiki（以前整套 cli 连小红书 adapter / httpx 一起载，1.5 秒）。"""
     env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8", "LINK_BRAIN_VAULT": str(storage.vault_root())}   # 钉在测试库
     code = ("import sys, runpy; sys.argv = ['link_brain', 'pwiki', 'list'];\n"
@@ -83,7 +83,7 @@ def test_fast_entry_does_not_import_the_whole_cli():
     assert lines[-1] == "LOADED []", lines[-1]
 
 
-def test_fast_entry_unexpected_error_still_prints_one_json_line(monkeypatch, capsys):
+def test_fast_entry_unexpected_error_still_prints_one_json_line(monkeypatch, capsys, personal_wiki_enabled):
     monkeypatch.setattr(pw, "list_pages", lambda: (_ for _ in ()).throw(RuntimeError("坏了")))
     code, j = run_cli(["list"], monkeypatch, capsys)
     assert code == 1 and j["ok"] is False and j["code"] == "TRANSIENT.STEP_CRASHED" and "坏了" in j["message"]
@@ -157,7 +157,7 @@ def test_ai_errors_are_plain_words(fake_ai, monkeypatch):
     assert e.value.code == "TRANSIENT.TIMEOUT" and "超时" in str(e.value)
 
 
-def test_cli_ai_reads_stdin_and_never_writes(fake_ai, monkeypatch, capsys):
+def test_cli_ai_reads_stdin_and_never_writes(fake_ai, monkeypatch, capsys, personal_wiki_enabled):
     p = pw.create_page("页", body="原文。")["page"]
     h0 = pw.get_page(p["id"])["hash"]
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps({"id": p["id"], "scope": "block", "text": "原文。", "preset": "fix"}).encode("utf-8")), encoding="utf-8"))

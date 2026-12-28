@@ -27,9 +27,9 @@ from .errtext import errtext
 FILE_NAME = "ai-health.json"
 # 能力 → 归并后的步骤名（问题记录里 step=ai.<名>）
 STEP_OF_CAP = {"summaryAI": "ai.summary", "visionAI": "ai.vision", "visionAI.refine": "ai.refine", "embedAI": "ai.embed",
-               "textAI": "ai.ask"}
+               "textAI": "ai.ask", "classify": "ai.classify"}
 STEP_LABELS = {"ai.summary": "AI 概要 / 打标接口", "ai.vision": "识图接口", "ai.refine": "精细识图接口",
-               "ai.embed": "向量索引接口", "ai.ask": "问答接口"}
+               "ai.embed": "向量索引接口", "ai.ask": "问答接口", "ai.classify": "归类接口"}
 # 每个能力每篇大约要花多少 → setup.estimate 里对应的条目
 ESTIMATE_ITEM = {"summaryAI": "summary", "visionAI": "vision", "visionAI.refine": "vision"}
 # 接口那一侧的故障码：归并、不按篇记
@@ -39,8 +39,8 @@ MAX_ITEMS_KEPT = 2000
 
 # 码 → （是什么原因，怎么办）
 CAUSE = {
-    "NEEDS_HUMAN.AUTH_FAILED": ("接口拒绝了这把 key：key 填错、已过期或被停用", "到设置里换一把 key 再点「现在修」"),
-    "NEEDS_HUMAN.QUOTA_EXCEEDED": ("账户欠费或额度用完", "去这家平台充值，或到设置里换一把 key，再点「现在修」"),
+    "NEEDS_HUMAN.AUTH_FAILED": ("接口拒绝了这把 key：key 填错、已过期或被停用", "在设置里换一把 key 或切换模型，再测试连接"),
+    "NEEDS_HUMAN.QUOTA_EXCEEDED": ("账户欠费或额度用完", "核对平台余额与额度，等待额度恢复或切换模型"),
     "TRANSIENT.NETWORK": ("连不上接口：断网、代理没开或接口地址填错", "检查网络 / 代理和接口地址；好了会自动补"),
     "TRANSIENT.HTTP_429": ("接口限流（请求太密）", "不用处理，下次夜跑自动补"),
     "TRANSIENT.HTTP_5XX": ("接口那一侧暂时出错", "不用处理，下次夜跑自动补"),
@@ -153,11 +153,13 @@ def reason_text(cap: str, entry: dict[str, Any]) -> str:
     from . import providers
     label = providers.LABEL.get(cap, cap)
     cause, fix = CAUSE.get(entry.get("code") or "", ("接口调用失败", "看原因处理"))
+    if entry.get("provider_id") == "cli" and entry.get("code") == "NEEDS_HUMAN.QUOTA_EXCEEDED":
+        cause, fix = "命令行模型额度用完", "等额度恢复或切换模型后再试"
     if "命令行的登录过期" in str(entry.get("detail") or ""):   # 1223：命令行模型掉登录也记 AUTH_FAILED，但不是 key 的事
-        cause, fix = "本机命令行没登录或登录过期", "在终端里重新登录那个命令行，再点「现在修」"
+        cause, fix = "本机命令行没登录或登录过期", "在终端里重新登录，再测试连接"
     where = f"{label}（{entry.get('provider') or '接口'} {entry.get('model') or ''}".rstrip()
     if entry.get("entry"):
-        where += f"，问收藏「{entry['entry']}」"
+        where += f"，模型「{entry['entry']}」"
     if entry.get("key_hint"):
         where += f"，{entry['key_hint']}"
     where += "）"
@@ -173,8 +175,52 @@ def reason_text(cap: str, entry: dict[str, Any]) -> str:
     return "；".join(b for b in bits if b)
 
 
+def record_text(cap, primary, result, *, settings=None, items=()):
+    """Attribute failures to the selected account, even when it was a backup."""
+    from . import ai_config
+    if primary.get("_probe") or result.get("status") in ("cancelled", "skipped"):
+        return
+    replaced = result.get("replaced")
+    ident = (replaced or {}).get("id") or result.get("used_id") or primary.get("id")
+    cfg = primary
+    if ident and ident != primary.get("id"):
+        s = ai_config.load() if settings is None else settings
+        cfg = next((m for m in s.get("models", []) if m.get("id") == ident), {})
+    if replaced:
+        record(cap, {**replaced, "status": "failed"}, cfg=cfg, item_ids=items,
+               switched_to=result.get("used_model", ""))
+    elif is_api_failure(result):
+        record(cap, result, cfg=cfg, item_ids=items)
+    elif result.get("status") == "ok":
+        previous = _load().get(cap)
+        if not previous:
+            return
+        if previous.get("entry_id") and previous["entry_id"] != ident:
+            return
+        if not previous.get("entry_id") and previous.get("entry") and previous["entry"] != cfg.get("_askEntry"):
+            return
+        clear(cap, item_ids=items, entry_id=ident or "")
+
+
+def pending_items(cap, items):
+    """A missing object or a completed summary no longer contributes to the backlog."""
+    from . import domain
+    for iid in items:
+        ref = domain.parse_item_id(iid)
+        if ref:
+            obj = storage.object_dir(*ref)
+            if not (obj / "meta.json").is_file():
+                continue
+            if cap == "summaryAI":
+                from . import llm
+                if llm.extracted_data(llm.load_extracted(*ref)) is not None:
+                    continue
+        yield iid
+
+
+@storage.locked("ai-health", wait_s=10)
 def record(cap: str, result: dict[str, Any], *, item_id: str | None = None, cfg: dict[str, Any] | None = None,
-           switched_to: str = "") -> None:
+           switched_to: str = "", item_ids=()) -> None:
     """接口故障归并登记：更新 ai-health.json，并把 step=ai.<能力> 那一条问题（同码）覆盖成最新一句。永不抛异常。
 
     switched_to：主接口这次失败、但已换用备用补上了（1016）——不算「影响的篇」，原因里写「已换用 X」。"""
@@ -190,29 +236,37 @@ def record(cap: str, result: dict[str, Any], *, item_id: str | None = None, cfg:
             # 原因变了（上次断网、这次欠费）：旧那条解决掉，重开一条
             if entry.get("code"):
                 problems.resolve(step, None, entry["code"])
-            entry = {"code": code, "since": _now(), "items": []}
+            entry = {"code": code, "since": _now(), "items": entry.get("items", [])}
+        entry.pop("recovered", None)
         items = list(entry.get("items") or [])
+        batch = set(item_ids)
+        if item_id:
+            batch.add(item_id)
+        if not switched_to:
+            entry.pop("switched_to", None)
         if switched_to:
             entry["switched_to"] = switched_to
             entry["switched_count"] = int(entry.get("switched_count") or 0) + 1
-            if item_id in items:
-                items.remove(item_id)
-            item_id = None
-        if item_id and item_id not in items:
-            items.append(item_id)
+            items = [i for i in items if i not in batch]
+        else:
+            items.extend(sorted(batch.difference(items)))
+        from . import usage
+        cli = (cfg or {}).get("mode") == "cli"
         entry.update({
             "items": items[-MAX_ITEMS_KEPT:], "count": int(entry.get("count") or 0) + 1, "last_at": _now(),
             "http_status": result.get("http_status"), "detail": _detail(result),
-            "provider": provider_name(cfg), "model": str((cfg or {}).get("model") or ""),
-            "key_hint": providers.key_hint(cfg) if cfg else "",
+            "provider": "命令行" if cli else provider_name(cfg), "model": usage.model_name(cfg),
+            "key_hint": providers.key_hint(cfg) if cfg and not cli else "",
         })
         if cfg:
             entry["provider_id"] = "cli" if cfg.get("mode") == "cli" else pricing.provider_of(cfg.get("endpoint"), cfg.get("model"))
-            entry["entry"] = cfg.get("_askEntry", "")
+            entry["entry"] = cfg.get("_askEntry") or cfg.get("name", "")
+            entry["entry_id"] = cfg.get("id", "")
         entry["estimate"] = catchup_estimate(cap, len(items))
         data[cap] = entry
         _save(data)
-        if (switched_to and not items and not code.startswith("NEEDS_HUMAN.")) or result.get("daily_limit"):
+        cli_quota = cli and code == "NEEDS_HUMAN.QUOTA_EXCEEDED"
+        if (switched_to and not items and (cli_quota or not code.startswith("NEEDS_HUMAN."))) or result.get("daily_limit"):
             # 1021 作者：免费 key 当天薅完是正常的——不管备用补没补上、有没有篇在等，都不进问题面板 / 同步记录；
             # 篇留在待补，明天额度回来或下次备用补上自然补齐
             # 1019 作者：Gemini 免费 key 限流 / 今天额度用完、备用当场补上 = 自然轮换，不是故障——
@@ -224,12 +278,30 @@ def record(cap: str, result: dict[str, Any], *, item_id: str | None = None, cfg:
         print(f"[ai_health] 归并登记失败（{errtext(exc)}）", file=sys.stderr)
 
 
-def clear(cap: str) -> None:
+@storage.locked("ai-health", wait_s=10)
+def clear(cap: str, *, item_id: str | None = None, item_ids=(), entry_id="") -> None:
     """这个能力的接口又成功了：解决归并的那条问题、清掉受影响清单。永不抛异常。"""
     try:
         from . import problems
         step = STEP_OF_CAP.get(cap)
         data = _load()
+        entry = data.get(cap)
+        if entry and entry_id and entry.get("entry_id") and entry["entry_id"] != entry_id:
+            return
+        done = set(item_ids)
+        if item_id:
+            done.add(item_id)
+        if entry and (done or entry_id) and entry.get("items"):
+            remaining = list(pending_items(cap, [i for i in entry["items"] if i not in done]))
+            if remaining:
+                entry["items"] = remaining
+                entry.pop("switched_to", None)
+                entry["recovered"] = True
+                entry["estimate"] = catchup_estimate(cap, len(remaining))
+                _save(data)
+                if step:
+                    problems.resolve(step, None)
+                return
         entry = data.pop(cap, None)
         if entry is not None:
             _save(data)
@@ -240,15 +312,18 @@ def clear(cap: str) -> None:
 
 
 def affected(cap: str) -> list[str]:
-    return list((_load().get(cap) or {}).get("items") or [])
+    return list(pending_items(cap, (_load().get(cap) or {}).get("items") or []))
 
 
 def status() -> dict[str, Any]:
     """{cap: {code, since, last_at, count, items: n, provider, model, key_hint, estimate}}——给设置页 / 诊断看。"""
     out = {}
     for cap, e in _load().items():
+        n = sum(1 for _ in pending_items(cap, e.get("items") or []))
+        if e.get("recovered") and not n:
+            continue
         out[cap] = {**{k: e.get(k) for k in ("code", "since", "last_at", "count", "provider", "model", "key_hint",
-                                                 "estimate", "detail", "http_status", "switched_to", "provider_id", "entry")}, "items": len(e.get("items") or [])}
+                                                 "estimate", "detail", "http_status", "switched_to", "switched_count", "recovered", "provider_id", "entry", "entry_id")}, "items": n}
     return out
 
 

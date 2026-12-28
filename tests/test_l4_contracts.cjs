@@ -17,11 +17,13 @@ for (const item of JSON.parse(fs.readFileSync('tests/fixtures/with_model_cases.j
   const settings = { textAI: { mode: 'http', endpoint: 'https://api.deepseek.com/chat/completions',
     model: 'sample-text', keyFile: 'synthetic-secrets.json', keyField: 'ds' },
     models: [{ name: 'selected', ...item.entry }], activeModel: 'selected' };
-  const before = JSON.stringify(settings), chosen = Plugin.effectiveTextAI(settings);
-  assert.equal(Plugin.endpointHost(chosen.textAI.endpoint), item.host, item.name);
-  assert.equal(chosen.textAI.model, item.model);
-  assert.equal(!!chosen.textAI.keyFile, item.keyFile);
-  assert.equal(!!chosen.modelFallback, !!item.fallback);
+  const before = JSON.stringify(settings), chosen = Plugin.mergeSettings(settings);
+  const actual = chosen.models.find(m => m.id === chosen.modelRoutes.ask.order[0]);
+  if (item.entry.mode === 'inherit') assert.equal(actual.model, 'sample-text');
+  else assert.equal(actual.endpoint, item.entry.endpoint || settings.textAI.endpoint);
+  if (item.entry.apiKey || (item.entry.endpoint && item.entry.endpoint !== settings.textAI.endpoint))
+    assert.ok(!actual.keyFile, 'separate endpoint or credentials must not inherit secrets');
+  assert.equal(chosen.activeModel, undefined);
   assert.equal(JSON.stringify(settings), before);
 }
 const plugin = new Plugin({ workspace: makeWorkspace() }, {});
@@ -35,8 +37,8 @@ plugin.running = null; plugin.externalSync = { state: 'running', updated_at: new
 plugin.runningProgress = ''; plugin.taskChanged(); assert.match(plugin.taskStatusEl.textContent, /夜跑同步.*3\/7/);
 plugin.externalSync.updated_at = '2000-01-01'; plugin.taskChanged(); assert.equal(plugin.taskStatusEl.hidden, true);
 off(); plugin.taskChanged(); assert.equal(called, 3);
-assert.equal(plugin.commandTable().length, 8);   // 10-29 加「打开个人 Wiki」；1101 加「B 站：挑要下的视频」；1116 加「Wiki：打开今天的日记」（2dd1d93 加了命令没跟断言，main 的 node 单测因此红）
-assert.ok(plugin.commandTable().some(c => c.id === 'open-wiki'));
+assert.equal(plugin.commandTable().length, 6);
+assert.ok(!plugin.commandTable().some(c => c.id.includes('wiki')));
 assert.ok(plugin.commandTable().some(c => c.id === 'open-bili-pending'));
 assert.match(Plugin.resultMessage('同步', { code: 3 }).message, /只做了一部分/);
 assert.equal(Plugin.resultMessage('同步', { code: 0, json: { message: '已保存' } }).message, '已保存');

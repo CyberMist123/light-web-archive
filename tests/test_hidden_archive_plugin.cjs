@@ -111,6 +111,15 @@ async function testHiddenMedia() {
   assert.equal(hiddenMediaMod.rewriteContainer(saved, 'Saved/result.md', adapter), 1);
   assert.equal(saved.querySelector('img').getAttribute('src'), 'app://local/V/' + cover);
   assert.equal(saved.querySelector('img').getAttribute('width'), '110');
+  for (const [file, expected] of [
+    ['Notes/' + cover, 1], [cover.slice(1), 0], [cover.replace('.webp', '.mp4'), 0],
+    ['../' + cover, 0], [cover.replace('/raw/', '/derived/'), 0],
+  ]) {
+    const box = D.createElement('div');
+    box.createEl('span', { cls: 'internal-embed' }).setAttribute('src', file + '|110');
+    assert.equal(hiddenMediaMod.rewriteContainer(box, 'Saved/result.md', adapter), expected, file);
+    if (expected) assert.equal(box.querySelector('img').getAttribute('src'), 'app://local/V/' + file);
+  }
 
   // 隐藏布局：img + video poster + source src + audio src 全改写，保留 loading="lazy" 与宽高，video.load() 调一次
   const hidWrap = D.createElement('div');

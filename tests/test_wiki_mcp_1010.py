@@ -173,6 +173,10 @@ def test_mcp_index_tree_node_and_unclassified(vault):
 
 def test_mcp_wiki_and_guide(vault, monkeypatch):
     setup_library(vault)
+    # Hidden tools also reject a cached tools/call. Exercise their read implementation separately.
+    with pytest.raises(Denied, match="暂未开放"):
+        mt.call(ctx(vault), "wiki", {})
+    monkeypatch.setattr(mt, "tool_enabled", lambda name: name == "wiki")
     listing = mt.call(ctx(vault), "wiki", {})
     assert listing["pages"] == [{"path": "工具", "file": None, "exists": False, "marked": True, "based": 0,
                                  "new_since": 0, "generated_at": None}]

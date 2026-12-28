@@ -25,7 +25,7 @@ def test_author_library_keeps_what_it_already_uses(tmp_path, monkeypatch):
     (vault / "wiki").mkdir()
     (vault / "wiki" / "食谱.md").write_text("x", encoding="utf-8")
     (storage.archive_root() / "bilibili").mkdir(parents=True)
-    assert ai_config.features() == {"bilibili": True, "personalWiki": True, "categoryWiki": True, "arrange": True}
+    assert ai_config.features() == {"bilibili": True, "personalWiki": False, "categoryWiki": False, "arrange": True}
 
 
 def test_explicit_setting_wins(tmp_path, monkeypatch):
@@ -44,10 +44,12 @@ def test_new_library_without_personal_wiki_gets_no_wiki_page_but_existing_one_is
     _make_object(vault, "a1", title="一篇", tags=["x"], summary="s", stem="一篇")
     catalog.build()
     assert not (vault / "Wiki.md").exists(), "新库、个人 Wiki 没开：不建 Wiki.md"
+    _data(tmp_path, monkeypatch, {"features": {"personalWiki": True}})
+    catalog.build()
+    assert "lb-page: wiki" in (vault / "Wiki.md").read_text(encoding="utf-8")
     (vault / "Wiki.md").write_text("---\nlb-page: wiki\n---\nZZOLDPAGEZZ", encoding="utf-8")
     catalog.build()
-    assert "lb-page: wiki" in (vault / "Wiki.md").read_text(encoding="utf-8") and "ZZOLDPAGEZZ" not in (vault / "Wiki.md").read_text(encoding="utf-8"), \
-        "已有的 Wiki 页照常更新（作者已有的不丢）"
+    assert (vault / "Wiki.md").read_text(encoding="utf-8") == "---\nlb-page: wiki\n---\nZZOLDPAGEZZ"
 
 
 def test_manual_sync_refreshes_catalog_before_ai_extract(monkeypatch):

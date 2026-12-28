@@ -38,7 +38,7 @@ function fakeMeta(text) {
 // 像真插件的假 wikiCall：读写同一个假磁盘，save 按磁盘核 base_hash
 function fakePlugin() {
   let n = 0;
-  const P = { calls: [], opened: [], delay: 1, V: null, trash: new Map(), aiText: '改好的一段。', aiFail: null, aiDelay: 1,
+  const P = { settings:{features:{personalWiki:true}}, calls: [], opened: [], delay: 1, V: null, trash: new Map(), aiText: '改好的一段。', aiFail: null, aiDelay: 1,
     pathOf(id) { for (const k of P.V.disk.keys()) { if (/^PersonalWiki\/[^/]+\.md$/.test(k) && fakeMeta(P.V.disk.get(k)).meta.id === id) return k; } return null; },
     write(path, pg) {
       const text = page(pg.id, pg.title, { role: pg.role, tags: pg.tags, order: pg.order && pg.order.length ? pg.order : null, index_tag: pg.index_tag, created: pg.created, body: pg.body });

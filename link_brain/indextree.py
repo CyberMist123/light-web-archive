@@ -1038,7 +1038,7 @@ def _wiki_meta_stamp(vault: Path) -> str:
 
 def _text_ai_status() -> dict[str, Any]:
     """页面上「AI 起草」「生成 wiki」能不能点：Python 判（和真正调用同一个 text_ai），页面只读。
-    classify_* = 按内容归类用的那个（indexai.classifier_ai，先用便宜的归档摘要模型）。"""
+    classify_* = 按内容归类用的那个（indexai.classifier_ai）。"""
     try:
         cfg, why = text_ai()
         out = {"ok": cfg is not None, "why": why, "model": str((cfg or {}).get("model") or "")}
@@ -1342,7 +1342,7 @@ def should_auto_draft(vault: Path, n_items: int) -> bool:
     if n_items < AUTO_DRAFT_MIN_ITEMS or draft_path(vault).exists():
         return False
     try:
-        return text_ai()[0] is not None
+        return text_ai(background=True)[0] is not None
     except Exception:  # noqa: BLE001
         return False
 
@@ -1897,9 +1897,9 @@ def remove_empty(path: str, vault: Path | None = None) -> dict[str, Any]:
 # 起草（AI / 高频标签）
 # ═══════════════════════════════════════════════════════════════════════════
 
-def text_ai(order: tuple[tuple[str, str], ...] = (("textAI", "文本 AI"), ("summaryAI", "归档摘要模型"))
+def text_ai(order: tuple[tuple[str, str], ...] = (("textAI", "文本 AI"), ("summaryAI", "归档摘要模型")), *, background: bool = False
             ) -> tuple[dict[str, Any] | None, str]:
-    """起草 / 未归类建议 / wiki 用哪个文本模型：问收藏页正在用的那个（设置里的文本 AI，叠上选中的模型）；它没有能用的 key 时
+    """交互用问收藏选中的模型。后台按本机配置的顺序走，没设顺序的库保留原选择。没有能用的 key 时
     退到「归档摘要模型」（也是文本模型，常常单独配了 key）。都不行 → (None, 一句原因)。本机（127.0.0.1 / localhost）的接口不要 key。
     order 可以换先后（按内容归类先用便宜的归档摘要模型：indexai.classifier_ai）。返回的 cfg 带 cap（调用时照它传）。"""
     from . import ai_config, providers
@@ -1907,10 +1907,22 @@ def text_ai(order: tuple[tuple[str, str], ...] = (("textAI", "文本 AI"), ("sum
         settings = ai_config.load()
     except Exception:  # noqa: BLE001
         settings = None
+    if settings and "modelRoutes" in settings:
+        if background:
+            cfg, why = providers.finalize("textAI", ai_config.route_config(settings, "classify"), settings=settings)
+        else:
+            cfg, why = ai_config.manual_text(settings)
+        if cfg and cfg.get("mode") == "cli":
+            from .usage import model_name
+            cfg["model"] = model_name(cfg)
+        return cfg, why
     reasons: list[str] = []
     for cap, label in order:
         try:
-            s = ai_config.with_model(settings) if (cap == "textAI" and settings is not None) else settings
+            order_names = (settings or {}).get("textModelOrder") if background else None
+            s = settings
+            if cap == "textAI" and settings:
+                s = ai_config.with_model(settings, order_names[0] if order_names else "")
             cfg = providers.resolve(cap, s)
             why = "" if cfg is not None else (providers.why_not(cap, s) or f"{label}没配")
         except Exception as exc:  # noqa: BLE001
@@ -1920,6 +1932,9 @@ def text_ai(order: tuple[tuple[str, str], ...] = (("textAI", "文本 AI"), ("sum
             if host not in ("127.0.0.1", "localhost", "[::1]", "::1"):
                 cfg, why = None, f"{label}没有 key"
         if cfg is not None:
+            if cfg.get("mode") == "cli":
+                from .usage import model_name
+                cfg = {**cfg, "model": model_name(cfg)}
             return cfg, ""
         if why and why not in reasons:
             reasons.append(why)
@@ -2199,12 +2214,12 @@ def spec_from_groups(raw: Any, units_: list[dict[str, Any]], tagger=None) -> lis
     return roots
 
 
-def ai_tree(units_: list[dict[str, Any]], total: int, tagger=None) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
+def ai_tree(units_: list[dict[str, Any]], total: int, tagger=None, *, auto=False) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
     """调文本 AI 起草：模型只负责「把小组分成几个大类、起名字」，标签由程序从小组里算（只会是库里真有的标签）。
     第一级不到 4 个就带着原因再请它改一次。不可用 / 失败 → (None, 原因)。"""
     from . import llm, text_stream
     from . import usage as ledger
-    cfg, why = text_ai()
+    cfg, why = text_ai(background=auto)
     if cfg is None:
         return None, {"code": "SKIPPED.NOT_CONFIGURED", "error": why}
     # 结构化输出：不让模型先「思考」一大段（千问实测思考 1.6 万 token、2 分多钟，最后还没给出能用的 JSON）
@@ -2215,8 +2230,11 @@ def ai_tree(units_: list[dict[str, Any]], total: int, tagger=None) -> tuple[list
     note = ""
     spec: list[dict[str, Any]] = []
     for _attempt in range(2):
-        with ledger.tag("other"):  # 1016：记在「索引 / wiki 整理」名下
+        with ledger.tag("classify" if auto else "index_manual"):  # 1016：记在「索引 / wiki 整理」名下
             res = text_stream.call(_DRAFT_INSTRUCTION + note, text, cfg)
+        if auto:
+            from . import ai_health
+            ai_health.record_text("classify", cfg, res)
         meta["calls"] += 1
         got = res.get("usage") if isinstance(res.get("usage"), dict) else {}
         for k2, v in got.items():
@@ -2329,7 +2347,7 @@ def draft(vault: Path | None = None, *, use_ai: bool = True, auto: bool = False)
     except Exception:  # noqa: BLE001
         pass
     try:
-        return _draft(vault, items, use_ai=use_ai)
+        return _draft(vault, items, use_ai=use_ai, auto=auto)
     finally:
         st = _state(vault)
         if st.pop("drafting", None) is not None:
@@ -2340,19 +2358,19 @@ def draft(vault: Path | None = None, *, use_ai: bool = True, auto: bool = False)
                 pass
 
 
-def _draft(vault: Path, items: list[dict[str, Any]], *, use_ai: bool) -> dict[str, Any]:
+def _draft(vault: Path, items: list[dict[str, Any]], *, use_ai: bool, auto: bool) -> dict[str, Any]:
     matcher = Matcher()
     table = tag_table(items, matcher)
     spec, meta, mode = None, {}, "tags"
     if use_ai:
-        if text_ai()[0] is None:
-            meta = {"code": "SKIPPED.NOT_CONFIGURED", "error": text_ai()[1]}
+        if text_ai(background=auto)[0] is None:
+            meta = {"code": "SKIPPED.NOT_CONFIGURED", "error": text_ai(background=auto)[1]}
         else:
             _log("[index] 正在按标签和内容聚类…")
             us = units(items, matcher, k=10)
             _log(f"[index] 切成 {len(us)} 个小组，正在请 AI 分大类、起名字…")
             by_id = {str(x.get("id")): x for x in items}
-            spec, meta = ai_tree(us, len(items), tagger=lambda ids: unit_tags(ids, by_id, table, matcher, limit=12))
+            spec, meta = ai_tree(us, len(items), auto=auto, tagger=lambda ids: unit_tags(ids, by_id, table, matcher, limit=12))
         if spec:
             mode = "ai"
     ai_note = ""
@@ -2524,7 +2542,7 @@ def _ai_candidates(parsed: Parsed, items: list[dict[str, Any]], matcher: Matcher
         rows.append(f"- {str(it.get('title') or '')[:40]} | " + ", ".join(str(t) for t in (it.get("tags") or [])[:8]))
     text = "【索引树】\n" + "\n".join(outline[:300]) + f"\n\n【未归类笔记】共 {len(res.unclassified)} 篇\n" + "\n".join(rows)
     cfg = {**cfg, "maxTokens": 2500, "timeoutSec": max(float(cfg.get("timeoutSec") or 0), 180.0)}
-    with ledger.tag("other"):
+    with ledger.tag("index_manual"):
         r = text_stream.call(_SUGGEST_INSTRUCTION, text, cfg)
     meta = {"model": cfg.get("model") or "", "usage": r.get("usage")}
     if r.get("status") != "ok":
@@ -2767,7 +2785,7 @@ def run(args) -> int:
         if cmd == "classify":
             from . import indexai
             if getattr(args, "estimate", False):
-                est = indexai.estimate()
+                est = indexai.estimate(auto=getattr(args, "auto", False))
                 money = ("" if est["yuan"] is None else f"，约 ¥{est['yuan']:.2f}" if est["yuan"] >= 0.01 else "，不到 1 分钱")
                 what = (f"要按内容归 {est['pending']} 篇" if est["pending"] else
                         f"要核对新节点 {len(est['changed'])} 个" if est["changed"] else

@@ -727,7 +727,7 @@ class MediaNav {
     const paint=()=>{
       if(!isFs()){
         media.classList.remove('lb-fs-dock-on','lb-fs-idle');
-        video.controls=isTouchOnly()||over||keyboard;
+        video.controls=!media.__lbCinema&&(isTouchOnly()||over||keyboard);
         return;
       }
       const locked=isLocked();

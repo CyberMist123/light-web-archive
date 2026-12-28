@@ -223,10 +223,9 @@ def group_id(parent: str, name: str) -> str:
 # ═══════════════════════════════════════════════════════════════════════════
 
 def classifier_ai() -> tuple[dict[str, Any] | None, str]:
-    """按内容归类用哪个模型：问收藏的文本 AI（10-11 真库对照：千问 flash 关掉思考常把菜谱归进「家居好物」；质量第一，
-    整库一次也就三毛钱）；它没 key 再用「归档摘要模型」。"""
+    """后台按内容归类用设置里的文本 AI，不跟着问收藏临时切换。"""
     from . import indextree
-    return indextree.text_ai(order=(("textAI", "文本 AI"), ("summaryAI", "归档摘要模型")))
+    return indextree.text_ai(background=True)
 
 
 def price(model: str, tin: float, tout: float) -> float | None:
@@ -267,8 +266,13 @@ def _call(instruction: str, text: str, cfg: dict[str, Any], max_tokens: int) -> 
     run_cfg = {**cfg, "maxTokens": max_tokens, "noThinking": True, "thinking": False,
                "timeoutSec": max(float(cfg.get("timeoutSec") or 0), 180.0)}
     from . import usage
-    with usage.tag("other"):  # 1016：索引整理的调用记在「索引 / wiki 整理」名下
-        return text_stream.call(instruction, text, run_cfg, cap=str(cfg.get("cap") or "textAI"))
+    feature = "index_manual" if cfg.get("_route") == "manual" else "classify"
+    with usage.tag(feature):
+        result = text_stream.call(instruction, text, run_cfg, cap=str(cfg.get("cap") or "textAI"))
+    if feature == "classify":
+        from . import ai_health
+        ai_health.record_text("classify", cfg, result, items=cfg.get("_batch_ids", ()))
+    return result
 
 
 def _payload(raw: str) -> dict[str, Any]:
@@ -300,9 +304,12 @@ class Meter:
 
     def __init__(self, model: str):
         self.model, self.calls, self.tin, self.tout, self.errors = model, 0, 0, 0, []
+        self.used_models = set()
 
     def add(self, res: dict[str, Any]) -> None:
         self.calls += 1
+        if res.get("used_model"):
+            self.used_models.add(res["used_model"])
         u = res.get("usage") if isinstance(res.get("usage"), dict) else {}
         self.tin += int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
         self.tout += int(u.get("completion_tokens") or u.get("output_tokens") or 0)
@@ -320,6 +327,8 @@ class Meter:
         y = self.yuan()
         out = {"model": self.model, "calls": self.calls, "tokens_in": self.tin, "tokens_out": self.tout,
                "yuan": round(y, 4) if y is not None else None}
+        if self.used_models:
+            out["used_models"] = sorted(self.used_models)
         extra = getattr(self, "extra", [])
         if extra:                                 # 细分标签另用的便宜模型（几轮加起来）
             out["facet_usage"] = {"model": extra[-1].model, "calls": sum(m.calls for m in extra),
@@ -331,7 +340,7 @@ def classify_batch(outline_text: str, table: dict[str, Any], batch: list[dict[st
                    meter: Meter) -> dict[str, list[str]]:
     """一批笔记整篇重判 → {item_id: [节点路径]}；模型漏掉的那篇不在结果里。"""
     text = "【分类树】\n" + outline_text + "\n\n【笔记】\n" + "\n".join(item_line(i, it) for i, it in enumerate(batch, 1))
-    res = _call(_FULL_INSTRUCTION, text, cfg, max_tokens=120 + 45 * len(batch))
+    res = _call(_FULL_INSTRUCTION, text, {**cfg, "_batch_ids": [it["id"] for it in batch]}, max_tokens=120 + 45 * len(batch))
     meter.add(res)
     if res.get("status") != "ok":
         return {}
@@ -358,7 +367,7 @@ def node_batch(outline_text: str, new_nodes: list, batch: list[dict[str, Any]], 
     table = {norm_path(n.path): n for n in new_nodes}
     text = ("【新分类】\n" + head + "\n\n【笔记】\n" + "\n".join(item_line(i, it) for i, it in enumerate(batch, 1))
             + "\n\n【整棵树（参照）】\n" + outline_text)
-    res = _call(_NODE_INSTRUCTION, text, cfg, max_tokens=80 + 20 * len(batch))
+    res = _call(_NODE_INSTRUCTION, text, {**cfg, "_batch_ids": [it["id"] for it in batch]}, max_tokens=80 + 20 * len(batch))
     meter.add(res)
     if res.get("status") != "ok":
         return {}
@@ -382,7 +391,7 @@ def split_node(node, batch: list[dict[str, Any]], cfg: dict[str, Any], meter: Me
     from .indextree import _clean_name20, key
     kids = "、".join(c.name for c in node.children if not getattr(c, "virtual", False)) or "无"
     text = "\n".join(item_line(i, it, summary=80) for i, it in enumerate(batch, 1))
-    res = _call(_SPLIT_INSTRUCTION.format(path=node.path, children=kids), text, cfg, max_tokens=150 + 8 * len(batch))
+    res = _call(_SPLIT_INSTRUCTION.format(path=node.path, children=kids), text, {**cfg, "_batch_ids": [it["id"] for it in batch]}, max_tokens=150 + 8 * len(batch))
     meter.add(res)
     if res.get("status") != "ok":
         return None
@@ -414,7 +423,7 @@ def leftover_groups(outline_text: str, table: dict[str, Any], batch: list[dict[s
     if not batch:
         return []
     text = "【分类树（参照）】\n" + outline_text + "\n\n【放不进的笔记】\n" + "\n".join(item_line(i, it) for i, it in enumerate(batch, 1))
-    res = _call(_LEFTOVER_INSTRUCTION, text, cfg, max_tokens=200 + 25 * len(batch))
+    res = _call(_LEFTOVER_INSTRUCTION, text, {**cfg, "_batch_ids": [it["id"] for it in batch]}, max_tokens=200 + 25 * len(batch))
     meter.add(res)
     if res.get("status") != "ok":
         return None
@@ -587,7 +596,7 @@ def proposal_groups(parsed, cache: dict[str, Any]) -> list[dict[str, Any]]:
 def facet_ai() -> tuple[dict[str, Any] | None, str]:
     """打细分标签用哪个模型：先用便宜的归档摘要模型（只是看标题 + 标签 + 概要起几个词），没 key 再用文本 AI。"""
     from . import indextree
-    return indextree.text_ai(order=(("summaryAI", "归档摘要模型"), ("textAI", "文本 AI")))
+    return indextree.text_ai(order=(("summaryAI", "归档摘要模型"), ("textAI", "文本 AI")), background=True)
 
 
 def set_facet(ids: list[str], path: str, op: str, name: str, vault: Path | None = None) -> dict[str, Any]:
@@ -622,12 +631,12 @@ def _progress(vault: Path, **kw: Any) -> None:
         pass
 
 
-def estimate(vault: Path | None = None) -> dict[str, Any]:
+def estimate(vault: Path | None = None, *, auto: bool = False) -> dict[str, Any]:
     from . import indextree
     vault = vault or storage.vault_root()
     items, _ = indextree.catalog_items(vault)
     parsed = indextree.parse(indextree._read_text(indextree.index_path(vault)) or "")
-    cfg, why = classifier_ai()
+    cfg, why = classifier_ai() if auto else indextree.text_ai()
     pl = plan(parsed, items, load_cache(vault), str((cfg or {}).get("model") or ""), vault)
     return {**{k: pl[k] for k in ("calls", "tokens_in", "tokens_out", "yuan", "pending", "work")},
             "full": len(pl["full"]), "changed": list(pl["changed"]), "splits": list(pl["splits"]),
@@ -647,7 +656,7 @@ def run(vault: Path | None = None, *, auto: bool = False, on_progress: Callable[
     做好的先存下，干净返回（stopped="budget"）——剩下的下一次接着做，不在半路被杀、白干一场（1210）。"""
     from . import indextree
     vault = vault or storage.vault_root()
-    cfg, why = classifier_ai()
+    cfg, why = classifier_ai() if auto else indextree.text_ai()
     if cfg is None:
         return {"ok": False, "code": "SKIPPED.NOT_CONFIGURED", "message": f"没法按内容归类：{why}（还是按名字找）"}
     try:
@@ -737,6 +746,8 @@ def run(vault: Path | None = None, *, auto: bool = False, on_progress: Callable[
                     f"细分了 {did['splits']} 个节点" if did["splits"] else "",
                     f"{did['facets']} 篇打了细分标签" if did["facets"] else ""]
             message = "按内容归好了：" + "、".join(b for b in bits if b) + f"；未归类还剩 {unc} 篇{money}"
+            if meter.errors and not any(bits):
+                message = f"本轮未完成归类，未归类还剩 {unc} 篇"
             message = message.replace("归好了：；", "归好了；")
         else:
             message = f"没有要归的：未归类 {unc} 篇"
@@ -744,6 +755,8 @@ def run(vault: Path | None = None, *, auto: bool = False, on_progress: Callable[
         message += "；到点先收手，做好的已经存下，剩下的下一次接着归"
     if adopted:
         message += f"；新建了 {len(adopted)} 个分类：" + "、".join(adopted[:6]) + ("…" if len(adopted) > 6 else "")
+    if meter.used_models - {meter.model}:
+        message += "；使用备用模型 " + "、".join(sorted(meter.used_models - {meter.model}))
     if meter.errors:
         message += f"（{len(meter.errors)} 次调用没成：{meter.errors[-1]['error']}）"
     ferr = getattr(meter, "facet_errors", [])
@@ -782,6 +795,9 @@ def _pool_map(fn: Callable, jobs: list[tuple], meter: Meter, *, workers: int = W
         flying: deque = deque()
 
         def fill() -> None:
+            if any(e.get("code") in ("NEEDS_HUMAN.AUTH_FAILED", "NEEDS_HUMAN.QUOTA_EXCEEDED", "TRANSIENT.BUDGET")
+                   for e in meter.errors):
+                return
             while queue_ and len(flying) < workers and not past(deadline):
                 job = queue_.popleft()
                 flying.append((job, ex.submit(fn, *job)))
@@ -916,7 +932,7 @@ def _round_run(vault: Path, parsed, items: list[dict[str, Any]], cache: dict[str
     # 5) 细分标签：给新的 / 内容变了的帖子打标签（标签属于帖子；只看标题 + 标签 + 概要；便宜的模型，没有就用自带标签）
     from . import posttags
     if not past(deadline) and posttags.pending(items, posttags.load(vault)):
-        fcfg, _why = facet_ai()
+        fcfg, _why = (cfg, "") if cfg.get("_route") else facet_ai()
         fmeter = meter if fcfg is None or str(fcfg.get("model") or "") == meter.model else Meter(str(fcfg.get("model") or ""))
         n = posttags.run(vault, items, fcfg, fmeter, workers=WORKERS, report=lambda k: report("打细分标签", k),
                          merge_cfg=cfg if fcfg is not None else None, merge_meter=meter, deadline=deadline)

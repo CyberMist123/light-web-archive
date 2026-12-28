@@ -9,7 +9,7 @@
 能力键（§4.1）：textAI（问答）· summaryAI（归档概要/打标，默认继承 textAI）· visionAI（识图第一层）·
 visionAI.refine（第二层）· ocr · asrAI · docConvert · embedAI（向量索引，没有设置页入口）。
 
-key 来源顺序（§4.3）：`cfg.apiKey` → `cfg.keyFile/keyField`（CSV 两列：名称,值）→ `os.environ[cfg.apiKeyEnv]` → 没有。
+key 来源顺序（§4.3）：`cfg.apiKey` → `cfg.keyPool` → `cfg.keyFile/keyField`（CSV 两列：名称,值）→ `os.environ[cfg.apiKeyEnv]` → 没有。
 **这里不出现任何默认目录、默认用户路径、默认 key 文件名**。key 只在内存里过一手，不打印、不进日志。
 """
 
@@ -35,7 +35,7 @@ MODES = {
     "docConvert": ("local", "off"),
     "embedAI": ("http", "off"),
 }
-LABEL = {"textAI": "文本 AI", "summaryAI": "归档摘要模型", "visionAI": "识图接口", "visionAI.refine": "精细识别模型",
+LABEL = {"classify": "自动归类", "textAI": "文本 AI", "summaryAI": "归档摘要模型", "visionAI": "识图接口", "visionAI.refine": "精细识别模型",
          "ocr": "文字识别（OCR）", "asrAI": "语音识别", "docConvert": "附件转 Markdown", "embedAI": "向量索引"}
 # 只给别的键「借」接口用：继承时这些字段跟着接口走，不单独覆盖
 
@@ -58,6 +58,10 @@ def _defaults(cap: str) -> dict[str, Any]:
 def raw_config(cap: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     """这一项能力在设置里的原样配置（已叠默认值，未解 key）。summaryAI / visionAI.refine 的继承在这里展开。"""
     s = _settings(settings)
+    if "modelRoutes" in s and cap in ("textAI", "summaryAI"):
+        from .ai_config import route_config
+        current = s.get(cap) or {}
+        return dict(current) if current.get("_route") else route_config(s, "ask" if cap == "textAI" else "summary")
     if cap == "summaryAI":
         own = {**_defaults("summaryAI"), **(s.get("summaryAI") or {})}
         if (own.get("mode") or "inherit") == "inherit":
@@ -80,9 +84,11 @@ def raw_config(cap: str, settings: dict[str, Any] | None = None) -> dict[str, An
         cfg = dict(vis)
         own = vis.get("refine") if isinstance(vis.get("refine"), dict) else None
         if own:  # 1016：第二层单独配接口 / key（如第一层 Gemini 轮 key、第二层兜底百炼 max 或反重力 CLI）
-            cfg = {**cfg, **own}
-            if "keyPool" not in own:
-                cfg.pop("keyPool", None)
+            from .ai_config import CREDENTIALS
+            if own.get("endpoint") or any(k in own for k in CREDENTIALS):
+                for k in (*CREDENTIALS, "free"):
+                    cfg.pop(k, None)
+            cfg.update(own)
         cfg.pop("refine", None)
         cfg["model"] = (own or {}).get("model") or vis.get("refineModel") or (vis.get("model") if cfg.get("mode") != "cli" else "cli") or ""
         cfg["timeoutSec"] = vis.get("refineTimeoutSec") or vis.get("timeoutSec")
@@ -290,7 +296,7 @@ def pool_exhausted(name: str) -> dict[str, Any]:
 def call_with_pool(cfg: dict[str, Any] | None, call):
     """用 cfg 调一次 call(cfg) → 结果 dict；cfg 带 keyPool 时，结果码是 key 用坏类就换下一把再调，直到成功或 key 用光。
     不带 keyPool 原样调一次。结果里 pool_key_index 记第几把（从 1 起，给日志用，不带 key 本身）。"""
-    if not cfg or not cfg.get("keyPool"):
+    if not cfg or not cfg.get("keyPool") or (cfg.get("apiKey") and not cfg.get("_fromPool")):
         return call(cfg)
     name = str(cfg["keyPool"])
     keys = pool_alive(name)
@@ -378,6 +384,11 @@ def gate(cap: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     setup = _settings(settings).get('setup') or {}
     selected = setup.get('selected')
     gated = bool(comp and isinstance(selected, list) and setup.get('aiSynced') and comp not in selected)
+    routes = _settings(settings).get("modelRoutes")
+    if routes is not None and cap in ("textAI", "summaryAI", "embedAI"):
+        fid = {"textAI": "ask", "summaryAI": "summary", "embedAI": "embed"}[cap]
+        gated = not (routes.get(fid) or {}).get("enabled")
+        return {"gated": gated, "component": fid, "preset": "", "reason": f"{LABEL[cap]}已关闭" if gated else ""}
     # 老设置里可能还留着已退役的 id（1102：dataview），比对时不算它
     preset = 'light' if isinstance(selected, list) and set(selected) - set(RETIRED) == set(PRESETS['light']) else ''
     reason = ''
@@ -390,16 +401,7 @@ def gate(cap: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
 
 def setup_off_reason(cap: str, settings: dict[str, Any] | None = None) -> str:
     """这项能力被「开始」页的功能选择关掉了 → 一句原因；没关 → 空串。"""
-    comp = SETUP_COMPONENT.get(cap)
-    if not comp:
-        return ""
-    setup = _settings(settings).get("setup") or {}
-    selected = setup.get("selected")
-    # aiSynced：插件启动时把「已配好 key 的 AI」勾回 selected 后置 true；没对齐过的老设置不拦（否则升级当晚夜跑就把 AI 关了）
-    if not isinstance(selected, list) or comp in selected or not setup.get("aiSynced"):
-        return ""
-    label = LABEL.get(cap, cap)
-    return gate(cap, settings)['reason']
+    return gate(cap, settings)["reason"] if cap in SETUP_COMPONENT else ""
 
 
 def _check(cap: str, cfg: dict[str, Any], settings: dict[str, Any] | None = None) -> tuple[dict[str, Any] | None, str]:
@@ -411,7 +413,14 @@ def _check(cap: str, cfg: dict[str, Any], settings: dict[str, Any] | None = None
         label += " "  # 「文本 AI 没填…」
     if mode == "off":
         return None, f"{label}已关闭"
-    off = setup_off_reason(cap, settings)
+    route = cfg.get("_route")
+    if route in ("manual", "test"):
+        off = ""
+    elif route:
+        routes = _settings(settings).get("modelRoutes") or {}
+        off = "" if (routes.get(route) or {}).get("enabled") else "此功能已关闭"
+    else:
+        off = setup_off_reason(cap, settings)
     if off:
         return None, off
     allowed = MODES.get(cap, ())
@@ -426,7 +435,11 @@ def _check(cap: str, cfg: dict[str, Any], settings: dict[str, Any] | None = None
             return None, f"{label}没填接口地址"
         if cap != "embedAI" and not str(cfg.get("model") or "").strip() and cap != "asrAI":
             return None, f"{label}没填模型名"
-        key, err = resolve_key(cfg)
+        if cfg.get("apiKey") and not cfg.get("_fromPool"):
+            out.pop("keyPool", None)
+        elif cfg.get("keyPool"):
+            out["_fromPool"] = True
+        key, err = resolve_key(out)
         out["apiKey"] = key
         out["keySource"] = key_source(cfg)
         out.pop("keyFile", None)
@@ -452,6 +465,26 @@ def _check(cap: str, cfg: dict[str, Any], settings: dict[str, Any] | None = None
             return None, f"{label}的端口不是数字"
         out["host"] = str(cfg.get("host") or "127.0.0.1")
     return out, ""
+
+
+def cli_installed(cfg):
+    import shlex
+    import shutil
+    command = cfg.get("command") or []
+    if isinstance(command, str):
+        try:
+            command = shlex.split(command, posix=False)
+        except ValueError:
+            return False
+    return bool(command and shutil.which(command[0].strip('"')))
+
+
+def readiness(cfg, why=""):
+    if not cfg:
+        return {"usable": False, "why": why or "未配置"}
+    if cfg.get("mode") == "cli" and not cli_installed(cfg):
+        return {"usable": False, "why": "未找到 CLI"}
+    return {"usable": True, "why": ""}
 
 
 def resolve(cap: str, settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
@@ -489,11 +522,11 @@ def key_hint(cfg: dict[str, Any]) -> str:
     return f"{src}（尾号 {key[-4:]}）" if len(key) >= 8 else src
 
 
-def finalize(cap: str, cfg: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+def finalize(cap: str, cfg: dict[str, Any], *, settings=None) -> tuple[dict[str, Any] | None, str]:
     """已经拿到手的一份原样配置（如问答页下拉叠出来的 textAI）走一遍同样的检查。"""
     if cfg.get("cap") == cap and "timeoutSec" in cfg and "keyFile" not in cfg:
         return cfg, ""  # 已经 resolve 过
-    return _check(cap, {**_defaults(cap), **cfg})
+    return _check(cap, {**_defaults(cap), **cfg}, settings)
 
 
 # --------------------------------------------------------------------------
@@ -569,7 +602,8 @@ _NEEDS_THINKING: set[str] = set()
 
 
 def gemini_effort(model: str, thinking: bool = False) -> str:
-    return "low" if thinking or "pro" in model or model in _NEEDS_THINKING else "none"
+    from .ai_config import LOW_EFFORT_MODELS
+    return "low" if thinking or "pro" in model or model in LOW_EFFORT_MODELS or model in _NEEDS_THINKING else "none"
 
 
 def thinking_refused(status: int, body: str, model: str) -> bool:

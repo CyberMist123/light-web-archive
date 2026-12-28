@@ -338,8 +338,10 @@ function makePlugin(base, { saved = {}, files = new Set(), manifestDir = '.obsid
   assert.equal(env.p.vaultDir, fs.realpathSync.native(path.join(plainVault, '收藏')));
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).vault, env.p.vaultDir);
   assert.equal(env.p.onboardingUI().OnboardingModal, undefined, '弹窗没了');
-  assert.equal(env.p.onboardingUI()._internals.aiConfigured({ textAI: { mode: 'http', endpoint: 'https://x', apiKey: 'k' } }), true);
-  assert.equal(env.p.onboardingUI()._internals.aiConfigured({ textAI: { mode: 'http', endpoint: '' } }), false);
+  const routes = {modelRoutes:{ask:{enabled:false,order:[]},summary:{enabled:true,order:['x']}},models:[{id:'x',mode:'http',endpoint:'https://example.invalid',model:'demo',apiKey:'fake'}]};
+  assert.equal(env.p.onboardingUI()._internals.aiConfigured(routes), true);
+  routes.modelRoutes.summary.enabled=false;
+  assert.equal(env.p.onboardingUI()._internals.aiConfigured(routes), false);
   const UI = env.p.onboardingUI();
   assert.equal(UI._internals.normalizeFolder('C:/x').ok, false);
   assert.equal(UI._internals.normalizeFolder('a\\b/').folder, 'a/b');
@@ -444,7 +446,7 @@ function makePlugin(base, { saved = {}, files = new Set(), manifestDir = '.obsid
   p.manifest = { id: 'link-brain-actions', dir: PLUGIN_DIR };
   p.app = { vault: { adapter: { getBasePath: () => ROOT, exists: async () => false, list: async () => ({ folders: [] }) } }, workspace: { onLayoutReady() {} },
     plugins: { manifests: { dataview: {}, 'link-brain-native-media-nav': {} }, enabledPlugins: new Set(['dataview', 'link-brain-native-media-nav']), plugins: { dataview: { settings: { enableDataviewJs: true } } } } };
-  p.loadData = async () => null; p.addSettingTab = () => {}; p.addCommand = () => {}; p.addRibbonIcon = () => {}; p.register = () => {}; p.registerDomEvent = () => {};
+  let savedSetup=null; p.loadData = async () => savedSetup; p.saveData=async data=>{savedSetup=JSON.parse(JSON.stringify(data));}; p.addSettingTab = () => {}; p.addCommand = () => {}; p.addRibbonIcon = () => {}; p.register = () => {}; p.registerDomEvent = () => {};
   p.addStatusBarItem = () => ({ setText() {} }); p.readSyncFiles = async () => ({});
   await p.onload();
   assert.ok(p.mediaNav && p.mediaNav.skipped === true, 'onload 载入了 media-nav.js（旧插件开着 → 先不接管）');

@@ -1,18 +1,4 @@
 // Bilibili 全屏，样稿的控件和样式隔离在 shadow root 内。
-      const DM_SVG_ON = `
-        <path d="M8.5 3.6 10.8 6M15.5 3.6 13.2 6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-        <path d="M19.5 11.4V8.6A2.6 2.6 0 0 0 16.9 6H6.6A2.6 2.6 0 0 0 4 8.6v7.8A2.6 2.6 0 0 0 6.6 19h5.6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-        <text x="11.2" y="15.2" text-anchor="middle" fill="currentColor" font-size="9.5" font-weight="700" font-family="-apple-system,PingFang SC,Microsoft YaHei,sans-serif">弹</text>
-        <circle cx="17.6" cy="17.4" r="3.6" fill="currentColor"/>
-        <path d="M16 17.4l1.1 1.1 2.2-2.2" stroke="#111" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-      `;
-      const DM_SVG_OFF = `
-        <path d="M8.5 3.6 10.8 6M15.5 3.6 13.2 6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-        <path d="M19.5 11.4V8.6A2.6 2.6 0 0 0 16.9 6H6.6A2.6 2.6 0 0 0 4 8.6v7.8A2.6 2.6 0 0 0 6.6 19h5.6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-        <text x="11.2" y="15.2" text-anchor="middle" fill="currentColor" font-size="9.5" font-weight="700" font-family="-apple-system,PingFang SC,Microsoft YaHei,sans-serif">弹</text>
-        <circle cx="17.6" cy="17.4" r="3.3" stroke="currentColor" stroke-width="1.5"/>
-        <line x1="15.4" y1="15.2" x2="19.8" y2="19.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-      `;
 const template = `
 <style>
 [hidden]{display:none!important}*{box-sizing:border-box}
@@ -259,7 +245,7 @@ button{cursor:pointer}
     }
     .hud-btn svg { width: 19px; height: 19px; }
     .hud-btn.dm-tv-btn svg { width: 21px; height: 21px; }
-    .hud-btn.dm-tv-btn[aria-pressed="false"] { color: rgb(255 255 255 / 0.44); }
+    .hud-btn.dm-tv-btn, .hud-btn.dm-tv-btn:hover { color: #fff; }
 
     
     .hud-btn.speed-btn {
@@ -437,6 +423,24 @@ button{cursor:pointer}
   .scrub-track{height:4px}
   .scrub-thumb{width:12px;height:12px}
 }
+:host{container-type:inline-size}
+#btn-random{font-size:14px;font-weight:600;color:#ffffffa0}
+#btn-random[aria-pressed=true],#btn-loop[aria-pressed=true]{color:#50cfff}
+#btn-dm-toggle[aria-pressed=true] .dm-minus,#btn-dm-toggle[aria-pressed=false] .dm-check{display:none}
+.hud-btn.dm-tv-btn svg{display:block;flex:none}
+.hud-bar{display:flex;justify-content:space-between}
+@container (max-width:900px){
+  .hud-top{padding:8px 12px 18px}.hud-top-title,.stage-frame{font-size:14px}
+  .hud-bottom{padding:20px 10px 6px}.hud-left,.hud-right,.hud-bar{gap:1px}
+  .hud-btn,.hud-btn.speed-btn{min-inline-size:32px;min-block-size:32px;padding:2px;font-size:13px}
+  .hud-btn svg,.hud-btn.dm-tv-btn svg{width:19px;height:19px}
+  .dm-stealth{width:108px;height:30px}
+}
+@container (max-width:590px){
+  .hud-bar{flex-wrap:wrap}.hud-center{order:3;flex:1 0 100%;display:flex;justify-content:center}
+  .hud-btn,.hud-btn.speed-btn{min-inline-size:28px}
+  .hud-right,.hud-left{flex:0 0 auto}
+}
 </style><div class="stage-frame hud-on" data-line="edge">
       <div class="hud-top">
         <div class="hud-top-title">
@@ -492,9 +496,7 @@ button{cursor:pointer}
 
             <button type="button" class="hud-btn loop-btn" id="btn-loop" aria-pressed="false" aria-label="单曲循环" title="单曲循环 (L)">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/>
-                <path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>
-                <path d="M12.2 9.5v5M10.9 10.6l1.3-1.1" stroke-width="1.75"/>
+                <path d="M3 12V9a4 4 0 0 1 4-4h13l-3-3m3 3-3 3M21 12v3a4 4 0 0 1-4 4H4l3 3m-3-3 3-3"/>
               </svg>
             </button>
 
@@ -516,19 +518,9 @@ button{cursor:pointer}
           
           <div class="hud-right" role="group" aria-label="弹幕与视图">
             <button type="button" class="hud-btn dm-tv-btn" id="btn-dm-toggle" aria-pressed="true" aria-label="开关弹幕" title="开关弹幕 (D)">
-              <svg id="ico-dm-toggle" aria-hidden="true" viewBox="0 0 24 24" fill="none"></svg>
             </button>
 
             <button type="button" class="hud-btn dm-tv-btn" id="btn-dm-cfg" aria-label="弹幕设置" title="弹幕设置">
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-                <path d="M8.5 3.6 10.8 6M15.5 3.6 13.2 6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-                <path d="M19.5 11.2V8.6A2.6 2.6 0 0 0 16.9 6H6.6A2.6 2.6 0 0 0 4 8.6v7.8A2.6 2.6 0 0 0 6.6 19h5.2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-                <text x="11.2" y="15.2" text-anchor="middle" fill="currentColor" font-size="9.5" font-weight="700" font-family="-apple-system,PingFang SC,Microsoft YaHei,sans-serif">弹</text>
-                <g transform="translate(17.5, 17.5)" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-                  <circle cx="0" cy="0" r="2.1"/>
-                  <path d="M0-3.8v1M0 2.8v1M-3.8 0h1M2.8 0h1M-2.7-2.7l.7.7M2 2l.7.7M2.7-2.7l-.7.7M-2 2l-.7.7"/>
-                </g>
-              </svg>
             </button>
 
             <button type="button" class="hud-btn" id="btn-episodes" aria-label="选集列表" title="选集列表">
@@ -560,7 +552,7 @@ module.exports = function cinema({media,video:v,bar,ctl,plugin,meta,panel,say,re
   const observer = new win.MutationObserver(sync);
   let close;
   function sync() {
-    const active = media.classList.contains('is-lb-fullscreen');
+    const active = media.classList.contains('is-lb-fullscreen') || media.classList.contains('lb-player-stage');
     if (active && !close) close = mount();
     if (!active && close) { close(); close = null; }
   }
@@ -595,12 +587,22 @@ module.exports = function cinema({media,video:v,bar,ctl,plugin,meta,panel,say,re
     get('top-title').textContent = label.join(' · ') || meta.title || itemId;
     get('dm-input').replaceWith(field);
     if(pick) {
-      const head=media.querySelector('.lb-player-fs-drawer-head');
+      const shuffle = doc.createElement('button');
+      shuffle.id='btn-random';
+      shuffle.className='hud-btn';
+      shuffle.textContent='随机';
+      shuffle.setAttribute('aria-label','随机播放');
+      shuffle.onclick=()=>old('random').click();
+      button('loop').after(shuffle);
       for(const name of ['prev','next']) {
-        const nav=old(name).cloneNode(true);
+        const nav=doc.createElement('button');
+        nav.className='hud-btn';
+        nav.id='btn-'+name;
+        nav.setAttribute('aria-label',name==='prev'?'上一条':'下一条');
+        nav.innerHTML='<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 5v14l11-7zM17 5h2v14h-2z"/></svg>';
+        if(name==='prev') {nav.style.transform='scaleX(-1)'; button('play').before(nav);}
+        else button('play').after(nav);
         nav.onclick=()=>old(name).click();
-        head.lastElementChild.before(nav);
-        abort.signal.addEventListener('abort',()=>nav.remove());
       }
     }
     get('dm-send-btn').before(retry);
@@ -611,10 +613,11 @@ module.exports = function cinema({media,video:v,bar,ctl,plugin,meta,panel,say,re
     let timer;
     function wake() {
       stage.classList.add('hud-on');
+      media.classList.add('lb-cc-raised');
       clearTimeout(timer);
       timer = setTimeout(()=>{
         if (!v.paused && root.activeElement!==field && panel.hidden && !root.querySelector('.hud-bottom:hover'))
-          stage.classList.remove('hud-on');
+          { stage.classList.remove('hud-on'); media.classList.remove('lb-cc-raised'); }
       },2200);
     }
     for (const type of ['pointermove','pointerdown','focusin','focusout']) listen(media,type,wake);
@@ -664,6 +667,8 @@ module.exports = function cinema({media,video:v,bar,ctl,plugin,meta,panel,say,re
     listen(media,'pointerdown',e=>{
       if(!e.composedPath().includes(button('speed')) && !e.composedPath().includes(rates)) rates.hidden=true;
     });
+    button('dm-toggle').appendChild(toggleBtn.querySelector('.lb-dm-ico svg').cloneNode(true));
+    button('dm-cfg').appendChild(menuBtn.querySelector('.lb-dm-ico svg').cloneNode(true));
     button('dm-toggle').onclick = ()=>toggleBtn.click();
     button('dm-cfg').onclick = ()=>menuBtn.click();
     button('exit-fs').onclick = ()=>old('full').click();
@@ -678,7 +683,7 @@ module.exports = function cinema({media,video:v,bar,ctl,plugin,meta,panel,say,re
     continuous.style.cssText='padding:0 10px';
     fav.before(continuous);
     continuous.onclick = async ()=>{
-      await leave();
+      if(media.classList.contains('is-lb-fullscreen')) await leave();
       if(pick) plugin.playerUI.openTagPicker({itemId});
       else old('playlist').click();
     };
@@ -741,9 +746,20 @@ module.exports = function cinema({media,video:v,bar,ctl,plugin,meta,panel,say,re
       const on = toggleBtn.getAttribute('aria-pressed')==='true';
 
       button('dm-toggle').setAttribute('aria-pressed',String(on));
-      get('ico-dm-toggle').innerHTML = on?DM_SVG_ON:DM_SVG_OFF;
     };
-    const watch = new win.MutationObserver(dm);
+    const syncControls=()=>{
+      if(button('dm-toggle').getAttribute('aria-pressed')!==toggleBtn.getAttribute('aria-pressed')) dm();
+      const full=media.classList.contains('is-lb-fullscreen');
+      button('exit-fs').setAttribute('aria-label',full?'退出全屏':'全屏');
+      button('exit-fs').querySelector('path').setAttribute('d',full
+        ? 'M7 4h2v5H4V7h3V4zm8 0v3h3v2h-5V4h2zM4 13h5v5H7v-3H4v-2zm9 0h5v2h-3v3h-2v-5z'
+        : 'M3 3h6v2H5v4H3zM13 3h6v6h-2V5h-4zM3 13h2v4h4v2H3zM17 13h2v6h-6v-2h4z');
+      button('loop').setAttribute('aria-pressed',String(v.loop));
+      if(pick) button('random').setAttribute('aria-pressed',old('random').getAttribute('aria-pressed'));
+    };
+    const watch = new win.MutationObserver(syncControls);
+    watch.observe(media,{attributes:true,attributeFilter:['class']});
+    for(const el of [old('loop'),old('random')].filter(Boolean)) watch.observe(el,{attributes:true,attributeFilter:['aria-pressed']});
     watch.observe(toggleBtn,{attributes:true,attributeFilter:['aria-pressed']});
     const scrub = get('scrub-wrap'), preview = get('scrub-preview');
     const duration = ()=>Number.isFinite(v.duration)?v.duration:0;
@@ -769,16 +785,18 @@ module.exports = function cinema({media,video:v,bar,ctl,plugin,meta,panel,say,re
     scrub.onpointerleave=()=>preview.classList.remove('is-show');
     scrub.onkeydown=e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight')v.currentTime+=e.key==='ArrowLeft'?-5:5;};
     listen(doc,'keydown',e=>{
+      if(!media.classList.contains('is-lb-fullscreen'))return;
       if(e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.target.closest?.('input,textarea,[contenteditable=true]'))return;
       const name=({s:'fav',l:'loop',f:'exit-fs',' ':'play'})[e.key.toLowerCase()];
       if(name){e.preventDefault();button(name).click();wake();}
     });
-    state();dm();progress();
+    state();syncControls();progress();
     return ()=>{
       abort.abort();watch.disconnect();clearTimeout(timer);ws.offref(ref);
       ctl.fsBox.prepend(field,retry);
 
       host.remove();
+      media.classList.remove('lb-cc-raised');
       for(const [el,css] of saved) el.style.cssText=css;
       delete media.__lbCinema;
       v.controls=original;

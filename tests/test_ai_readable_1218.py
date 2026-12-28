@@ -98,7 +98,7 @@ def test_remote_tool_results_never_carry_vault_absolute_path(vault, monkeypatch)
             continue
         text = json.dumps(out, ensure_ascii=False, default=str)
         assert not any(n in text for n in needles), name
-    assert denied == [], denied
+    assert denied == ["wiki"], denied
     sel = mcp_tools.call(c, "lb_selection", {"name": "s"})
     assert sel["items"][0]["agent_md"] == "_archive/xiaohongshu/abc12345/derived/agent.md"
     # 本机连接照旧给绝对路径（给本机 agent 直接打开）
@@ -144,43 +144,24 @@ def _set_features(vault, features):
     p.write_text(json.dumps({"features": features}), encoding="utf-8")
 
 
-def test_pwiki_listed_only_when_personal_wiki_feature_on(vault):
-    from link_brain import ai_config
-    from link_brain.remote.policy import Denied, Policy
-    assert ai_config.data_json_path().parent.name == "link-brain-actions"
-    c = mcp_tools.Ctx(policy=Policy.build(vault, ["@xhs"]), local=False, who="测试")
-    local = mcp_tools.Ctx(policy=Policy.build(vault, ["@xhs"]), local=True, who="本机")
-    # 新库：没写开关、也没有 PersonalWiki/ → 关
-    assert "pwiki" not in [t["name"] for t in mcp_tools.listed_tools()]
-    for cx in (c, local):
-        try:
-            mcp_tools.call(cx, "pwiki", {})
-        except Denied as d:
-            assert d.code == "DISABLED" and "没开" in d.message
-        else:
-            raise AssertionError("关着时应回「这个功能没开」")
-    # 用过的照开（库里已有 PersonalWiki/）
-    (vault / "PersonalWiki").mkdir()
-    assert "pwiki" in [t["name"] for t in mcp_tools.listed_tools()]
-    assert isinstance(mcp_tools.call(c, "pwiki", {}), dict)   # 开着能调
-    # 显式关掉：即使有 PersonalWiki/ 也不列
-    _set_features(vault, {"personalWiki": False})
-    assert "pwiki" not in [t["name"] for t in mcp_tools.listed_tools()]
-    _set_features(vault, {"personalWiki": True})
-    names = [t["name"] for t in mcp_tools.listed_tools()]
-    assert names == mcp_tools.NAMES                     # 开着：和完整工具表一样（本机、远程共用 listed_tools）
-    mcp_tools.call(local, "pwiki", {})                  # 开着能调，不抛
-
-
-def test_stdio_tools_list_follows_personal_wiki_switch(vault, monkeypatch):
+def test_personal_wiki_requires_opt_in_and_category_wiki_stays_hidden(vault, monkeypatch):
     from link_brain import mcp_server
+    from link_brain.remote.policy import Denied, Policy
+    import pytest
     sent = []
     monkeypatch.setattr(mcp_server, "_result", lambda rid, res: sent.append(res))
-    mcp_server._handle_tools_list(1, {})
-    assert "pwiki" not in [t["name"] for t in sent[-1]["tools"]]
-    _set_features(vault, {"personalWiki": True})
-    mcp_server._handle_tools_list(2, {})
-    assert "pwiki" in [t["name"] for t in sent[-1]["tools"]]
+    (vault / "PersonalWiki").mkdir()
+    for enabled in (False, True):
+        _set_features(vault, {"personalWiki": enabled, "categoryWiki": enabled})
+        mcp_server._handle_tools_list(1, {})
+        names = {t["name"] for t in sent[-1]["tools"]}
+        assert ("pwiki" in names) == enabled and "wiki" not in names
+        for local in (False, True):
+            ctx = mcp_tools.Ctx(policy=Policy.build(vault, ["@xhs"]), local=local, who="测试")
+            for tool in (("wiki",) if enabled else ("wiki", "pwiki")):
+                with pytest.raises(Denied, match="暂未开放" if tool == "wiki" else "已关闭") as exc:
+                    mcp_tools.call(ctx, tool, {})
+                assert exc.value.code == "DISABLED"
 
 
 # ---------------------------------------------------------------- 6：完全没配模型时不外发

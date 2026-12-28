@@ -247,8 +247,10 @@ class FakeModel:
 
 @pytest.fixture
 def fake(monkeypatch):
+    from link_brain import indextree
     m = FakeModel()
     monkeypatch.setattr(indexai, "_call", m)
+    monkeypatch.setattr(indextree, "text_ai", lambda **kw: indexai.classifier_ai())
     monkeypatch.setattr(indexai, "classifier_ai", lambda: ({"model": "fake-flash", "cap": "textAI", "mode": "http"}, ""))
     monkeypatch.setattr(indexai, "facet_ai", lambda: ({"model": "fake-cheap", "cap": "summaryAI", "mode": "http"}, ""))
     monkeypatch.setattr(indexai, "price", lambda model, tin, tout: (tin * 1.0 + tout * 4.0) / 1e6)

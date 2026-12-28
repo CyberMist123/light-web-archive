@@ -175,7 +175,7 @@ def test_cli_row_records_model_name_and_shows_free(monkeypatch):
     assert row["p"] == "cli" and row["m"] == "opencode" and row["f"] == "summary"
     assert usage.cost_of(row) == 0.0
     shown = ai_routes._entry({"mode": "cli", "command": "claude -p --model sonnet"}, "Claude", pricing.table(), None, 100, "篇")
-    assert shown["free"] is True and shown["price"] == "免费（本机）" and shown["model"] == "claude sonnet"
+    assert shown["free"] is True and shown["price"] == "CLI 订阅" and shown["model"] == "claude sonnet"
     assert ai_routes._label({"mode": "cli", "command": "opencode run --pure"}) == "本机 opencode"
 
 
@@ -191,10 +191,8 @@ def test_summary_can_pick_opencode_preset():
     assert any(c["command"] == "opencode run -m x/y" for c in mine["cli"])
 
 
-def test_default_cli_models_only_carry_presets():
-    for m in ai_config.DEFAULTS["models"]:
-        if m.get("mode") == "cli":
-            assert "command" not in m and ai_config.cli_preset(m["preset"])
+def test_default_cli_presets_are_not_connected_accounts():
+    assert ai_config.DEFAULTS["models"] == []
     cfg, why = providers.finalize("textAI", {"mode": "cli", "preset": "claude"})
     assert cfg and "--strict-mcp-config" in cfg["command"], why
 
@@ -288,6 +286,7 @@ def test_cli_entry_over_http_text_ai_is_logged_by_command_name(monkeypatch):
     from link_brain import text_stream
     settings = {**ai_config.DEFAULTS, "textAI": {"mode": "http", "endpoint": "https://api.deepseek.com/chat/completions",
                                                   "model": "deepseek-flash", "apiKey": "k-123456789"}}
+    settings["models"] = [{"name": "Codex", "mode": "cli", "preset": "codex"}]
     cfg = ai_config.with_model(settings, "Codex")["textAI"]
     assert cfg["mode"] == "cli" and cfg.get("model") == "deepseek-flash"      # 叠出来的配置确实还带着接口模型名
     monkeypatch.setattr(text_stream, "cli_call", lambda *a, **k: {"status": "ok", "text": "好"})

@@ -125,12 +125,20 @@ def selected() -> list[str]:
 def _ai_on(sel: list[str], cap: str) -> bool:
     """这项 AI 勾了、也配好了能用（没配 key 的勾了也不跑，结果里说一句）。"""
     from .. import providers
-    comp = {"summaryAI": "ai_text", "visionAI": "ai_vision", "embedAI": "ai_text"}[cap]
-    if comp not in sel:
+    from .. import ai_config
+    settings = ai_config.load()
+    if cap == "classify":
+        if "modelRoutes" not in settings:
+            return False
+        cfg = ai_config.route_config(settings, cap)
+        return providers.finalize("textAI", cfg, settings=settings)[0] is not None
+    if cap == "visionAI" and "ai_vision" not in sel:
+        return False
+    if cap != "visionAI" and "modelRoutes" not in settings and "ai_text" not in sel:
         return False
     try:
-        return providers.resolve(cap) is not None
-    except Exception:  # noqa: BLE001
+        return providers.resolve(cap, settings) is not None
+    except (ValueError, OSError):
         return False
 
 
@@ -443,8 +451,7 @@ def _steps(emit: Emit, sel: list[str], stages: list[dict[str, Any]], state: dict
     if _ai_on(sel, "summaryAI") or _ai_on(sel, "visionAI"):
         step("enrich", ["enrich", "--pending", "--budget-min", "60"])
     else:
-        say("enrich", "skipped", "没开 AI（轻量版）：不做概要 / 识图" if not ({"ai_text", "ai_vision"} & set(sel))
-            else "勾了 AI 但接口 / key 没配好：到「功能」里填上再跑")
+        say("enrich", "skipped", "概要和识图未启用或尚未配置")
     # 1212 S6（astra-design §3.2）：首装不在读完收藏后连着读专辑——专辑和收藏共用页签准入与轮值，1221 作者：夜跑也不再读专辑，专辑只手动读。
     # 以前这里同步完歇够 30 分钟就接着读专辑（1103），等于一次点击里连读两个页签。
     if xhs_off or login_wait or reader_down or blocked_why:
@@ -453,7 +460,7 @@ def _steps(emit: Emit, sel: list[str], stages: list[dict[str, Any]], state: dict
         say("albums", "skipped", "专辑不和收藏在同一轮里连着读（共用小红书页签限频）；专辑不自动读，需要时运行 albums sync")
     cat_rc = step("catalog", ["catalog"])
     sel = cur_sel(sel)
-    if cat_rc == 0 and not login_wait and not reader_down and not blocked_why and (_ai_on(sel, "summaryAI") or _ai_on(sel, "embedAI")):
+    if cat_rc == 0 and not login_wait and not reader_down and not blocked_why and (_ai_on(sel, "classify") or _ai_on(sel, "embedAI")):
         try:
             from .. import catalog as _cat_mod, indextree as _idx_mod
             if (storage.archive_root() / _idx_mod.DATA_NAME).is_file():
@@ -504,7 +511,9 @@ def _steps(emit: Emit, sel: list[str], stages: list[dict[str, Any]], state: dict
         # 1104（审查 8）：「准备好了、等扫码」不是「都跑完了」——同步还一篇没做
         message = "装好了，还没同步：" + LOGIN_WAIT_TEXT
     else:
-        message = ("还有步骤未完成" if partial else "都跑完了") + ("（轻量版）" if not ({"ai_text", "ai_vision"} & set(sel)) else "")
+        message = "还有步骤未完成" if partial else "都跑完了"
+        if all(s["state"] == "skipped" for s in stages if s["id"] in ("enrich", "embed")):
+            message += "（轻量版）"
         if partial:
             message += "；" + "、".join(s["label"] for s in partial) + "只做了一部分，再点一次接着做"
         if xhs_off:

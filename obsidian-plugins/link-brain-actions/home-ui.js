@@ -17,7 +17,6 @@ const LIGHT = ['core', 'reader', 'ocr'];
 const REQUIRED_FALLBACK = ['core', 'reader'];   // 功能清单没读回时的必选项（components.py required）
 const STATUS_TEXT = { ready: '已装好', missing: '还没装', partial: '没装全', failed: '没装上', unknown: '没查出来', needs_key: '要填密钥' };
 const STAGE_MARK = { running: '⟳', ok: '✓', skipped: '–', failed: '✗', waiting: '…', partial: '◐' };   // 1104：partial = 做了一部分   // waiting：小红书等扫码（1103，不算失败）
-const AI_CAP = { ai_text: 'textAI', ai_vision: 'visionAI' };
 // 1212 S6：新库第一次打开不再自动安装并同步——带到「懒人安装」并提示由她点
 const FIRST_RUN_PROMPT = 'Link Brain 还差一步：装读取和认字组件，约 1 分钟。';
 // 1010：给新手看的名字（后端 setup plan 的名字是给命令行 / 日志的，这里只换说法）。price：'free' = 本机跑；数组 = setup estimate 的哪几项
@@ -27,10 +26,9 @@ const FEATURE_TEXT = {
   ocr: { name: '认图片里的字', short: '认字', desc: '本地 OCR：截图、表格里的字也能搜到', price: 'free' },
   asr: { name: '视频说话转文字', short: '语音转文字', desc: '本地语音识别：视频里说的话也能搜到', price: 'free' },
   capslock: { name: '按住 CapsLock 说话打字', short: 'CapsLock 说话', desc: '在任何软件里按住 CapsLock 说话，松开就出字', price: 'free' },
-  ai_text: { name: '问收藏 · 自动概要 · 打标签', short: '问收藏', desc: '用你的收藏回答问题；每篇自动写概要、打标签', price: [['summary', '概要和打标签'], ['ask', '问收藏']] },
   ai_vision: { name: '识图', short: '识图', desc: '看懂表格、流程图、截图，看到的也能搜到', price: [['vision', '']] },
 };
-const AI_ORDER = ['ocr', 'asr', 'capslock', 'ai_text', 'ai_vision'];
+const AI_ORDER = ['ocr', 'asr', 'capslock', 'ai_vision'];
 // 1102：`setup run` 结果 code → 结束提示上给哪颗按钮。号的事（掉登录 / 验证 / 风控：NEEDS_HUMAN 或 NEEDS_HUMAN.<账号码>）才出「去扫码 / 验证」；
 // 读取组件没起来（TRANSIENT.DISCONNECTED）/ 没装（NEEDS_HUMAN.NOT_INSTALLED）出「重试」——以前一律弹扫码，被杀毒隔离的人去扫了也白扫
 const READER_CODES = ['TRANSIENT.DISCONNECTED', 'NEEDS_HUMAN.NOT_INSTALLED'];
@@ -875,7 +873,6 @@ module.exports = function homeUI(obsidian, plugin) {
     const s = plugin.settings;
     if (s.ocr) s.ocr.mode = on.has('ocr') ? (s.ocr.mode === 'off' ? 'local' : s.ocr.mode || 'local') : 'off';
     if (s.asrAI) { if (on.has('asr') && s.asrAI.mode === 'off') s.asrAI.mode = 'capswriter'; if (!on.has('asr') && s.asrAI.mode === 'capswriter') s.asrAI.mode = 'off'; }
-    if (s.textAI && on.has('ai_text') && s.textAI.mode === 'off') s.textAI.mode = 'http';
     if (s.visionAI && on.has('ai_vision') && s.visionAI.mode === 'off') s.visionAI.mode = 'http';
     const caps = on.has('capslock');
     if (s.voice && !!s.voice.capsLock !== caps) {
@@ -885,11 +882,11 @@ module.exports = function homeUI(obsidian, plugin) {
       if (caps && !ok) plugin.notify('按住 CapsLock 说话要先装好语音识别：到「更多 → 高级」点「一键装好 / 跑完」', { kind: 'warn' });
     }
   };
-  const RUNTIME_KEYS = ['setup', 'ocr', 'asrAI', 'textAI', 'visionAI', 'voice'];
+  const RUNTIME_KEYS = ['setup', 'ocr', 'asrAI', 'visionAI', 'voice'];
   const snapRuntime = () => JSON.parse(JSON.stringify(Object.fromEntries(RUNTIME_KEYS.map(k => [k, plugin.settings[k]]))));
   // 1018：几把 key 轮流用（keyPool，key 在别处的文件里）也算填好了——以前识图走 Gemini 池时一直挂「还要填密钥」
-  const aiReady = id => {
-    const cfg = plugin.settings[AI_CAP[id]] || {};
+  const visionConfigured = () => {
+    const cfg = plugin.settings.visionAI || {};
     return cfg.mode === 'cli' ? !!(cfg.command || cfg.preset) : cfg.mode === 'http' ? !!(cfg.endpoint && cfg.model && (cfg.apiKey || cfg.keyFile || cfg.apiKeyEnv || cfg.keyPool)) : false;
   };
 
@@ -946,7 +943,7 @@ module.exports = function homeUI(obsidian, plugin) {
   async function applyPreset(name = 'recommended') {
     if (!S().plan) await loadPlan();
     const cs = comps();
-    const want = ((S().plan && S().plan.presets && S().plan.presets[name]) || LIGHT).filter(id => !AI_CAP[id] || aiReady(id));
+    const want = ((S().plan && S().plan.presets && S().plan.presets[name]) || LIGHT).filter(id => id !== 'ai_text' && (id !== 'ai_vision' || visionConfigured()));
     const snap = snapRuntime();
     const hadAsr = (setup().selected || []).includes('asr');
     setup().selected = withDeps(want, cs);
@@ -1027,7 +1024,7 @@ module.exports = function homeUI(obsidian, plugin) {
   // 设置页其它模块（设置④「现在」那几行、页顶提示）挂到同一个重画上：功能清单一刷新它们就跟着变
   function onRepaint(fn) { painters.add(fn); return () => painters.delete(fn); }
 
-  return { renderStatus, renderRun, renderRunDetails, featureToggle, setFeature, applyPreset, isOn, aiReady, runAll, stopRun, firstRun, resumeRun, loadPlan, loadEstimate, state: S, bindToggle, installBackend,
+  return { renderStatus, renderRun, renderRunDetails, featureToggle, setFeature, applyPreset, isOn, runAll, stopRun, firstRun, resumeRun, loadPlan, loadEstimate, state: S, bindToggle, installBackend,
     choiceOn, setChoice, installAsr, onRepaint, resumedRunning,
     checkLibrary,
     _internals: { repaint, withDeps, withoutDependents, toggleSelection, initialSelection, totals, fmtMB, yuan, priceText, progressView, applyRunEvent, fillLine, fillPausedUntil, resultKind, runFromState, briefResult } };

@@ -83,7 +83,7 @@ const PLAN = { ok: true, components: [
   const EST = { data: { items: [{ id: 'summary', yuan: 0.8, per: '100 篇' }, { id: 'ask', yuan: 0.004, per: '次' }, { id: 'vision', yuan: null, per: '100 篇' }] } };
   assert.equal(H.priceText('ocr', EST), '免费（本机跑）');
   assert.equal(H.priceText('capslock', null), '免费（本机跑）');
-  assert.equal(H.priceText('ai_text', EST), '概要和打标签 约 ¥0.80 / 100 篇 · 问收藏 约 ¥0.004 / 次');
+  assert.equal(H.priceText('ai_text', EST), '', '安装页不再把问答和概要捆成一项');
   assert.equal(H.priceText('ai_vision', EST), '按用量', '估不出价 → 按用量');
   assert.equal(H.priceText('ai_vision', { error: 'x' }), '按用量');
   assert.equal(H.priceText('core', EST), '', '必需的不标价');

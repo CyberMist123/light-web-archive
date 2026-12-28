@@ -1688,7 +1688,7 @@ var require_media_nav = __commonJS({
         const paint = () => {
           if (!isFs()) {
             media.classList.remove("lb-fs-dock-on", "lb-fs-idle");
-            video.controls = isTouchOnly() || over || keyboard;
+            video.controls = !media.__lbCinema && (isTouchOnly() || over || keyboard);
             return;
           }
           const locked = isLocked();
@@ -2021,20 +2021,6 @@ var require_media_nav = __commonJS({
 // obsidian-plugins/link-brain-actions/bili-hud.js
 var require_bili_hud = __commonJS({
   "obsidian-plugins/link-brain-actions/bili-hud.js"(exports2, module2) {
-    var DM_SVG_ON = `
-        <path d="M8.5 3.6 10.8 6M15.5 3.6 13.2 6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-        <path d="M19.5 11.4V8.6A2.6 2.6 0 0 0 16.9 6H6.6A2.6 2.6 0 0 0 4 8.6v7.8A2.6 2.6 0 0 0 6.6 19h5.6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-        <text x="11.2" y="15.2" text-anchor="middle" fill="currentColor" font-size="9.5" font-weight="700" font-family="-apple-system,PingFang SC,Microsoft YaHei,sans-serif">弹</text>
-        <circle cx="17.6" cy="17.4" r="3.6" fill="currentColor"/>
-        <path d="M16 17.4l1.1 1.1 2.2-2.2" stroke="#111" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-      `;
-    var DM_SVG_OFF = `
-        <path d="M8.5 3.6 10.8 6M15.5 3.6 13.2 6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-        <path d="M19.5 11.4V8.6A2.6 2.6 0 0 0 16.9 6H6.6A2.6 2.6 0 0 0 4 8.6v7.8A2.6 2.6 0 0 0 6.6 19h5.6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-        <text x="11.2" y="15.2" text-anchor="middle" fill="currentColor" font-size="9.5" font-weight="700" font-family="-apple-system,PingFang SC,Microsoft YaHei,sans-serif">弹</text>
-        <circle cx="17.6" cy="17.4" r="3.3" stroke="currentColor" stroke-width="1.5"/>
-        <line x1="15.4" y1="15.2" x2="19.8" y2="19.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-      `;
     var template = `
 <style>
 [hidden]{display:none!important}*{box-sizing:border-box}
@@ -2281,7 +2267,7 @@ button{cursor:pointer}
     }
     .hud-btn svg { width: 19px; height: 19px; }
     .hud-btn.dm-tv-btn svg { width: 21px; height: 21px; }
-    .hud-btn.dm-tv-btn[aria-pressed="false"] { color: rgb(255 255 255 / 0.44); }
+    .hud-btn.dm-tv-btn, .hud-btn.dm-tv-btn:hover { color: #fff; }
 
     
     .hud-btn.speed-btn {
@@ -2459,6 +2445,24 @@ button{cursor:pointer}
   .scrub-track{height:4px}
   .scrub-thumb{width:12px;height:12px}
 }
+:host{container-type:inline-size}
+#btn-random{font-size:14px;font-weight:600;color:#ffffffa0}
+#btn-random[aria-pressed=true],#btn-loop[aria-pressed=true]{color:#50cfff}
+#btn-dm-toggle[aria-pressed=true] .dm-minus,#btn-dm-toggle[aria-pressed=false] .dm-check{display:none}
+.hud-btn.dm-tv-btn svg{display:block;flex:none}
+.hud-bar{display:flex;justify-content:space-between}
+@container (max-width:900px){
+  .hud-top{padding:8px 12px 18px}.hud-top-title,.stage-frame{font-size:14px}
+  .hud-bottom{padding:20px 10px 6px}.hud-left,.hud-right,.hud-bar{gap:1px}
+  .hud-btn,.hud-btn.speed-btn{min-inline-size:32px;min-block-size:32px;padding:2px;font-size:13px}
+  .hud-btn svg,.hud-btn.dm-tv-btn svg{width:19px;height:19px}
+  .dm-stealth{width:108px;height:30px}
+}
+@container (max-width:590px){
+  .hud-bar{flex-wrap:wrap}.hud-center{order:3;flex:1 0 100%;display:flex;justify-content:center}
+  .hud-btn,.hud-btn.speed-btn{min-inline-size:28px}
+  .hud-right,.hud-left{flex:0 0 auto}
+}
 </style><div class="stage-frame hud-on" data-line="edge">
       <div class="hud-top">
         <div class="hud-top-title">
@@ -2514,9 +2518,7 @@ button{cursor:pointer}
 
             <button type="button" class="hud-btn loop-btn" id="btn-loop" aria-pressed="false" aria-label="单曲循环" title="单曲循环 (L)">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/>
-                <path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>
-                <path d="M12.2 9.5v5M10.9 10.6l1.3-1.1" stroke-width="1.75"/>
+                <path d="M3 12V9a4 4 0 0 1 4-4h13l-3-3m3 3-3 3M21 12v3a4 4 0 0 1-4 4H4l3 3m-3-3 3-3"/>
               </svg>
             </button>
 
@@ -2538,19 +2540,9 @@ button{cursor:pointer}
           
           <div class="hud-right" role="group" aria-label="弹幕与视图">
             <button type="button" class="hud-btn dm-tv-btn" id="btn-dm-toggle" aria-pressed="true" aria-label="开关弹幕" title="开关弹幕 (D)">
-              <svg id="ico-dm-toggle" aria-hidden="true" viewBox="0 0 24 24" fill="none"></svg>
             </button>
 
             <button type="button" class="hud-btn dm-tv-btn" id="btn-dm-cfg" aria-label="弹幕设置" title="弹幕设置">
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-                <path d="M8.5 3.6 10.8 6M15.5 3.6 13.2 6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-                <path d="M19.5 11.2V8.6A2.6 2.6 0 0 0 16.9 6H6.6A2.6 2.6 0 0 0 4 8.6v7.8A2.6 2.6 0 0 0 6.6 19h5.2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-                <text x="11.2" y="15.2" text-anchor="middle" fill="currentColor" font-size="9.5" font-weight="700" font-family="-apple-system,PingFang SC,Microsoft YaHei,sans-serif">弹</text>
-                <g transform="translate(17.5, 17.5)" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-                  <circle cx="0" cy="0" r="2.1"/>
-                  <path d="M0-3.8v1M0 2.8v1M-3.8 0h1M2.8 0h1M-2.7-2.7l.7.7M2 2l.7.7M2.7-2.7l-.7.7M-2 2l-.7.7"/>
-                </g>
-              </svg>
             </button>
 
             <button type="button" class="hud-btn" id="btn-episodes" aria-label="选集列表" title="选集列表">
@@ -2582,7 +2574,7 @@ button{cursor:pointer}
       const observer = new win.MutationObserver(sync);
       let close;
       function sync() {
-        const active = media.classList.contains("is-lb-fullscreen");
+        const active = media.classList.contains("is-lb-fullscreen") || media.classList.contains("lb-player-stage");
         if (active && !close) close = mount();
         if (!active && close) {
           close();
@@ -2624,12 +2616,24 @@ button{cursor:pointer}
         get("top-title").textContent = label.join(" · ") || meta.title || itemId;
         get("dm-input").replaceWith(field);
         if (pick) {
-          const head = media.querySelector(".lb-player-fs-drawer-head");
+          const shuffle = doc.createElement("button");
+          shuffle.id = "btn-random";
+          shuffle.className = "hud-btn";
+          shuffle.textContent = "随机";
+          shuffle.setAttribute("aria-label", "随机播放");
+          shuffle.onclick = () => old("random").click();
+          button("loop").after(shuffle);
           for (const name of ["prev", "next"]) {
-            const nav = old(name).cloneNode(true);
+            const nav = doc.createElement("button");
+            nav.className = "hud-btn";
+            nav.id = "btn-" + name;
+            nav.setAttribute("aria-label", name === "prev" ? "上一条" : "下一条");
+            nav.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 5v14l11-7zM17 5h2v14h-2z"/></svg>';
+            if (name === "prev") {
+              nav.style.transform = "scaleX(-1)";
+              button("play").before(nav);
+            } else button("play").after(nav);
             nav.onclick = () => old(name).click();
-            head.lastElementChild.before(nav);
-            abort.signal.addEventListener("abort", () => nav.remove());
           }
         }
         get("dm-send-btn").before(retry);
@@ -2643,10 +2647,13 @@ button{cursor:pointer}
         let timer;
         function wake() {
           stage.classList.add("hud-on");
+          media.classList.add("lb-cc-raised");
           clearTimeout(timer);
           timer = setTimeout(() => {
-            if (!v.paused && root.activeElement !== field && panel.hidden && !root.querySelector(".hud-bottom:hover"))
+            if (!v.paused && root.activeElement !== field && panel.hidden && !root.querySelector(".hud-bottom:hover")) {
               stage.classList.remove("hud-on");
+              media.classList.remove("lb-cc-raised");
+            }
           }, 2200);
         }
         for (const type of ["pointermove", "pointerdown", "focusin", "focusout"]) listen(media, type, wake);
@@ -2713,6 +2720,8 @@ button{cursor:pointer}
         listen(media, "pointerdown", (e) => {
           if (!e.composedPath().includes(button("speed")) && !e.composedPath().includes(rates)) rates.hidden = true;
         });
+        button("dm-toggle").appendChild(toggleBtn.querySelector(".lb-dm-ico svg").cloneNode(true));
+        button("dm-cfg").appendChild(menuBtn.querySelector(".lb-dm-ico svg").cloneNode(true));
         button("dm-toggle").onclick = () => toggleBtn.click();
         button("dm-cfg").onclick = () => menuBtn.click();
         button("exit-fs").onclick = () => old("full").click();
@@ -2727,7 +2736,7 @@ button{cursor:pointer}
         continuous.style.cssText = "padding:0 10px";
         fav.before(continuous);
         continuous.onclick = async () => {
-          await leave();
+          if (media.classList.contains("is-lb-fullscreen")) await leave();
           if (pick) plugin.playerUI.openTagPicker({ itemId });
           else old("playlist").click();
         };
@@ -2792,9 +2801,18 @@ button{cursor:pointer}
         const dm = () => {
           const on = toggleBtn.getAttribute("aria-pressed") === "true";
           button("dm-toggle").setAttribute("aria-pressed", String(on));
-          get("ico-dm-toggle").innerHTML = on ? DM_SVG_ON : DM_SVG_OFF;
         };
-        const watch = new win.MutationObserver(dm);
+        const syncControls = () => {
+          if (button("dm-toggle").getAttribute("aria-pressed") !== toggleBtn.getAttribute("aria-pressed")) dm();
+          const full = media.classList.contains("is-lb-fullscreen");
+          button("exit-fs").setAttribute("aria-label", full ? "退出全屏" : "全屏");
+          button("exit-fs").querySelector("path").setAttribute("d", full ? "M7 4h2v5H4V7h3V4zm8 0v3h3v2h-5V4h2zM4 13h5v5H7v-3H4v-2zm9 0h5v2h-3v3h-2v-5z" : "M3 3h6v2H5v4H3zM13 3h6v6h-2V5h-4zM3 13h2v4h4v2H3zM17 13h2v6h-6v-2h4z");
+          button("loop").setAttribute("aria-pressed", String(v.loop));
+          if (pick) button("random").setAttribute("aria-pressed", old("random").getAttribute("aria-pressed"));
+        };
+        const watch = new win.MutationObserver(syncControls);
+        watch.observe(media, { attributes: true, attributeFilter: ["class"] });
+        for (const el of [old("loop"), old("random")].filter(Boolean)) watch.observe(el, { attributes: true, attributeFilter: ["aria-pressed"] });
         watch.observe(toggleBtn, { attributes: true, attributeFilter: ["aria-pressed"] });
         const scrub = get("scrub-wrap"), preview = get("scrub-preview");
         const duration = () => Number.isFinite(v.duration) ? v.duration : 0;
@@ -2825,6 +2843,7 @@ button{cursor:pointer}
           if (e.key === "ArrowLeft" || e.key === "ArrowRight") v.currentTime += e.key === "ArrowLeft" ? -5 : 5;
         };
         listen(doc, "keydown", (e) => {
+          if (!media.classList.contains("is-lb-fullscreen")) return;
           if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.target.closest?.("input,textarea,[contenteditable=true]")) return;
           const name = { s: "fav", l: "loop", f: "exit-fs", " ": "play" }[e.key.toLowerCase()];
           if (name) {
@@ -2834,7 +2853,7 @@ button{cursor:pointer}
           }
         });
         state();
-        dm();
+        syncControls();
         progress();
         return () => {
           abort.abort();
@@ -2843,6 +2862,7 @@ button{cursor:pointer}
           ws.offref(ref);
           ctl.fsBox.prepend(field, retry);
           host.remove();
+          media.classList.remove("lb-cc-raised");
           for (const [el, css] of saved) el.style.cssText = css;
           delete media.__lbCinema;
           v.controls = original;
@@ -2901,6 +2921,8 @@ var require_danmaku = __commonJS({
         scale: num(r.scale, DEFAULTS.scale, 0.5, 2),
         area: nearest(r.area, AREAS, DEFAULTS.area),
         speed: nearest(r.speed, SPEEDS, DEFAULTS.speed),
+        ...r.rules?.length ? { rules: r.rules } : {},
+        ...r.cc === false ? { cc: false } : {},
         block: { scroll: !!b.scroll, top: !!b.top, bottom: !!b.bottom }
       };
     }
@@ -3016,7 +3038,22 @@ var require_danmaku = __commonJS({
       }
       setSettings(s) {
         const next = normalizeSettings(s), cur = this.settings;
-        const relayout = next.scale !== cur.scale || next.area !== cur.area || next.speed !== cur.speed || JSON.stringify(next.block) !== JSON.stringify(cur.block);
+        const changed = JSON.stringify(next.rules) !== JSON.stringify(cur.rules);
+        if (changed) {
+          this.filters = [];
+          for (const { text, regex } of next.rules || []) {
+            if (!regex) {
+              this.filters.push((value) => value.replace(/[\r\n]+/g, " ").includes(text));
+              continue;
+            }
+            try {
+              const re = new RegExp(text, "us");
+              this.filters.push((value) => re.test(value));
+            } catch {
+            }
+          }
+        }
+        const relayout = changed || next.scale !== cur.scale || next.area !== cur.area || next.speed !== cur.speed || JSON.stringify(next.block) !== JSON.stringify(cur.block);
         this.settings = next;
         if (relayout) {
           this.layout();
@@ -3048,6 +3085,7 @@ var require_danmaku = __commonJS({
       emit(d, start, { force = false, visibleNow = false } = {}) {
         const s = this.settings;
         if (!force && (s.block[d.mode] || this.live.length >= MAX_LIVE)) return null;
+        if (!d.mine && this.filters?.some((match) => match(d.text))) return null;
         const px = this.fontPx(d);
         if (d.mode === "adv") return this.emitAdv(d, start, px);
         const w = this.measure(d.text, px, this.doc) + (d.mine ? 10 : 0);
@@ -3369,14 +3407,33 @@ var require_danmaku = __commonJS({
       });
     }
     function ensureStyle(doc) {
-      if (!doc || !doc.head || typeof doc.getElementById === "function" && doc.getElementById(STYLE_ID)) return;
-      if (typeof doc.getElementById !== "function" && doc.head.querySelector && doc.head.querySelector("#" + STYLE_ID)) return;
+      if (!doc?.head) return;
+      const existing = doc.getElementById?.(STYLE_ID) || doc.head.querySelector?.("#" + STYLE_ID);
+      if (existing) {
+        if (existing.textContent !== CSS) existing.textContent = CSS;
+        return;
+      }
       const st = doc.createElement("style");
       st.id = STYLE_ID;
       st.textContent = CSS;
       doc.head.appendChild(st);
     }
+    function parseSrt(raw) {
+      const seconds = (stamp) => {
+        const [h, m, s] = stamp.replace(",", ".").split(":").map(Number);
+        return h * 3600 + m * 60 + s;
+      };
+      return raw.trim().split(/\r?\n\s*\r?\n/).flatMap((block) => {
+        const m = block.match(/([\d:,.]+)\s*-->\s*([\d:,.]+)[^\n]*\n([\s\S]+)/);
+        if (!m) return [];
+        const time = seconds(m[1]), end = seconds(m[2]);
+        return end > time ? [{ time, end, text: m[3].replace(/<[^>]*>/g, "").trim() }] : [];
+      }).sort((a, b) => a.time - b.time);
+    }
     var CSS = [
+      ".lb-dm-layer:not(.lb-preview) .lb-dm-item:not(.is-mine){pointer-events:auto;cursor:pointer}",
+      ".lb-cc{position:absolute;bottom:12%;left:5%;width:90%;text-align:center;white-space:pre-line;pointer-events:none;z-index:6;color:white;font:600 clamp(15px,2vw,34px)/1.4 system-ui;text-shadow:0 1px 3px black,0 0 4px black;-webkit-text-stroke:2px #0009;paint-order:stroke fill}",
+      ".lb-cc-raised .lb-cc{bottom:min(32%,116px)}.lb-dm-flash.is-on{bottom:35%;z-index:15}",
       ".lb-dm-layer{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:hidden;contain:strict;font-family:var(--lb-font-body);font-weight:700;line-height:1.25;}",
       ".lb-dm-layer[hidden]{display:none!important;}",
       ".lb-dm-item{position:absolute;left:0;top:0;white-space:pre;will-change:transform;user-select:none;text-shadow:1px 0 1px #000,-1px 0 1px #000,0 1px 1px #000,0 -1px 1px #000;}",
@@ -3385,28 +3442,47 @@ var require_danmaku = __commonJS({
       ".lb-dm-flash{position:absolute;left:12px;bottom:56px;z-index:5;pointer-events:none;padding:2px 10px;border-radius:var(--lb-radius-pill);background:rgb(0 0 0 / .6);color:#fff;font-family:var(--lb-font-body);font-size:var(--lb-fs-small);opacity:0;transition:opacity .2s;}",
       ".is-lb-fullscreen .lb-dm-flash{bottom:68px;left:16px;}",
       ".lb-dm-flash.is-on{opacity:1;}",
-      ".lb-dm-panel{position:absolute;left:8px;z-index:8;width:min(320px,calc(100% - 16px));box-sizing:border-box;padding:var(--lb-space-3);display:flex;flex-direction:column;gap:var(--lb-space-2);border:1px solid var(--lb-line);border-radius:var(--lb-radius);background:var(--lb-surface);color:var(--lb-ink);font-family:var(--lb-font-body);font-size:var(--lb-fs-small);box-shadow:0 6px 24px rgb(0 0 0 / .2);}",
-      ".lb-dm-panel[hidden]{display:none!important;}",
-      ".lb-dm-row{display:flex;align-items:center;gap:var(--lb-space-2);flex-wrap:wrap;}",
-      ".lb-dm-label{flex:0 0 4.5em;color:var(--lb-muted);}",
-      '.lb-dm-row input[type="range"]{flex:1;min-width:90px;margin:0;}',
-      ".lb-dm-val{min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums;}",
-      ".lb-dm-seg{display:flex;flex-wrap:wrap;gap:4px;}",
-      ".lb-dm-panel button{height:24px;padding:0 9px;border:1px solid var(--lb-line);border-radius:var(--lb-radius-pill);background:transparent;box-shadow:none;color:var(--lb-muted);font:inherit;cursor:pointer;}",
-      '.lb-dm-panel button[aria-pressed="true"]{background:var(--lb-accent);border-color:var(--lb-accent);color:var(--lb-surface);}',
-      ".lb-dm-panel .lb-dm-close{align-self:flex-end;}",
-      ".lb-dm-tip,.lb-dm-count{margin:0;color:var(--lb-muted);line-height:1.5;}",
-      // 高级弹幕：多行照原样（\n 换行），左上角对齐它写的坐标
-      ".lb-dm-item.is-adv{line-height:1.15;}",
-      // 1104 作者（参考 B 站播放器底栏）：「弹幕」「弹幕设置」是两个电视形图标——框里一个「弹」，右下角小角标：开关关着 = ⊘，设置 = 齿轮；颜色跟工具行的字
-      ".xhs-note .lb-media-tools button.lb-dm-icobtn,.lb-player-tools button.lb-dm-icobtn{display:inline-flex;align-items:center;justify-content:center;width:38px;min-width:0;padding:0 6px!important;color:#fff;}",
-      ".lb-dm-ico{position:relative;display:inline-block;width:24px;height:19px;box-sizing:border-box;margin-top:3px;border:2px solid currentColor;border-radius:5px;}",
-      '.lb-dm-ico::before{content:"弹";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:700 11px/1 var(--lb-font-body);}',
-      '.lb-dm-ico::after{content:"";position:absolute;right:-7px;bottom:-6px;width:12px;height:12px;box-sizing:border-box;border-radius:50%;background:#000;color:inherit;display:flex;align-items:center;justify-content:center;font:700 10px/1 var(--lb-font-body);}',
-      '.lb-dm-toggle[aria-pressed="true"] .lb-dm-ico::after{display:none;}',
-      '.lb-dm-toggle[aria-pressed="false"] .lb-dm-ico{opacity:.7;}',
-      '.lb-dm-toggle[aria-pressed="false"] .lb-dm-ico::after{border:1.6px solid currentColor;background:#000 linear-gradient(45deg,transparent 43%,currentColor 43%,currentColor 57%,transparent 57%);}',
-      '.lb-dm-menu .lb-dm-ico::after{content:"⚙";font-size:11px;}',
+      '.lb-dm-panel {--dm-blue:#44c9f4;position:absolute;z-index:14;left:8px;width:min(344px,calc(100% - 16px));box-sizing:border-box;display:flex;flex-direction:column;gap:13px;padding:15px 18px 13px;border:1px solid #ffffff10;border-radius:9px;background:rgb(17 19 24 / .90);backdrop-filter:blur(14px);box-shadow:0 6px 22px #0003;color:#fafafa;font:500 13px/1.45 system-ui,"Microsoft YaHei",sans-serif;max-height:calc(100% - 54px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;color-scheme:dark}',
+      ".lb-dm-panel[hidden]{display:none!important}",
+      ".lb-dm-panel>*{flex-shrink:0}",
+      ".lb-dm-row,.lb-dm-heading,.lb-dm-rule,.lb-dm-rule-mode{display:flex;align-items:center;gap:9px}",
+      ".lb-dm-heading,.lb-dm-rule-mode{justify-content:space-between}",
+      ".lb-dm-heading{font-size:14px;font-weight:600}",
+      ".lb-dm-label{flex:0 0 4.25em;white-space:nowrap}",
+      ".lb-dm-panel .lb-dm-row input[type=range]{flex:1;min-width:50px;margin:0;height:4px;box-shadow:none;background:linear-gradient(to right,var(--dm-blue) var(--fill),#ffffff45 var(--fill));border:0;border-radius:4px;appearance:none;cursor:pointer}",
+      ".lb-dm-panel .lb-dm-row input[type=range]::-webkit-slider-thumb{appearance:none;width:14px;height:14px;background:white;border:none;border-radius:50%}",
+      ".lb-dm-val{min-width:3em;font-weight:400;color:#ddd;text-align:right;font-variant-numeric:tabular-nums}",
+      ".lb-dm-seg{display:flex;gap:2px;flex:1;background:#ffffff14;border-radius:5px;padding:2px}",
+      ".lb-dm-panel button:not(.lb-dm-x){height:25px;min-width:0;flex:1;box-shadow:none;border:0;padding:0 4px;border-radius:4px;font:inherit;color:#dedfe2;cursor:pointer;background:transparent}",
+      ".lb-dm-panel button:hover{color:white;background:#ffffff1a}",
+      ".lb-dm-panel button[aria-pressed=true]{background:#ffffff1c;color:var(--dm-blue)}",
+      ".lb-dm-panel button.lb-dm-close{flex:none;font-size:21px;height:22px;line-height:1;color:#ddde}",
+      ".lb-dm-panel .lb-dm-rule-mode{border-top:1px solid #ffffff26;padding-top:12px}",
+      ".lb-dm-rule-mode .lb-dm-seg{flex:0 0 116px;font-size:12px}",
+      ".lb-dm-panel .lb-dm-rule input{flex:1;width:0;min-width:0;background:#ffffff12;border:1px solid #ffffff29;color:white;box-shadow:none;border-radius:5px;font:inherit;height:31px;padding:0 9px}",
+      ".lb-dm-panel .lb-dm-rule input::placeholder{color:#ffffff97}",
+      ".lb-dm-panel .lb-dm-rule input:focus{border-color:var(--dm-blue)}",
+      ".lb-dm-panel button.lb-dm-add{flex:0 0 54px;color:#091721;height:30px;background:var(--dm-blue);font-weight:600}",
+      ".lb-dm-rules{display:flex;gap:7px;flex-wrap:wrap}",
+      ".lb-dm-rules:empty{display:none}",
+      ".lb-dm-chip{display:inline-flex;align-items:center;max-width:100%;gap:5px;padding:3px 5px 3px 9px;border-radius:4px;background:#ffffff1c;font-size:12px}",
+      ".lb-dm-chip span{overflow-wrap:anywhere}",
+      ".lb-dm-chip button.lb-dm-x{background:transparent;box-shadow:none;border:none;color:#fff9;padding:0;width:16px;height:17px;font-size:16px}",
+      ".lb-dm-chip button.lb-dm-x:hover{color:white}",
+      ".lb-dm-count{color:#ffffffac;font-size:12px;line-height:1.4;margin:0!important}",
+      ".lb-dm-item.is-adv{line-height:1.15}",
+      ".xhs-note .lb-media-tools button.lb-dm-icobtn,.lb-player-tools button.lb-dm-icobtn{display:inline-flex;align-items:center;justify-content:center;width:37px;min-width:0;padding:0 6px!important;color:white;line-height:1}",
+      ".lb-dm-ico,.lb-dm-ico svg{display:block;width:24px;height:24px;flex:none}",
+      ".lb-dm-icobtn .lb-dm-ico{color:#fff}",
+      ".lb-dm-toggle[aria-pressed=true] .dm-minus,.lb-dm-toggle[aria-pressed=false] .dm-check{display:none}",
+      ".lb-dm-other{border-top:1px solid #fff3;padding-top:10px}",
+      ".lb-dm-other summary{display:flex;justify-content:space-between;align-items:center;cursor:pointer;list-style:none}",
+      '.lb-dm-other summary::after{content:"";width:6px;height:6px;border:solid #ddd;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-right:5px}',
+      ".lb-dm-other[open] summary::after{transform:rotate(225deg)}",
+      ".lb-dm-panel button.lb-cc-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;padding:0;margin-top:9px;color:white;background:none}",
+      '.lb-dm-panel button.lb-cc-toggle::after{content:"";width:30px;height:17px;border-radius:10px;background:radial-gradient(circle at 8.5px center,#fff 6px,transparent 6.5px) #ffffff45}',
+      ".lb-dm-panel button.lb-cc-toggle[aria-checked=true]::after{background:radial-gradient(circle at 21.5px center,#fff 6px,transparent 6.5px) var(--dm-blue)}",
+      ".lb-player-stage .lb-dm-panel,.is-lb-fullscreen .lb-dm-panel{left:auto!important;right:16px!important;top:auto!important;bottom:84px!important;max-height:calc(100% - 96px)}",
       // 1219：全屏底部感应发弹幕框（非全屏隐藏，不与笔记左栏批注框重复；全屏下移或按 Enter 浮出）
       ".lb-dm-fsbox{display:none!important;}",
       ".is-lb-fullscreen .lb-dm-fsbox{display:inline-flex!important;align-items:center;flex:1 1 200px;min-width:130px;max-width:460px;height:32px;margin:0 4px 0 2px;padding:0 3px 0 12px;box-sizing:border-box;border-radius:var(--lb-radius-pill,999px);background:rgb(255 255 255 / .13);border:1px solid rgb(255 255 255 / .18);order:3;transition:background-color .15s,border-color .15s;}",
@@ -3420,7 +3496,6 @@ var require_danmaku = __commonJS({
       ".is-lb-fullscreen .lb-dm-fsbtn:disabled{opacity:.5;cursor:default;}",
       ".is-lb-fullscreen .lb-dm-toggle{order:1;}",
       ".is-lb-fullscreen .lb-dm-menu{order:2;}",
-      ".is-lb-fullscreen .lb-dm-panel{top:auto!important;bottom:112px!important;left:clamp(16px,calc(50% - 220px),calc(100% - 336px))!important;right:auto!important;z-index:14;}",
       "@media (max-width: 720px){.is-lb-fullscreen .lb-dm-fsbox{flex:1 1 100%;max-width:none;order:-1;margin:0 0 4px 0;}}",
       "@media print{.lb-dm-layer,.lb-dm-panel,.lb-dm-flash,.lb-dm-fsbox{display:none!important;}}"
     ].join("\n");
@@ -3457,6 +3532,8 @@ var require_danmaku = __commonJS({
       ico.className = "lb-dm-ico";
       ico.setAttribute("aria-hidden", "true");
       b.appendChild(ico);
+      const badge = cls === "lb-dm-toggle" ? '<path class="dm-check" d="m16.6 21.6 2.9 2.8 6.2-6.2" stroke-width="2.2"/><g class="dm-minus"><circle cx="21" cy="21" r="4.9"/><path d="M18.6 21h4.8" stroke-width="1.8"/></g>' : '<path d="m21 16 4.2 2.5v5L21 26l-4.2-2.5v-5z"/><circle cx="21" cy="21" r="1.65"/>';
+      ico.innerHTML = '<svg viewBox="0 0 28 28" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 2.2 3.2m7-3.2L15 5.2M13.3 22H7.5Q2 22 2 16.6v-6Q2 5.2 7.5 5.2h10.4q5.5 0 5.5 5.4v3.2"/><text x="12.6" y="17.5" text-anchor="middle" stroke="none" fill="currentColor" font-size="12" font-weight="700" font-family="Microsoft YaHei,sans-serif">弹</text>' + badge + "</svg>";
       const t = doc.createElement("span");
       t.className = "lb-visually-hidden";
       t.textContent = label;
@@ -3507,11 +3584,24 @@ var require_danmaku = __commonJS({
         } catch {
         }
       };
+      let cues = [], ccError = "";
       let orig = [], origState = "none", origError = "";
       const ver = Number(meta.current_version) || 0;
       if (ver > 0) {
         const vdir = `raw/v${String(ver).padStart(4, "0")}`;
         const manifest = await readJson(adapter, `${base}/${vdir}/manifest.json`);
+        if (!preview) {
+          const tracks = (manifest?.media || []).filter((m) => m?.role === "subtitle" && m.download_status === "ok" && m.file && !m.file.includes(".."));
+          const track = tracks.find((m) => /^zh/i.test(m.lang)) || tracks[0];
+          if (track) {
+            try {
+              cues = parseSrt(await adapter.read(base + "/" + track.file));
+            } catch (e) {
+              ccError = "字幕读取失败：" + e.message;
+            }
+            if (!cues.length && !ccError) ccError = "字幕文件没有可播放的时间轴";
+          }
+        }
         const entry = manifest && Array.isArray(manifest.media) ? manifest.media.find((m) => m && m.role === "danmaku" && m.download_status === "ok" && typeof m.file === "string") : null;
         if (entry && !/(^|\/)\.\.(\/|$)/.test(entry.file)) {
           const file = `${base}/${entry.file}`, key = file + "#" + (entry.sha256 || entry.bytes || "");
@@ -3550,6 +3640,7 @@ var require_danmaku = __commonJS({
       const slide = typeof video.closest === "function" && video.closest(".lb-slide") || video.parentElement || media;
       const layer = div(doc, "lb-dm-layer");
       layer.setAttribute("aria-hidden", "true");
+      if (preview) layer.classList.add("lb-preview");
       slide.appendChild(layer);
       const flash = div(doc, "lb-dm-flash");
       slide.appendChild(flash);
@@ -3575,6 +3666,19 @@ var require_danmaku = __commonJS({
       }
       const toggleBtn = icoBtn(doc, "lb-dm-toggle", "弹幕");
       const menuBtn = icoBtn(doc, "lb-dm-menu", "弹幕设置");
+      let ccBtn, caption;
+      const paintCC = () => {
+        if (!caption) return;
+        const t = video.currentTime, cue = cues[upperBound(cues, t) - 1];
+        const line = !caption.hidden && cue && t < cue.end ? cue.text : "";
+        if (caption.textContent !== line) caption.textContent = line;
+      };
+      if (bar && !preview && cues.length) {
+        caption = div(doc, "lb-cc");
+        slide.appendChild(caption);
+        video.addEventListener("timeupdate", paintCC);
+        video.addEventListener("seeking", paintCC);
+      }
       if (bar) {
         bar.appendChild(toggleBtn);
         bar.appendChild(menuBtn);
@@ -3583,6 +3687,11 @@ var require_danmaku = __commonJS({
       panel.hidden = true;
       panel.setAttribute("role", "dialog");
       panel.setAttribute("aria-label", "弹幕设置");
+      const heading = div(doc, "lb-dm-heading", "弹幕设置");
+      const closeBtn = btn(doc, "lb-dm-close", "×");
+      closeBtn.setAttribute("aria-label", "收起");
+      heading.appendChild(closeBtn);
+      panel.appendChild(heading);
       const row = (label) => {
         const r = div(doc, "lb-dm-row");
         r.appendChild(div(doc, "lb-dm-label", label));
@@ -3608,6 +3717,7 @@ var require_danmaku = __commonJS({
         });
         return { sync: (s) => {
           input.value = String(toVal(s[key]));
+          input.style?.setProperty?.("--fill", (Number(input.value) - min) / (max - min) * 100 + "%");
           val.textContent = Math.round(s[key] * 100) + "%";
         }, input };
       };
@@ -3624,11 +3734,7 @@ var require_danmaku = __commonJS({
           for (const [v, b] of bs) b.setAttribute("aria-pressed", String(s[key] === v));
         }, buttons: bs };
       };
-      const ctlOpacity = range("透明度", 10, 100, 5, "opacity", (v) => Math.round(v * 100), (x) => Number(x) / 100);
-      const ctlScale = range("字号", 50, 200, 10, "scale", (v) => Math.round(v * 100), (x) => Number(x) / 100);
-      const ctlArea = seg("显示区域", AREAS, "area");
-      const ctlSpeed = seg("滚动速度", SPEEDS, "speed");
-      const blockRow = row("屏蔽"), blockBox = div(doc, "lb-dm-seg");
+      const blockRow = row("类型屏蔽"), blockBox = div(doc, "lb-dm-seg");
       blockRow.appendChild(blockBox);
       const blockBtns = BLOCKS.map(([k, text]) => {
         const b = btn(doc, "lb-dm-opt", text);
@@ -3639,15 +3745,103 @@ var require_danmaku = __commonJS({
         blockBox.appendChild(b);
         return [k, b];
       });
+      const ctlArea = seg("显示区域", AREAS, "area");
+      const ctlOpacity = range("不透明度", 10, 100, 5, "opacity", (v) => Math.round(v * 100), (x) => Number(x) / 100);
+      const ctlScale = range("弹幕字号", 50, 200, 10, "scale", (v) => Math.round(v * 100), (x) => Number(x) / 100);
+      const ctlSpeed = seg("弹幕速度", SPEEDS, "speed");
+      const editor = div(doc, "lb-dm-rule");
+      const modeRow = div(doc, "lb-dm-rule-mode");
+      modeRow.appendChild(div(doc, "", "全局屏蔽词"));
+      panel.appendChild(modeRow);
+      panel.appendChild(editor);
+      const keyword = doc.createElement("input");
+      keyword.placeholder = "输入屏蔽词";
+      const regex = btn(doc, "lb-dm-regex", "正则");
+      const add = btn(doc, "lb-dm-add", "添加");
+      const plain = btn(doc, "lb-dm-plain", "关键词");
+      const types = div(doc, "lb-dm-seg");
+      types.appendChild(plain);
+      types.appendChild(regex);
+      modeRow.appendChild(types);
+      editor.appendChild(keyword);
+      editor.appendChild(add);
+      const rulesBox = div(doc, "lb-dm-rules");
+      panel.appendChild(rulesBox);
+      const setRegex = (on) => {
+        regex.setAttribute("aria-pressed", String(on));
+        plain.setAttribute("aria-pressed", String(!on));
+        keyword.placeholder = on ? "输入正则表达式" : "输入关键词";
+      };
+      setRegex(false);
+      plain.addEventListener("click", () => setRegex(false));
+      regex.addEventListener("click", () => setRegex(true));
+      const addRule = async () => {
+        const text = keyword.value.trim(), pattern = regex.getAttribute("aria-pressed") === "true";
+        if (!text) return;
+        if (pattern) {
+          try {
+            new RegExp(text, "us");
+          } catch {
+            say("正则表达式有误，请检查后再添加", "warn");
+            return;
+          }
+        }
+        const rules = settingsOf(plugin).rules || [];
+        if (rules.some((r) => r.text === text && r.regex === pattern)) return showFlash("已在屏蔽列表");
+        if (await setSetting({ rules: [...rules, { text, regex: pattern }] }, true)) keyword.value = "";
+      };
+      add.addEventListener("click", addRule);
+      keyword.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          addRule();
+        }
+      });
+      if (!preview) layer.addEventListener("click", (e) => {
+        const item = e.target.closest(".lb-dm-item:not(.is-mine)");
+        if (!item) return;
+        e.stopPropagation();
+        openPanel();
+        keyword.value = item.textContent.replace(/[\r\n]+/g, " ");
+        setRegex(false);
+        keyword.scrollIntoView?.({ block: "nearest" });
+        keyword.focus();
+        keyword.select();
+      });
+      let lastRules;
+      function renderRules(rules = []) {
+        const key = JSON.stringify(rules);
+        if (lastRules === key) return;
+        lastRules = key;
+        rulesBox.textContent = "";
+        for (const rule of rules) {
+          const line = div(doc, "lb-dm-chip"), label = doc.createElement("span");
+          label.textContent = (rule.regex ? "正则 · " : "") + rule.text;
+          const remove = btn(doc, "lb-dm-x", "×");
+          remove.setAttribute("aria-label", "移除 " + rule.text);
+          remove.addEventListener("click", () => setSetting({ rules: rules.filter((r) => r !== rule) }, true));
+          line.appendChild(label);
+          line.appendChild(remove);
+          rulesBox.appendChild(line);
+        }
+      }
       const count = doc.createElement("p");
       count.className = "lb-dm-count";
       panel.appendChild(count);
-      const tip = doc.createElement("p");
-      tip.className = "lb-dm-tip";
-      tip.textContent = "点一下画面再按 D 开关弹幕（全屏里也能按，或点工具行的「弹」图标）。自己的弹幕 = 视频下面「发弹幕」框里发的，带细框飘，只存在本机，不会发到 B 站。";
-      panel.appendChild(tip);
-      const closeBtn = btn(doc, "lb-dm-close", "收起");
-      panel.appendChild(closeBtn);
+      if (caption || ccError) {
+        const other = doc.createElement("details");
+        other.className = "lb-dm-other";
+        const summary = doc.createElement("summary");
+        summary.textContent = "其他设置";
+        other.appendChild(summary);
+        if (caption) {
+          ccBtn = btn(doc, "lb-cc-toggle", "CC 字幕");
+          ccBtn.setAttribute("role", "switch");
+          ccBtn.addEventListener("click", () => setSetting({ cc: caption.hidden }, true));
+          other.appendChild(ccBtn);
+        } else other.appendChild(div(doc, "lb-dm-count", ccError));
+        panel.appendChild(other);
+      }
       media.appendChild(panel);
       let raf = 0, lastVt = -1, baseVt = 0, baseNow = 0, flashTimer = null, destroyed = false, ro = null;
       const alive = () => !destroyed && media.isConnected !== false && video.isConnected !== false;
@@ -3706,7 +3900,7 @@ var require_danmaku = __commonJS({
       const updateCount = () => {
         const nMine = engine.items.reduce((n, d) => n + (d.mine ? 1 : 0), 0);
         const head = origState === "ok" ? `原弹幕 ${orig.length} 条` : origState === "failed" ? `原弹幕没读出来（${origError}）` : "这条视频没存下原弹幕";
-        count.textContent = `${head} · 我的批注弹幕 ${nMine} 条` + (notesDoc.broken ? `（${NOTES_FILE} 读不懂，先没播）` : "");
+        count.textContent = `${head} · 我的 ${nMine} 条` + (notesDoc.broken ? `（${NOTES_FILE} 读不懂，先没播）` : "");
       };
       const placePanel = () => {
         if (!bar || typeof media.getBoundingClientRect !== "function" || typeof bar.getBoundingClientRect !== "function") return;
@@ -3745,6 +3939,12 @@ var require_danmaku = __commonJS({
           return;
         }
         const s = settingsOf(plugin);
+        renderRules(s.rules);
+        if (caption) {
+          caption.hidden = s.cc === false;
+          ccBtn.setAttribute("aria-checked", String(!caption.hidden));
+          paintCC();
+        }
         layer.style.opacity = String(s.opacity);
         layer.hidden = !s.on;
         media.classList.toggle("lb-dm-off", !s.on);
@@ -4042,6 +4242,39 @@ var require_danmaku = __commonJS({
         toggle(true);
       };
       doc.addEventListener("keydown", onKey);
+      const markActive = (e) => {
+        doc.__lbActiveMedia = e.target === video ? media : e.target?.closest?.(".lb-media,.lb-player-stage");
+      };
+      const playbackKey = (e) => {
+        if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !alive()) return;
+        const target = e.composedPath?.()[0] || e.target;
+        if (target?.isContentEditable || target?.closest?.("input,textarea,select,.cm-editor,[contenteditable=true]")) return;
+        const full = media.classList.contains("is-lb-fullscreen");
+        const inView = media.contains(e.target) || media.classList.contains("lb-player-stage") && e.target === media.parentElement?.parentElement;
+        if (!full && (doc.fullscreenElement || !inView && !(doc.__lbActiveMedia === media && e.target === doc.body))) return;
+        const key = e.key;
+        if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(key)) return;
+        if (key === " " && target?.closest?.("button,a,summary") && !target.closest(".hud-btn")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (key === " ") {
+          if (!e.repeat) video.paused ? video.play() : video.pause();
+        } else if (key === "ArrowUp" || key === "ArrowDown") {
+          const value = video.muted ? 0 : Math.round(video.volume * 100);
+          video.volume = clamp(value + (key === "ArrowUp" ? 5 : -5), 0, 100) / 100;
+          video.muted = false;
+          showFlash("音量 " + Math.round(video.volume * 100) + "%");
+        } else if (Number.isFinite(video.duration)) {
+          const t = clamp(video.currentTime + (key === "ArrowRight" ? 5 : -5), 0, video.duration);
+          video.currentTime = t;
+          showFlash((key === "ArrowRight" ? "快进  " : "快退  ") + Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0"));
+        }
+      };
+      if (!preview) {
+        doc.addEventListener("pointerdown", markActive, true);
+        video.addEventListener("play", markActive);
+        doc.addEventListener("keydown", playbackKey, true);
+      }
       const blurAfterMouse = (b, e) => {
         if (e && e.detail && typeof b.blur === "function") b.blur();
       };
@@ -4121,6 +4354,9 @@ var require_danmaku = __commonJS({
           if (destroyed) return;
           destroyed = true;
           cinema?.();
+          video.removeEventListener("timeupdate", paintCC);
+          video.removeEventListener("seeking", paintCC);
+          caption?.remove();
           stopLoop();
           clearTimeout(flashTimer);
           try {
@@ -4132,6 +4368,10 @@ var require_danmaku = __commonJS({
           } catch {
           }
           doc.removeEventListener("keydown", onKey);
+          doc.removeEventListener("keydown", playbackKey, true);
+          doc.removeEventListener("pointerdown", markActive, true);
+          video.removeEventListener("play", markActive);
+          if (doc.__lbActiveMedia === media) doc.__lbActiveMedia = null;
           doc.removeEventListener("pointerdown", onDocDown, true);
           for (const [t, fn] of [["play", onPlay], ["playing", onPlay], ["pause", onPause], ["ended", onPause], ["seeked", onSeeked], ["emptied", onReset]]) video.removeEventListener(t, fn);
           engine.clear();
@@ -4223,7 +4463,7 @@ var require_remote_ui = __commonJS({
     var XHS = "@xhs";
     var XHS_LABEL = "收藏库（小红书 · B 站）";
     var DOMAIN_RE = /^https:\/\/([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
-    var DOCS_URL = "https://github.com/CyberMist123/link-brain/blob/main/docs/remote-access.md";
+    var DOCS_URL = "https://github.com/CyberMist123/light-web-archive/blob/main/docs/remote-access.md";
     var CLIENTS = [
       ["claude-code", "Claude Code", "local"],
       ["claude-desktop", "Claude Desktop", "local"],
@@ -4590,9 +4830,18 @@ var require_remote_ui = __commonJS({
         };
         const draw = () => {
           const r = s();
-          const st = new Setting2(box).setName("远程访问的运行情况").setDesc("读取中…");
+          const st = new Setting2(box).setName("连接状态").setDesc("读取中…");
           st.addExtraButton((b) => b.setIcon("refresh-cw").setTooltip("刷新").onClick(() => redraw()));
-          const portRow = new Setting2(box).setName("端口").setDesc("这台电脑上远程访问服务用的端口（1024–65535）。");
+          const section = (title) => {
+            const fold = box.createEl("details", { cls: "lb-subfold" });
+            fold.createEl("summary", { text: title });
+            return fold.createDiv();
+          };
+          const token = section("访问令牌");
+          const logs = section("访问记录");
+          const service = section("端口与诊断");
+          const access = section("断开所有连接");
+          const portRow = new Setting2(service).setName("端口");
           help(portRow, "你的隧道（Cloudflare / Tailscale）那头要指到同一个端口。");
           portRow.addText((t) => {
             t.setValue(String(r.port));
@@ -4614,13 +4863,13 @@ var require_remote_ui = __commonJS({
               redraw();
             });
           });
-          const tokSet = new Setting2(box).setName("访问令牌（给不支持口令的软件）").setDesc("默认只读。下方开关仅影响本次生成的令牌，不改变已有连接。");
+          const tokSet = new Setting2(token).setName("新令牌").setDesc("默认只读，仅本次生效");
           help(tokSet, "放进那个软件的「访问令牌」一格（有的软件叫 Authorization 请求头：Bearer <令牌>）。");
           let label = "", edit = false, model = false;
-          new Setting2(box).setName("新令牌可编辑主题和选集").setDesc("可新建、修改或删除主题，保存或覆盖选集。不能删除收藏原文。").addToggle((t) => t.setValue(false).onChange((v) => {
+          new Setting2(token).setName("可编辑主题和选集").addToggle((t) => t.setValue(false).onChange((v) => {
             edit = v;
           }));
-          new Setting2(box).setName("新令牌可调用模型").setDesc("问收藏、语义检索和主题扩词可能产生费用。两个开关都关闭时只读。").addToggle((t) => t.setValue(false).onChange((v) => {
+          new Setting2(token).setName("可调用模型").setDesc("可能产生费用").addToggle((t) => t.setValue(false).onChange((v) => {
             model = v;
           }));
           tokSet.addText((t) => t.setPlaceholder("备注（可选）").onChange((v) => label = v));
@@ -4634,8 +4883,8 @@ var require_remote_ui = __commonJS({
             if (res.ok && res.token) showToken(res.token);
             redraw();
           }));
-          const tokBox = box.createDiv();
-          const revoke = new Setting2(box).setName("全部断开").setDesc("所有连上的软件和访问令牌都会立刻失效；口令不变。");
+          const tokBox = token.createDiv();
+          const revoke = new Setting2(access).setName("全部断开").setDesc("所有连上的软件和访问令牌都会立刻失效；口令不变。");
           revoke.addButton((b) => b.setButtonText("全部断开（都要重新授权）").setWarning().onClick(() => confirmModal(
             "全部断开？",
             "claude.ai / ChatGPT 等所有连上的软件、所有访问令牌马上失效，要重新授权才能再连。口令不变。",
@@ -4646,11 +4895,10 @@ var require_remote_ui = __commonJS({
               redraw();
             }
           )));
-          const taskLine = box.createEl("p", { cls: "setting-item-description" });
-          box.createDiv({ cls: "setting-item-name", text: "访问记录" }).style.marginTop = "12px";
-          const recent = box.createDiv({ cls: "setting-item-description lb-remote-recent" });
+          const taskLine = service.createEl("p", { cls: "setting-item-description" });
+          const recent = logs.createDiv({ cls: "setting-item-description lb-remote-recent" });
           recent.setText("读取中…");
-          if (tab && typeof tab.addTestButton === "function") tab.addTestButton(box, "测一下本机的连接程序（MCP）", ["-m", "link_brain", "selftest", "mcp"]);
+          tab?.addTestButton?.(service, "测一下本机的连接程序（MCP）", ["-m", "link_brain", "selftest", "mcp"]);
           (async () => {
             let j = null;
             try {
@@ -4667,7 +4915,7 @@ var require_remote_ui = __commonJS({
               recent.setText("");
               return;
             }
-            st.setDesc((j.state === "running" ? "● 开着：" : j.state === "error" ? "✗ 出了问题：" : "○ 没开：") + (j.message || j.state));
+            st.setDesc(j.state === "running" ? "运行中" : j.state === "error" ? j.message || "连接异常" : "未开启");
             const t = j.task || {};
             taskLine.setText("后台服务：计划任务 " + (t.name || "LwaMcp") + (t.registered ? "（" + (t.state || "已注册") + (t.last_run ? "，上次启动 " + fmtTime(t.last_run) : "") + "）" : t.supported === false ? "（不是 Windows：要手动启动）" : "（还没注册）") + " · 设置文件 " + (j.settings_path || ""));
             for (const p of (j.auth || {}).personal || []) new Setting2(tokBox).setName("　" + (p.label || "访问令牌")).setDesc(scopeLabel(p.scope) + " · 生成于 " + fmtTime(p.created) + (p.last_used ? " · 最近用过 " + fmtTime(p.last_used) : " · 还没用过")).addButton((b) => b.setButtonText("作废").onClick(async () => {
@@ -4952,7 +5200,7 @@ var require_remote_ui = __commonJS({
                 redraw();
               }));
             }
-            const pick = new Setting2(box2).setName("再开放一个文件夹").setDesc("库里的点「从库内选…」；库外的点「选本机文件夹…」。");
+            const pick = new Setting2(box2).setName("添加文件夹");
             help(pick, "对话框弹不出来时，把文件夹路径粘到右边的框里点「添加」。");
             pick.settingEl.addClass("lb-connect-pick");
             let manual = null;
@@ -4972,7 +5220,7 @@ var require_remote_ui = __commonJS({
             }));
             pick.addText((t) => {
               manual = t;
-              t.setPlaceholder("或粘贴路径：D:\\笔记\\读书");
+              t.setPlaceholder("或粘贴路径");
               if (typed.manual) t.setValue(typed.manual);
               t.inputEl.style.width = "13em";
               if (t.inputEl.setAttribute) t.inputEl.setAttribute("data-lb-key", "manual");
@@ -8293,6 +8541,8 @@ var require_player_ui = __commonJS({
         }
         load(j, index = 0) {
           this._detachDanmaku();
+          this.random = false;
+          this.history = [];
           this.items = j.items || [];
           this.failed = /* @__PURE__ */ new Set();
           this.loop = false;
@@ -8333,6 +8583,13 @@ var require_player_ui = __commonJS({
           this.speedBtn.setRate = (rate) => this.cycleSpeed(SPEEDS.indexOf(rate));
           this.loopBtn = btn("lb-player-loop", "循环", () => this.toggleLoop(), "单曲循环");
           this.loopBtn.setAttribute("aria-pressed", "false");
+          this.randomBtn = btn("lb-player-random", "随机", () => {
+            if (this.loop) this.toggleLoop();
+            this.random = !this.random;
+            this.history = [];
+            this.randomBtn.setAttribute("aria-pressed", String(this.random));
+          }, "随机播放");
+          this.randomBtn.setAttribute("aria-pressed", "false");
           btn("lb-player-next", "下一条 ⏭", () => this.next());
           this.pickBtn = btn("lb-player-pick", "选集", () => this.toggleDrawer(), "选集列表");
           this.pickBtn.setAttribute("aria-expanded", "false");
@@ -8390,10 +8647,10 @@ var require_player_ui = __commonJS({
           this.items.forEach((it, i) => {
             const label = `${it.title || "（无标题）"}` + (mmss2(it.duration_sec) ? ` · ${mmss2(it.duration_sec)}` : "");
             const li = this.ol.createEl("li", { text: label });
-            li.addEventListener("click", () => this.play(i));
+            li.addEventListener("click", () => this.choose(i));
             const dli = this.drawerOl.createEl("li", { text: label });
             dli.addEventListener("click", () => {
-              this.play(i);
+              this.choose(i);
               this.toggleDrawer(false);
             });
           });
@@ -8416,6 +8673,10 @@ var require_player_ui = __commonJS({
         src(rel) {
           const rebased = typeof plugin.rebaseArchivePath === "function" ? plugin.rebaseArchivePath(rel) : rel;
           return app().vault.adapter.getResourcePath(plugin.lbPath(rebased));
+        }
+        choose(i) {
+          if (this.random && i !== this.idx) this.history.push(this.idx);
+          this.play(i);
         }
         play(i) {
           if (!this.items || i < 0 || i >= this.items.length) return;
@@ -8454,10 +8715,16 @@ var require_player_ui = __commonJS({
           });
         }
         next() {
+          if (this.random) {
+            const choices = this.items.map((_, i) => i).filter((i) => i !== this.idx && !this.failed.has(i));
+            if (!choices.length) return this.finish();
+            return this.choose(choices[Math.floor(Math.random() * choices.length)]);
+          }
           if (this.idx < this.items.length - 1) this.play(this.idx + 1);
           else this.finish();
         }
         prev() {
+          if (this.random) return this.history.length && this.play(this.history.pop());
           if (this.idx > 0) this.play(this.idx - 1);
         }
         onEnded() {
@@ -8514,6 +8781,8 @@ var require_player_ui = __commonJS({
           } });
         }
         toggleLoop() {
+          this.random = false;
+          this.randomBtn.setAttribute("aria-pressed", "false");
           this.loop = !this.loop;
           this.video.loop = this.loop;
           this.loopBtn.setAttribute("aria-pressed", String(this.loop));
@@ -9537,6 +9806,142 @@ var require_library_ui = __commonJS({
   }
 });
 
+// obsidian-plugins/link-brain-actions/model-routes.js
+var require_model_routes = __commonJS({
+  "obsidian-plugins/link-brain-actions/model-routes.js"(exports2, module2) {
+    "use strict";
+    var textFeatures = { ask: "问收藏", summary: "概要与标签", classify: "自动归类" };
+    var newId = () => "model-" + crypto.randomUUID();
+    var auth = ["apiKey", "keyPool", "keyFile", "keyField", "apiKeyEnv"];
+    function sameCredential(a, b) {
+      if (a.apiKey || b.apiKey) return !!a.apiKey && a.apiKey === b.apiKey;
+      if (a.keyPool || b.keyPool) return false;
+      if (a.keyFile || b.keyFile) return !!a.keyFile && a.keyFile === b.keyFile && (a.keyField || "apiKey") === (b.keyField || "apiKey");
+      return !!a.apiKeyEnv && a.apiKeyEnv === b.apiKeyEnv;
+    }
+    function changeCredential(m, key, value) {
+      if (key === "endpoint" && value !== m.endpoint && m.endpoint) {
+        for (const name of auth) delete m[name];
+        delete m.free;
+      }
+      if (key === "apiKey" && value) {
+        for (const k of auth) delete m[k];
+        delete m.free;
+      }
+      m[key] = value;
+    }
+    function hideUnusedPresets(s) {
+      const used = new Set(Object.values(s.modelRoutes).flatMap((r) => r.order || []));
+      for (const m of s.models) {
+        if (m.mode !== "cli" || m.hidden != null || used.has(m.id)) continue;
+        const stock = m.id?.startsWith("saved-") && (m.name === "Sonnet" && (m.preset === "claude" || /^(?:claude)\b.*--model\s+sonnet$/.test(m.command)) || m.name === "Codex" && (m.preset === "codex" || /^codex\b.*model_reasoning_effort=low -$/.test(m.command)));
+        if (stock) m.hidden = true;
+      }
+      return s;
+    }
+    function migrate(s) {
+      var _a;
+      if (s.routeVersion === 2) return s;
+      const limits = (cfg) => Object.fromEntries(["maxTokens", "timeoutSec"].filter((k) => k in cfg).map((k) => [k, cfg[k]]));
+      s.textOptions = { ask: { maxTokens: 1200, ...limits(s.textAI || {}) }, summary: limits(s.summaryAI || {}) };
+      if (!s.modelRoutes) migrateSlots(s);
+      hideUnusedPresets(s);
+      if (s.visionAI) (_a = s.visionAI).freePoolFirst ?? (_a.freePoolFirst = s.visionAI.keyPool === "gemini");
+      s.budget = { allowPaid: false, ...s.budget };
+      if (Array.isArray(s.setup?.selected)) s.setup.selected = s.setup.selected.filter((k) => k !== "ai_text");
+      for (const key of ["textAI", "summaryAI", "activeModel", "textModelOrder"]) delete s[key];
+      s.routeVersion = 2;
+      return s;
+    }
+    function selected(s, feature, name) {
+      const id = s.modelRoutes?.[feature]?.order?.[0];
+      return (s.models || []).find((m) => name ? m.name === name : id && m.id === id);
+    }
+    function modelReady(m) {
+      if (!m) return false;
+      if (m.mode === "cli") return !!(m.command || m.preset);
+      return !!(m.endpoint && m.model && (m.apiKey || m.keyPool || m.keyFile || m.apiKeyEnv));
+    }
+    function textConfigured(s) {
+      return Object.keys(textFeatures).some((id) => s.modelRoutes?.[id]?.enabled && modelReady(selected(s, id)));
+    }
+    function migrateSlots(s) {
+      const base = s.textAI || {}, summary = s.summaryAI || {};
+      const models = [];
+      const lookup = /* @__PURE__ */ new Map();
+      function add(raw, label, explicit = false) {
+        if (!raw) return;
+        const m = { ...raw };
+        if (!explicit) {
+          delete m.maxTokens;
+          delete m.timeoutSec;
+        }
+        delete m.fallback;
+        delete m.prevOwn;
+        if (m.mode === "off") m.mode = m.prevMode || (m.command || m.preset ? "cli" : "http");
+        if (!m.mode) m.mode = "http";
+        if (m.mode === "http" && explicit) {
+          m.endpoint || (m.endpoint = base.endpoint);
+          if (m.endpoint === base.endpoint) m.model || (m.model = base.model);
+        }
+        if (m.mode === "cli") {
+          if (m.keyFile && m.endpoint && m.model && !models.some((x) => x.endpoint === m.endpoint && x.keyFile === m.keyFile && x.keyField === m.keyField)) {
+            add({ ...m, mode: "http", id: void 0, hidden: true }, m.model);
+          }
+          if (!explicit && !m.command && !m.preset) return;
+          for (const k of [...auth, "model", "endpoint"]) delete m[k];
+        } else {
+          if (!explicit && !m.endpoint && !m.model && m.mode !== "media") return;
+          delete m.command;
+          delete m.preset;
+          if (m.endpoint && m.endpoint === base.endpoint && !auth.some((k) => k !== "keyField" && m[k])) {
+            for (const k of auth) if (base[k]) m[k] = base[k];
+          }
+        }
+        const keys = m.mode === "cli" ? ["mode", "command", "preset"] : ["mode", "endpoint", "model", ...auth];
+        const found = !explicit && models.find((x) => keys.every((k) => (x[k] || "") === (m[k] || "")));
+        if (found) return found.id;
+        m.name = label || m.model || "自定义模型";
+        while (models.some((x) => x.name === m.name)) m.name += " 2";
+        m.id || (m.id = "saved-" + (models.length + 1));
+        models.push(m);
+        return m.id;
+      }
+      for (const m of s.models || []) {
+        if (m.mode !== "inherit") lookup.set(m.name, add(m, m.name, true));
+      }
+      const baseId = add(base, base.mode === "cli" ? "自定义 CLI" : base.model);
+      for (const m of s.models || []) if (m.mode === "inherit") lookup.set(m.name, baseId);
+      const askId = lookup.get(s.activeModel) || baseId;
+      const old = [];
+      for (const name of s.textModelOrder || []) {
+        const id = lookup.get(name);
+        if (!id || models.find((m) => m.id === id)?.hidden) break;
+        old.push(id);
+      }
+      const same = !summary.mode || summary.mode === "inherit";
+      const separate = same && summary.endpoint && summary.endpoint !== base.endpoint;
+      const summaryId = separate ? add({ ...summary, mode: "http" }, summary.model) : same && summary.model && base.mode === "http" ? add({ ...base, model: summary.model }, summary.model) : same ? askId : add(summary, summary.mode === "cli" ? "概要 CLI" : summary.model);
+      const fallbackId = add(summary.fallback, "概要备用");
+      const fallback = summary.fallback?.mode === "off" ? void 0 : fallbackId;
+      const selected2 = s.setup?.selected;
+      const on = !Array.isArray(selected2) || selected2.includes("ai_text");
+      function route(id, enable, extra) {
+        const ids = id && id === old[0] ? old : [id, extra];
+        return { enabled: !!(enable && id), order: [...new Set(ids.filter(Boolean))] };
+      }
+      s.models = models;
+      s.modelRoutes = {
+        ask: route(askId, on && base.mode !== "off"),
+        summary: route(summaryId, on && (!same || base.mode !== "off" || separate) && summary.mode !== "off", fallback),
+        classify: route(old[0] || askId, on && base.mode !== "off"),
+        embed: { enabled: !!(on && s.embedAI && s.embedAI.mode !== "off") }
+      };
+    }
+    module2.exports = { migrate, selected, textConfigured, textFeatures, newId, changeCredential, sameCredential };
+  }
+});
+
 // obsidian-plugins/link-brain-actions/onboarding-ui.js
 var require_onboarding_ui = __commonJS({
   "obsidian-plugins/link-brain-actions/onboarding-ui.js"(exports2, module2) {
@@ -9571,12 +9976,7 @@ var require_onboarding_ui = __commonJS({
           return { ok: false, code: "PERMANENT.BAD_PACKAGE", message: "安装后端时出错：" + (e && e.message || e) };
         }
       }
-      function aiConfigured(s) {
-        const t = s && s.textAI || {};
-        if (t.mode === "cli") return !!(t.command || t.preset);
-        if (t.mode === "http") return !!(t.endpoint && (t.apiKey || t.keyFile));
-        return false;
-      }
+      const { textConfigured: aiConfigured } = require_model_routes();
       async function saveFolder(value) {
         const n = normalizeFolder(value);
         if (!n.ok) throw new Error(n.error);
@@ -9802,6 +10202,7 @@ var require_settings_v6 = __commonJS({
       const pages = plugin.settingsPages();
       const home = () => plugin.homeUI ? plugin.homeUI() : null;
       const safe = (tab, c, what, fn) => tab.safe ? tab.safe(c, what, fn) : fn();
+      const { textFeatures, newId, changeCredential, sameCredential } = require_model_routes();
       const S = () => plugin.settings;
       const openUrl = (url) => {
         if (!/^https:\/\//.test(url || "")) return;
@@ -9827,7 +10228,7 @@ var require_settings_v6 = __commonJS({
         ["g-repair", "06", "修复"]
       ];
       const PROV = { google: "Gemini", deepseek: "DeepSeek", aliyun: "通义千问", openai: "OpenAI" };
-      const CAP_NAME = { textAI: "问答", summaryAI: "概要", visionAI: "识图", "visionAI.refine": "精细识图", embedAI: "按意思搜", asrAI: "语音转文字" };
+      const CAP_NAME = { classify: "自动归类", textAI: "问答", summaryAI: "概要", visionAI: "识图", "visionAI.refine": "精细识图", embedAI: "按意思搜", asrAI: "语音转文字" };
       const ICONS = {
         doc: [["path", { d: "M7 3h7l4 4v14H7z" }], ["path", { d: "M14 3v4h4" }], ["path", { d: "M10 12h5M10 16h5" }]],
         audio: [["path", { d: "M4 10v4M7.5 7v10M11 4v16M14.5 8v8M18 6v12M21 10v4" }]],
@@ -10045,42 +10446,29 @@ var require_settings_v6 = __commonJS({
           if (!PROV[id]) continue;
           const quota = String(k.code || "").endsWith("QUOTA_EXCEEDED");
           const caps = Array.isArray(k.caps) ? k.caps : [];
-          out.push({ id, name: PROV[id], quota, caps, entry: k.entry, text: `${PROV[id]} ${quota ? "额度用完或余额不足" : "key 用不了"}` + (caps.length ? `（${[...new Set(caps.map((c) => CAP_NAME[c] || c))].join("、")}）` : "") });
+          out.push({ id, name: PROV[id], quota, caps, entry: k.entry, entryIds: k.entry_ids || [], text: `${PROV[id]} ${quota ? "额度用完或余额不足" : "key 用不了"}` + (caps.length ? `（${[...new Set(caps.map((c) => CAP_NAME[c] || c))].join("、")}）` : "") });
         }
         return out;
       }
       const blank = (v) => !String(v || "").trim();
       const hasKeyRef = (cfg) => !!(cfg && (cfg.apiKey || cfg.keyFile || cfg.apiKeyEnv || cfg.keyPool));
       const trimUrl = (v) => String(v || "").trim().replace(/\/+$/, "");
-      function fillModels(endpoints, key) {
-        const want = new Set((endpoints || []).map(trimUrl).filter(Boolean)), names = [];
-        for (const m of S().models || []) {
-          if (!m || m.mode !== "http" || !want.has(trimUrl(m.endpoint)) || hasKeyRef(m)) continue;
-          m.apiKey = key;
-          names.push(`问收藏下拉「${m.name}」`);
+      const accountSnapshot = (s) => JSON.parse(JSON.stringify({
+        visionAI: s.visionAI,
+        embedAI: s.embedAI,
+        asrAI: s.asrAI,
+        models: s.models,
+        modelRoutes: s.modelRoutes
+      }));
+      function restoreAccounts(s, snapshot) {
+        for (const key of ["visionAI", "embedAI", "asrAI", "models", "modelRoutes"]) {
+          if (key in snapshot) s[key] = snapshot[key];
+          else delete s[key];
         }
-        return names;
       }
       async function detectKey(key) {
         const r = await plugin.runPy(["-m", "link_brain", "keys", "detect"], { input: key + "\n", label: "认 key", timeoutMs: 4e4, okCodes: [0, 1], fallback: "没认出来" });
         return r && r.json;
-      }
-      async function useAiNow() {
-        const s = S();
-        const list = (s.models || []).filter((m) => m && m.name && !m.hidden);
-        const cur = list.find((m) => m.name === s.activeModel);
-        const usable = (m) => !!m && (m.mode === "inherit" || m.mode === "cli" && !!(m.command || m.preset) || m.mode === "http" && !!m.endpoint && hasKeyRef(m));
-        const inherit = list.find((m) => m.mode === "inherit");
-        if (!usable(cur) && inherit) {
-          s.activeModel = inherit.name;
-          await plugin.saveSettings();
-        }
-        const h = home();
-        if (h && gated("ai_text")) {
-          materialize();
-          await h.setFeature("ai_text", true);
-        }
-        plugin.app.workspace?.trigger?.("link-brain:models-changed");
       }
       async function addKey(raw, { detected = null } = {}) {
         const key = String(raw || "").trim();
@@ -10094,15 +10482,45 @@ var require_settings_v6 = __commonJS({
           return null;
         }
         const s = S();
-        const before = JSON.parse(JSON.stringify(Object.fromEntries([...Object.keys(j.fills || {}), "models"].map((k) => [k, s[k]]))));
+        const before = accountSnapshot(s);
         const filled = [];
-        const NAMES = { textAI: "问收藏", summaryAI: "概要", visionAI: "识图", embedAI: "按意思搜" };
+        const NAMES = { visionAI: "识图", embedAI: "按意思搜" };
+        const text = j.fills?.textAI || j.fills?.summaryAI;
+        if (text?.endpoint) {
+          const same = s.models.filter((m) => m.mode === "http" && trimUrl(m.endpoint) === trimUrl(text.endpoint));
+          const empty = same.filter((m) => !hasKeyRef(m));
+          let target = same.find((m) => m.apiKey === key);
+          if (!target && empty.length === 1) {
+            target = empty[0];
+            target.model || (target.model = text.model);
+            changeCredential(target, "apiKey", key);
+            filled.push(target.name);
+          }
+          if (!target) {
+            if (same.length && !await plugin.confirm({
+              title: "添加另一个账号？",
+              body: `已有 ${same.length} 个同地址接入，保留原接入并新增一个。`,
+              ok: "新增账号"
+            })) return null;
+            let name = j.name || text.model;
+            for (let i = 2; s.models.some((m) => m.name === name); i++) name = (j.name || text.model) + " " + i;
+            target = { ...text, mode: "http", name, id: newId(), apiKey: key };
+            s.models.push(target);
+            filled.push(name);
+          }
+          if (!s.modelRoutes.ask.order.some(Boolean)) {
+            s.modelRoutes.ask.order = [target.id];
+            filled.push("问收藏首选");
+          }
+        }
         for (const [cap, sugg] of Object.entries(j.fills || {})) {
+          if (cap === "textAI" || cap === "summaryAI") continue;
           const cfg = s[cap] || (s[cap] = {});
           if (cfg.mode === "cli" && (cfg.command || cfg.preset)) continue;
           const sameEndpoint = String(cfg.endpoint || "").replace(/\/+$/, "") === sugg.endpoint;
           const dead = !hasKeyRef(cfg) && !blank(cfg.endpoint) && !sameEndpoint && cap !== "embedAI";
-          if (blank(cfg.endpoint) || dead || cap === "embedAI" && !hasKeyRef(cfg) && sameEndpoint) {
+          if (cfg.mode === "off" || hasKeyRef(cfg)) continue;
+          if (blank(cfg.endpoint) || dead || cap === "embedAI" && sameEndpoint) {
             Object.assign(cfg, { mode: "http", endpoint: sugg.endpoint }, blank(cfg.model) || dead ? { model: sugg.model } : {}, hasKeyRef(cfg) ? {} : { apiKey: key });
             filled.push(NAMES[cap] || cap);
           } else if (sameEndpoint && !hasKeyRef(cfg)) {
@@ -10111,23 +10529,14 @@ var require_settings_v6 = __commonJS({
             filled.push(NAMES[cap] || cap);
           }
         }
-        filled.push(...fillModels(Object.values(j.fills || {}).map((f) => f && f.endpoint), key));
         if (!filled.length) {
           plugin.notify(`认出是 ${j.name}：对应的几项都已经配好了，没改`, { ms: 8e3 });
           return j;
         }
         try {
           await plugin.saveSettings();
-          const h = home();
-          if (h && s.textAI && !blank(s.textAI.endpoint)) await useAiNow().catch(() => {
-          });
-          if (h && s.visionAI && !blank(s.visionAI.endpoint) && filled.includes("识图")) await h.setFeature("ai_vision", true).catch(() => {
-          });
         } catch (e) {
-          for (const k of Object.keys(before)) {
-            if (before[k] === void 0) delete s[k];
-            else s[k] = before[k];
-          }
+          restoreAccounts(s, before);
           plugin.notify("没保存上，原来的设置没动：" + errText(e), { kind: "error" });
           return null;
         }
@@ -10136,19 +10545,22 @@ var require_settings_v6 = __commonJS({
         return j;
       }
       function slotsFor(slots, caps) {
-        const s = S();
-        const roots = new Set((caps || []).map((c) => String(c).split(".")[0]));
-        if (roots.has("summaryAI") && s.summaryAI && (!s.summaryAI.mode || s.summaryAI.mode === "inherit")) roots.add("textAI");
-        const pick = (slots || []).filter((p) => !roots.size || roots.has(String(p).split(".")[0]));
-        const out = [];
-        for (const p of pick) {
-          const [root, sub2] = String(p).split(".");
-          const cfg = s[root] && typeof s[root] === "object" ? sub2 ? s[root][sub2] : s[root] : null;
-          if (cfg && typeof cfg === "object" && !out.includes(cfg)) out.push(cfg);
+        const s = S(), affected = new Set(caps || []);
+        const out = /* @__PURE__ */ new Set();
+        for (const path2 of slots || []) {
+          if (path2.startsWith("models.")) {
+            const hit = s.models.find((m) => m.id === path2.slice(7));
+            if (hit) out.add(hit);
+            continue;
+          }
+          const [root, sub2] = path2.split(".");
+          if (!["visionAI", "embedAI", "asrAI"].includes(root) || affected.size && !affected.has(path2)) continue;
+          const cfg = sub2 ? s[root]?.[sub2] : s[root];
+          if (cfg) out.add(cfg);
         }
-        return out;
+        return [...out];
       }
-      async function replaceKey(provider, raw, caps, slots, endpoints = [], entry = null) {
+      async function replaceKey(provider, raw, caps, slots, endpoints = [], entry = null, entryIds = []) {
         const key = String(raw || "").trim();
         if (!key) {
           plugin.notify("先粘贴一把 key");
@@ -10159,41 +10571,54 @@ var require_settings_v6 = __commonJS({
           plugin.notify("后台程序是旧版，认不出哪几格在用这家：先更新后台程序，或在下面选那一项自己填 key", { kind: "warn", ms: 1e4 });
           return null;
         }
-        const targets = entry ? (s.models || []).filter((m) => m.name === entry && m.mode === "http" && endpoints.some((e) => trimUrl(e) === trimUrl(m.endpoint))) : slotsFor(slots, caps);
-        if (entry && targets.length !== 1) {
-          plugin.notify("报错的模型已变更，请在问收藏里重新测试后再替换。", { kind: "warn" });
-          return null;
+        const matches = (slot) => slot.mode !== "cli" && endpoints.some((e) => {
+          if (!e || !slot.endpoint) return false;
+          try {
+            return new URL(e).origin === new URL(slot.endpoint).origin;
+          } catch {
+            return false;
+          }
+        });
+        const accounts = s.models.filter(matches);
+        let targets;
+        if (entryIds.length || entry) {
+          targets = accounts.filter((m) => entryIds.length ? entryIds.includes(m.id) : m.name === entry);
+          if (targets.length !== 1 || entryIds.length > 1) {
+            plugin.notify("请在「管理模型」中选定需要换 Key 的账号。", { kind: "warn" });
+            return null;
+          }
+        } else {
+          targets = slotsFor(slots, caps).filter((m) => !m.id && matches(m));
+          const textCaps = { textAI: "ask", summaryAI: "summary", classify: "classify" };
+          const ids = new Set((caps || []).flatMap((k) => s.modelRoutes[textCaps[k]]?.order || []));
+          const candidates = accounts.filter((m) => ids.has(m.id));
+          if (candidates.length > 1) {
+            plugin.notify("这家有多个账号，请在「管理模型」里选择要换 Key 的模型。", { kind: "warn" });
+            return null;
+          }
+          targets.push(...candidates);
         }
+        const shared = slotsFor(slots, []).filter((m) => matches(m) && targets.some((t) => sameCredential(t, m)));
+        targets = [.../* @__PURE__ */ new Set([...targets, ...shared])];
         if (!targets.length) {
           plugin.notify(`认出是 ${PROV[provider] || provider}，但没找到哪一项在用它的接口：在下面选那一项，自己填 key`, { kind: "warn", ms: 1e4 });
           return null;
         }
-        const snap = JSON.parse(JSON.stringify({ textAI: s.textAI, summaryAI: s.summaryAI, visionAI: s.visionAI, embedAI: s.embedAI, asrAI: s.asrAI, models: s.models }));
-        for (const slot of targets) slot.apiKey = key;
-        const inList = entry ? [`问收藏下拉「${entry}」`] : [];
-        if (!entry && caps?.includes("textAI") && s.textAI?.mode === "cli") {
-          const matches = (s.models || []).filter((m) => m.mode === "http" && endpoints.some((e) => trimUrl(e) === trimUrl(m.endpoint)));
-          if (matches.length === 1) {
-            matches[0].apiKey = key;
-            inList.push(`问收藏下拉「${matches[0].name}」`);
-          }
-        }
+        const snap = accountSnapshot(s);
+        for (const slot of targets) changeCredential(slot, "apiKey", key);
+        const inList = targets.filter((m) => m.name).map((m) => `「${m.name}」`);
         try {
           await plugin.saveSettings();
         } catch (e) {
-          for (const [k, v] of Object.entries(snap)) {
-            if (v === void 0) delete s[k];
-            else s[k] = v;
-          }
+          restoreAccounts(s, snap);
           plugin.notify("没保存上，原来的 key 没动：" + errText(e), { kind: "error" });
           return null;
         }
         delete cache.usage;
         const used = entry ? [] : [...new Set((caps || []).map((c) => CAP_NAME[c] || c))];
         const where = [...used, ...inList];
-        const pooled = targets.some((slot) => slot.keyPool);
-        const detail = pooled ? "仍设置了密钥池，概要或识图可能继续使用池中的密钥" : "原来的 key 文件和环境变量已保留";
-        plugin.notify(`已换上新的 ${PROV[provider] || provider} key${where.length ? "：用在 " + where.join("、") : ""}（${detail}）`, { kind: pooled ? "warn" : "ok", ms: 1e4 });
+        const detail = "已更新对应接入";
+        plugin.notify(`已换上新的 ${PROV[provider] || provider} key${where.length ? "：用在 " + where.join("、") : ""}（${detail}）`, { kind: "ok", ms: 1e4 });
         return { provider, slots: targets.length };
       }
       async function pasteKey(raw) {
@@ -10213,12 +10638,12 @@ var require_settings_v6 = __commonJS({
         } catch {
         }
         const bad = keyTrouble(usage).find((k) => k.id === j.provider);
-        if (bad) return replaceKey(j.provider, key, bad.caps, j.slots, Object.values(j.fills || {}).map((f) => f && f.endpoint), bad.entry);
+        if (bad) return replaceKey(j.provider, key, bad.caps, j.slots, Object.values(j.fills || {}).map((f) => f && f.endpoint), bad.entry, bad.entryIds);
         return addKey(key, { detected: j });
       }
       function keyBox(parent, tab, { onDone = null } = {}) {
         const wrap = parent.createDiv({ cls: "lb-key-paste-row", attr: { "data-section": "ai-key-paste" } });
-        const r = row(wrap, tab, "粘一把 key", "从 AI 服务商网站复制一串 key 粘进来，自动认出是哪家、填进要用它的几项（这家原来的 key 坏了就换掉）。只存在这台电脑上。");
+        const r = row(wrap, tab, "粘一把 key", "自动识别服务商，密钥保存在本机。");
         let input = null, btn = null;
         r.addText((t) => {
           input = t.inputEl;
@@ -10257,11 +10682,10 @@ var require_settings_v6 = __commonJS({
         return { input: () => input, button: () => btn };
       }
       function groupAccount(g, tab) {
-        const twin = g.createDiv({ cls: "lb-twin" });
+        const twin = g.createDiv({ cls: "lb-twin lb-account-bars" });
         const xhs = twin.createDiv({ cls: "lb-twin-card", attr: { "data-platform": "xhs", "data-section": "account-xhs" } });
         const head = xhs.createDiv({ cls: "lb-twin-head" });
         head.createEl("strong", { text: "小红书" });
-        head.createSpan({ cls: "lb-twin-note", text: "登哪个号就同步哪个号" });
         safe(tab, xhs, "小红书账号", () => plugin.renderAccounts(xhs, { inCard: true }));
         if (!plugin.featureOn?.("bilibili")) return;
         const bili = twin.createDiv({ cls: "lb-twin-card lb-bili", attr: { "data-platform": "bilibili", "data-section": "account-bili" } });
@@ -10466,7 +10890,6 @@ var require_settings_v6 = __commonJS({
       function biliCard(card, tab) {
         const head = card.createDiv({ cls: "lb-twin-head" });
         head.createEl("strong", { text: "B 站" });
-        head.createSpan({ cls: "lb-twin-note", text: "收藏夹名当专辑" });
         const box = card.createDiv({ cls: "lb-accounts lb-bili-login", attr: { "data-section": "bili-login" } });
         const rowEl = box.createDiv({ cls: "setting-item lb-acct-row" });
         const info = rowEl.createDiv({ cls: "setting-item-info" });
@@ -10610,7 +11033,7 @@ var require_settings_v6 = __commonJS({
         loadStatus();
       }
       const biliFolderPainters = /* @__PURE__ */ new Set();
-      const BILI_DOC_URL = "https://github.com/CyberMist123/link-brain/blob/main/README.md";
+      const BILI_DOC_URL = "https://github.com/CyberMist123/light-web-archive/blob/main/README.md";
       function loadBiliFolders({ force = false } = {}) {
         if (plugin.biliFoldersLoading) return plugin.biliFoldersLoading;
         if (plugin.biliFolders && !force) return Promise.resolve(plugin.biliFolders);
@@ -10631,10 +11054,13 @@ var require_settings_v6 = __commonJS({
         return plugin.biliFoldersLoading;
       }
       function biliFolderChecks(parent, tab) {
-        const box = parent.createDiv({ cls: "lb-bili-folders", attr: { "data-section": "lazy-bili-folders" } });
+        const fold = parent.createEl("details", { cls: "lb-subfold", attr: { "data-section": "lazy-bili-folders" } });
+        const title = fold.createEl("summary", { text: "B 站收藏夹" });
+        const box = fold.createDiv({ cls: "lb-bili-folders" });
         const paint = () => {
           box.empty();
-          const r = row(box, tab, "B 站同步哪些收藏夹");
+          title.setText("B 站收藏夹");
+          const r = row(box, tab, "同步范围");
           const d = plugin.biliFolders, folders = (d && d.folders || []).filter((f) => f && f.id != null);
           const loggedIn = !!(biliStatus && biliStatus.state === "logged_in");
           if (!folders.length) {
@@ -10644,7 +11070,8 @@ var require_settings_v6 = __commonJS({
           }
           const skip = new Set(biliSkip(biliOpts()));
           const on = folders.filter((f) => !skip.has(String(f.id))).length;
-          r.setDesc(`勾上的才同步（${on} / ${folders.length}）；新建的收藏夹自动算勾上。`);
+          title.setText(`B 站收藏夹 · 已选 ${on} / ${folders.length}`);
+          r.setDesc("自动包含新收藏夹");
           const all = on === folders.length;
           r.addButton((b) => b.setButtonText(all ? "取消全选" : "全选").onClick(async () => {
             const next2 = all ? folders.map((f) => String(f.id)).sort() : [];
@@ -11141,7 +11568,7 @@ var require_settings_v6 = __commonJS({
       }
       function diaryHotkeyRow(g, tab) {
         const hm = plugin.app && plugin.app.hotkeyManager;
-        const r = row(g, tab, "Wiki 日记快捷键", "在 Obsidian 里任何地方按它：打开个人 Wiki，跳到今天的日记（没有就新建一篇）。和 Obsidian「设置 → 快捷键」里搜「今天的日记」改的是同一个。", { section: "diary-hotkey" });
+        const r = row(g, tab, "Wiki 日记快捷键", "", { section: "diary-hotkey" });
         if (!hm || typeof hm.setHotkeys !== "function" || typeof hm.save !== "function") {
           tab.link(r, "去快捷键设置", () => {
             try {
@@ -11250,16 +11677,24 @@ var require_settings_v6 = __commonJS({
             plugin.app.workspace?.trigger?.("link-brain:catalog-prefs");
           });
         });
-        if (plugin.featureOn?.("personalWiki")) diaryHotkeyRow(g, tab);
         more(g, tab, "extras", (b) => {
-          b.createEl("p", { cls: "lb-more-lead", text: "这些功能默认关着。打开后对应的入口会出现；关掉只是收起入口，已有的页面和数据都还在。" });
           for (const [key, name, desc] of plugin.featureList?.() || []) {
             let reverting = false;
+            let hotkey;
+            const syncHotkey = () => {
+              if (key !== "personalWiki") return;
+              if (plugin.featureOn(key)) hotkey || (hotkey = diaryHotkeyRow(b, tab));
+              else {
+                hotkey?.settingEl.remove();
+                hotkey = null;
+              }
+            };
             row(b, tab, name, desc, { section: "feature-" + key }).addToggle((t) => t.setValue(!!plugin.featureOn?.(key)).onChange(async (on) => {
               if (reverting) return;
               try {
                 await plugin.setFeature(key, on);
-                plugin.notify(`${name}已${on ? "打开" : "收起"}：重新打开设置页 / 目录页后生效`, { kind: "ok" });
+                syncHotkey();
+                if (key !== "personalWiki") plugin.notify(`${name}已${on ? "打开" : "收起"}：重新打开设置页 / 目录页后生效`, { kind: "ok" });
               } catch (e) {
                 reverting = true;
                 try {
@@ -11270,6 +11705,7 @@ var require_settings_v6 = __commonJS({
                 plugin.notify("没保存上，开关已拨回原来的位置：" + errText(e), { kind: "error" });
               }
             }));
+            syncHotkey();
           }
         }, { label: "＋ 其他功能" });
         more(g, tab, "catalog-more", (b) => {
@@ -11304,24 +11740,8 @@ var require_settings_v6 = __commonJS({
         if (!ocr) return "off";
         return gated("ai_vision") || planOn("ai_vision") === false ? "local" : "ai";
       };
-      const textOn = () => !gated("ai_text");
-      const askValue = () => textOn() ? S().activeModel || "" : "off";
-      const summaryValue = () => {
-        const cfg = S().summaryAI || {};
-        if (!textOn() || cfg.mode === "off") return "off";
-        if (cfg.mode && cfg.mode !== "inherit") return "custom";
-        const host = (url) => {
-          try {
-            return new URL(url).hostname.toLowerCase().replace(/^www[.]/, "");
-          } catch {
-            return "";
-          }
-        };
-        const own = host(cfg.endpoint);
-        return own && own !== host(S().textAI?.endpoint) ? "custom" : "inherit";
-      };
-      const embedValue = () => textOn() && (!S().embedAI || S().embedAI.mode !== "off");
-      const RUNTIME = ["setup", "ocr", "asrAI", "textAI", "summaryAI", "visionAI", "voice", "embedAI", "activeModel"];
+      const embedValue = () => !!S().modelRoutes.embed.enabled;
+      const RUNTIME = ["setup", "ocr", "asrAI", "visionAI", "voice", "embedAI", "modelRoutes"];
       async function apply(change) {
         const s = S();
         const snap = JSON.parse(JSON.stringify(Object.fromEntries(RUNTIME.map((k) => [k, s[k]]))));
@@ -11342,7 +11762,6 @@ var require_settings_v6 = __commonJS({
         if ((s.ocr || {}).mode !== "off") on.push("ocr");
         if ((s.asrAI || {}).mode === "capswriter") on.push("asr");
         if (s.voice && s.voice.capsLock) on.push("capslock");
-        on.push("ai_text");
         if (on.includes("ocr")) on.push("ai_vision");
         s.setup.selected = on;
         s.setup.aiSynced = true;
@@ -11352,9 +11771,6 @@ var require_settings_v6 = __commonJS({
         if (!h) throw new Error("功能清单没加载上：重启一次 Obsidian 再试");
         materialize();
         await h.setFeature(id, on);
-      };
-      const ensureText = async () => {
-        if (gated("ai_text")) await feature("ai_text", true);
       };
       async function setAsr(v) {
         const s = S();
@@ -11392,67 +11808,12 @@ var require_settings_v6 = __commonJS({
           await feature("ai_vision", true);
         });
       }
-      async function setAsk(v) {
-        const s = S();
-        await apply(async () => {
-          if (v === "off") return feature("ai_text", false);
-          s.activeModel = v;
-          await plugin.saveSettings();
-          await ensureText();
-        });
-      }
-      async function setSummary(v) {
-        const s = S();
-        const cfg = s.summaryAI || (s.summaryAI = {});
-        await apply(async () => {
-          if (v === "off") {
-            if (cfg.mode && cfg.mode !== "off") cfg.prevMode = cfg.mode;
-            cfg.mode = "off";
-            await plugin.saveSettings();
-            return;
-          }
-          if (v === "inherit") {
-            const mode = cfg.mode === "off" ? cfg.prevMode : cfg.mode;
-            if (mode !== "inherit" || cfg.endpoint || cfg.model) {
-              cfg.prevOwn = { mode: mode === "cli" ? "cli" : "http" };
-              for (const k of ["endpoint", "apiKey", "keyFile", "keyField", "apiKeyEnv", "keyPool", "model", "command", "preset"]) {
-                if (k in cfg) {
-                  cfg.prevOwn[k] = cfg[k];
-                  delete cfg[k];
-                }
-              }
-            }
-            cfg.mode = "inherit";
-          } else {
-            if (cfg.prevOwn) {
-              Object.assign(cfg, cfg.prevOwn);
-              delete cfg.prevOwn;
-            } else cfg.mode = [cfg.prevMode, cfg.mode].find((m) => ["http", "cli"].includes(m)) || "http";
-          }
-          delete cfg.prevMode;
-          await plugin.saveSettings();
-          await ensureText();
-        });
-      }
       async function setEmbed(on) {
         const s = S();
         await apply(async () => {
-          if (!on) {
-            if (!s.embedAI) s.embedAI = { mode: "off", wasDefault: true };
-            else {
-              if (s.embedAI.mode && s.embedAI.mode !== "off") s.embedAI.prevMode = s.embedAI.mode;
-              s.embedAI.mode = "off";
-            }
-            await plugin.saveSettings();
-            return;
-          }
-          if (s.embedAI && s.embedAI.wasDefault) s.embedAI = void 0;
-          else if (s.embedAI) {
-            s.embedAI.mode = s.embedAI.prevMode || (s.embedAI.mode === "off" ? "http" : s.embedAI.mode || "http");
-            delete s.embedAI.prevMode;
-          }
+          s.modelRoutes.embed.enabled = on;
+          if (on && s.embedAI?.mode === "off") s.embedAI.mode = "http";
           await plugin.saveSettings();
-          await ensureText();
         });
       }
       function featureRows(g, tab, { guide = false } = {}) {
@@ -11461,14 +11822,76 @@ var require_settings_v6 = __commonJS({
         if (!guide) row(g, tab, "转 Markdown", "附件里的 PDF、Word 自动转成文字存在本机，扫描件走本机认字；不用设置，不花钱。", { icon: "doc", section: "ai-docconv" }).controlEl.createSpan({ cls: "lb-feat-tag", text: "PDF / Word · 本机免费 · 自动" });
         const asr = row(g, tab, "语音转文字", "把视频里说的话转成文字，搜得到。本机免费；在线接口按用量付费（接口在「更多 → 接口与密钥」）。", { icon: "audio", section: "ai-asr" });
         ctl.asr = select(asr, [["off", "关闭"], ["local", "本机 · 免费"], ["http", "在线接口"]], asrValue, (v) => setAsr(v).then(() => repaint()), { label: "语音转文字" });
-        const vis = row(g, tab, "识图", "认出图片里的字（本机，免费）；选 AI 还会看懂表格、流程图并描述图片（要 key）。", { icon: "image", section: "ai-vision" });
+        const vis = row(g, tab, "识图", "本机认字免费，在线识图需要 Key。", { icon: "image", section: "ai-vision" });
         ctl.vision = select(vis, [["off", "关闭"], ["local", "本机认字 · 免费"], ["ai", "本机认字 + AI 识图"]], visionValue, (v) => setVision(v).then(() => repaint()), { label: "识图" });
-        const models = () => (s.models || []).filter((m) => m && m.name && !m.hidden).map((m) => [m.name, m.name]);
-        const ask = row(g, tab, "问答模型", "问收藏用哪个模型（和问收藏页输入框右边的下拉是同一个）。选「关闭」= 问答、概要、按意思搜都不用 AI。", { icon: "chat", section: "ask-model" });
-        ctl.ask = select(ask, [...models(), ["off", "关闭"]], askValue, (v) => setAsk(v).then(() => repaint()), { label: "问答模型" });
-        const sum = row(g, tab, "概要与标签", "每篇自动写概要、打标签，不动你手改的。「单独配置」在「更多 → 接口与密钥 → 概要与标签」里选接口或命令行。", { icon: "summary", section: "ai-summary" });
-        ctl.summary = select(sum, [["off", "关闭"], ["inherit", "跟随问答模型"], ["custom", "单独配置"]], summaryValue, (v) => setSummary(v).then(() => repaint()), { label: "概要与标签" });
-        const emb = row(g, tab, "按意思搜", "按意思找相近的收藏（搜「便宜的火锅」也能找到「人均 50 的锅子」）；关掉照样能按关键词搜。", { icon: "search", section: "ai-embed" });
+        const routes = {};
+        for (const [id, title] of Object.entries(textFeatures)) {
+          let paintRoute = function() {
+            const current = s.modelRoutes[id], order = current.order;
+            const first = s.models.find((m) => m.id === order[0]);
+            pick.setText((first?.name || "选择模型") + (order.length > 1 ? " +" + (order.length - 1) : ""));
+            pick.setAttribute("aria-expanded", String(!orderBox.hidden));
+            ctl.quiet = true;
+            toggle.setValue(current.enabled);
+            ctl.quiet = false;
+            if (orderBox.hidden) return;
+            orderBox.empty();
+            const choicesForRoute = s.models.filter((m) => !m.hidden || order.includes(m.id));
+            if (!choicesForRoute.length) {
+              orderBox.createEl("p", { cls: "setting-item-description", text: "先在「AI 接入」添加 API 或 CLI。" });
+              return;
+            }
+            const ids = order.filter(Boolean).length < choicesForRoute.length && !order.includes(null) ? [...order, ""] : order;
+            ids.forEach((value, i) => {
+              const label = i ? value ? "备用 " + i : "备用" : "首选";
+              const line = new Setting2(orderBox).setName(label);
+              const choices = [...i || !value ? [["", i ? value ? "移除" : "添加备用" : "选择模型"]] : [], ...choicesForRoute.filter((m) => !i || value || !order.includes(m.id)).map((m) => [m.id, m.name])];
+              select(line, choices, () => value || "", async (next) => {
+                if (!next && !i || i && !value && order.includes(next)) return;
+                const copy = [...order], other = copy.indexOf(next);
+                if (next && other >= 0) copy[other] = value;
+                copy[i] = next;
+                await change({ order: copy.filter((v, j) => v || j === 0) });
+              }, { label: title + label });
+            });
+            if (first && !guide) {
+              const label = first.mode === "cli" ? "测试首选 · 使用订阅" : "测试首选 · 按用量计费";
+              tab.addTestButton(orderBox, label, ["-m", "link_brain", "selftest", "model", "--entry-id", first.id]);
+            }
+          };
+          const r = row(g, tab, title, "", { icon: id === "ask" ? "chat" : "summary", section: id === "ask" ? "ask-model" : "ai-" + id });
+          const orderBox = g.createDiv({ cls: "lb-route-order" });
+          orderBox.hidden = true;
+          const pick = r.controlEl.createEl("button", { cls: "lb-link", attr: { "aria-label": title + "模型顺序" } });
+          pick.onclick = () => {
+            orderBox.hidden = !orderBox.hidden;
+            paintRoute();
+          };
+          let toggle;
+          const change = async (patch) => {
+            try {
+              await apply(async () => {
+                Object.assign(s.modelRoutes[id], patch);
+                await plugin.saveSettings();
+              });
+            } catch (e) {
+              plugin.notify("没保存上，已恢复原设置。" + errText(e), { kind: "error" });
+            }
+            repaint();
+          };
+          r.addToggle((t) => {
+            toggle = t;
+            t.setValue(s.modelRoutes[id].enabled).onChange((on) => {
+              if (!ctl.quiet) return change({ enabled: on });
+            });
+          });
+          paintRoute();
+          routes[id] = { r, paintRoute, open: () => {
+            orderBox.hidden = false;
+            paintRoute();
+          } };
+        }
+        const emb = row(g, tab, "按意思搜", "关闭后仍可用关键词搜索。", { icon: "search", section: "ai-embed" });
         emb.addToggle((t) => {
           ctl.embed = t;
           let reverting = false;
@@ -11516,11 +11939,13 @@ var require_settings_v6 = __commonJS({
           if (u === void 0) return fallback;
           const f = u && (u.features || []).find((x) => x.id === fid);
           if (!f) return /正在读…）$/.test(fallback.text) ? { ...fallback, text: fallback.text.replace(/（[^（]*正在读…）$/, "") + "（用的是哪家、多少钱：在下面「AI 控制台」看）" } : fallback;
-          if (!(f.chain || []).length) return { ok: false, text: `还不能用：还没填 key（DeepSeek、千问、Gemini 这类在线接口${PAY}）` };
-          const c = f.chain[pages.workingIndex ? pages.workingIndex(f) : 0] || f.chain[0];
-          const money = c.provider === "cli" ? "免费（用本机已登录的命令行，不要 key）" : c.free ? "免费（免费额度的 key）" : c.unpriced ? `${PAY}（这个模型价格表里查不到，花多少在「AI 控制台」看）` : c.price && c.price !== "按用量" ? `${PAY}，${c.price}` : `${PAY}（花多少在「AI 控制台」看）`;
-          const warn = f.state && !["ok", "off"].includes(f.state) && f.state_text ? " · ⚠ " + f.state_text : "";
-          return { ok: !warn || f.state === "backup", text: `能用 · 用的是 ${c.label} · ${money}${warn}` };
+          if (!f.on) return { text: "已关闭" };
+          if (!f.chain?.length) return { ok: false, text: "未配置或凭据不可用", cap: fid };
+          const last = f.chain[pages.workingIndex(f)];
+          const counts = [f.switched_count ? "已接替 " + f.switched_count + " 次" : "", f.pending && !f.state_text?.includes("待补") ? "待补 " + f.pending + " 篇" : ""].filter(Boolean);
+          const price = (last || f.chain[0]).price;
+          const info = [f.state_text || (f.state === "ok" ? "上次调用成功" : "待验证"), last && f.state === "ok" ? last.label : "", price, ...counts].filter(Boolean);
+          return { ok: f.state === "unverified" ? void 0 : ["ok", "backup"].includes(f.state), text: info.join(" · ") };
         };
         function nowOf(key, u) {
           if (key === "asr") {
@@ -11531,7 +11956,7 @@ var require_settings_v6 = __commonJS({
             const a = u && u.asr;
             if (u === void 0 || !a) return { text: `已填接口 · ${PAY}，按录音时长算` + (u === void 0 ? "" : "（多少钱：在下面「AI 控制台」看）") };
             if (!a.ready) return { ok: false, text: "还不能用：" + (a.why || "在线接口没配好"), cap: "asr" };
-            return { ok: true, text: `能用 · 用的是 ${a.label} · ` + (a.free ? "免费" : a.price === "—，未计价" ? `${PAY}（这个模型价格表里查不到）` : `${PAY}，${a.price}`) };
+            return { text: `已配置 · ${a.label} · ` + (a.free ? "免费" : a.price === "—，未计价" ? `${PAY}（这个模型价格表里查不到）` : `${PAY}，${a.price}`) };
           }
           if (key === "vision") {
             const v = visionValue();
@@ -11543,24 +11968,11 @@ var require_settings_v6 = __commonJS({
             const r = routeNow(u, "vision", { text: `认字在本机（免费）；AI 识图${PAY}（多少钱正在读…）` });
             return ocr.ok === false ? { ok: false, text: ocr.text + "；AI 识图：" + r.text } : r;
           }
-          if (key === "ask") {
-            if (askValue() === "off") return { text: "关着：问答、概要、按意思搜都不用 AI，不花钱" };
-            const m = (s.models || []).find((x) => x.name === s.activeModel) || {};
-            if (m.mode === "cli" || (!m.mode || m.mode === "inherit") && (s.textAI || {}).mode === "cli")
-              return { ok: true, text: "能用 · 本机命令行，免费（用它自己已登录的账号，不要 key）" };
-            if (m.mode && m.mode !== "inherit") return { text: `「${m.name}」单独配了接口：${PAY}（花多少在下面「AI 控制台」看）` };
-            if (!ready("textAI") && !(u && (u.features || []).some((x) => x.id === "ask" && (x.chain || []).length)))
-              return { ok: false, text: `还不能用：还没填 key（DeepSeek、千问、Gemini 这类在线接口${PAY}）`, cap: "ask" };
-            return routeNow(u, "ask", { text: `已填 key · ${PAY}（多少钱正在读…）` });
-          }
-          if (key === "summary") {
-            const v = summaryValue();
-            if (v === "off") return { text: "关着：不自动写概要、打标签（不花钱）" };
-            const cfg = v === "custom" ? s.summaryAI : s.textAI;
-            if (v === "custom" && !ready("summaryAI")) return { ok: false, text: "还不能用：单独配置还没填好（选本机命令行免费；选接口要 key、按用量付费）", cap: "summary" };
-            const fb = (cfg || {}).mode === "cli" ? { ok: true, text: `能用 · 本机命令行${cfg.preset ? " " + cfg.preset : ""}，免费（用它自己已登录的账号，不要 key）` } : { text: `${PAY}（用的是哪家、多少钱正在读…）` };
-            const r = routeNow(u, "summary", fb);
-            return r.ok === false ? { ...r, cap: "summary" } : r;
+          if (routes[key]) {
+            const current = s.modelRoutes[key];
+            if (!current.enabled) return { text: "已关闭" };
+            if (!current.order[0]) return { ok: false, text: "还没选择模型", cap: key };
+            return routeNow(u, key, { text: u === void 0 ? "正在读取状态…" : "暂时无法核实" });
           }
           if (key === "embed") {
             if (!embedValue()) return { text: "关着：照样能按关键词搜（不花钱）" };
@@ -11569,7 +11981,7 @@ var require_settings_v6 = __commonJS({
           }
           return null;
         }
-        const rowsOf = { asr, vision: vis, ask, summary: sum, embed: emb };
+        const rowsOf = { asr, vision: vis, embed: emb, ...Object.fromEntries(Object.entries(routes).map(([id, item]) => [id, item.r])) };
         const paintNow = (key, n) => {
           const r = rowsOf[key];
           let el = r.descEl.querySelector?.(".lb-feat-now");
@@ -11583,9 +11995,10 @@ var require_settings_v6 = __commonJS({
           el.toggleClass?.("is-ok", n.ok === true);
           el.createSpan({ cls: "lb-feat-now-k", text: "现在" });
           el.createSpan({ text: (n.ok === true ? "✓ " : n.ok === false ? "⚠ " : "") + n.text });
-          if (n.ok === false && n.cap && !guide) {
-            const b = el.createEl("button", { cls: "lb-link", text: "去填" });
-            b.onclick = () => openApiFor(tab, n.cap);
+          if (n.ok === false && n.cap) {
+            const choose = routes[key] && s.models.some((m) => !m.hidden);
+            const action = el.createEl("button", { cls: "lb-link", text: choose ? "选择模型" : "去配置" });
+            action.onclick = () => choose ? routes[key].open() : openApiFor(tab, n.cap);
           }
         };
         let paintSeq = 0;
@@ -11607,8 +12020,7 @@ var require_settings_v6 = __commonJS({
           };
           set(ctl.asr, asrValue());
           set(ctl.vision, visionValue());
-          set(ctl.ask, askValue());
-          set(ctl.summary, summaryValue());
+          for (const item of Object.values(routes)) item.paintRoute();
           if (ctl.embed && ctl.embed.getValue() !== embedValue()) {
             ctl.quiet = true;
             try {
@@ -11626,7 +12038,10 @@ var require_settings_v6 = __commonJS({
         }).catch(() => {
         });
         onSettings(tab, () => {
-          if (alive) repaint();
+          if (alive) {
+            delete cache.usage;
+            repaint();
+          }
         });
         if (h && typeof h.onRepaint === "function") {
           const off = h.onRepaint(() => {
@@ -11637,6 +12052,12 @@ var require_settings_v6 = __commonJS({
         return repaint;
       }
       function openApiFor(tab, cap) {
+        if (textFeatures[cap]) {
+          focusSection(tab, "model-list")?.lbDraw?.();
+          const list = tab.containerEl.querySelector('[data-section="model-list"]');
+          if (list) list.open = true;
+          return;
+        }
         const v = tab.view ? tab.view() : {};
         v.apiCap = cap;
         const box = tab.containerEl?.querySelector?.('[data-section="ai-keys"]');
@@ -11646,18 +12067,16 @@ var require_settings_v6 = __commonJS({
       function apiConfig(b, tab, usageP) {
         const s = S();
         const box = b.createDiv({ cls: "lb-api", attr: { "data-section": "ai-keys" } });
-        if (["textAI", "visionAI", "asrAI", "ocr"].some((k) => s[k] && s[k].mode === "media"))
+        if (["visionAI", "asrAI", "ocr"].some((k) => s[k] && s[k].mode === "media"))
           box.createEl("p", { cls: "setting-item-description lb-legacy-note", text: "你的设置里还有旧版「本机千问配置」：程序已经按等价的新设置在跑（识图、概要走千问兼容接口，语音走本机 CapsWriter，认字在本机）。改一下对应那一格就会存成新格式。" });
-        if (hasAnyKey()) keyBox(box, tab, { onDone: () => draw() });
-        else box.createEl("p", { cls: "setting-item-description", text: "还没有 key：在「高级功能」最上面粘一把。" });
-        const CAPS = [["ask", "问答模型"], ["summary", "概要与标签"], ["vision", "AI 识图"], ["refine", "精细识图"], ["asr", "语音转文字（在线）"], ["embed", "按意思搜"]];
+        const CAPS = [["vision", "AI 识图"], ["refine", "精细识图"], ["asr", "语音转文字（在线）"], ["embed", "按意思搜"]];
         const v = tab.view ? tab.view() : {};
         const pick = row(box, tab, "配置哪一项", "一次只看一项：它用哪个接口、模型、key，下面就能测。", { section: "ai-keys-pick" });
         let dd = null;
         pick.addDropdown((d) => {
           dd = d;
           for (const [id, n] of CAPS) d.addOption(id, n);
-          d.setValue(v.apiCap || "ask");
+          d.setValue(CAPS.some(([k]) => k === v.apiCap) ? v.apiCap : "vision");
           d.onChange((x) => {
             v.apiCap = x;
             draw();
@@ -11676,64 +12095,33 @@ var require_settings_v6 = __commonJS({
         const redraw = () => draw();
         area.redraw = redraw;
         function draw() {
-          const cap = v.apiCap || "ask";
+          const cap = CAPS.some(([k]) => k === v.apiCap) ? v.apiCap : "vision";
           area.empty();
           usageP.then((u) => {
-            route.setText(u ? pages.routeText(u, cap === "ask" ? "ask" : cap) ? "现在：" + pages.routeText(u, cap === "ask" ? "ask" : cap) : "" : "");
+            route.setText(u ? pages.routeText(u, cap) ? "现在：" + pages.routeText(u, cap) : "" : "");
           }).catch(() => route.setText(""));
           safe(tab, area, "接口与密钥", () => ({
-            ask: () => {
-              if (s.textAI.mode === "cli") {
-                area.createEl("p", { cls: "setting-item-description", text: "问收藏 · 概要现在用本机命令行（在「CLI 与外接 MCP → 本机命令行」里换）。" });
-                tab.textField(
-                  area,
-                  "自己写命令",
-                  "",
-                  "codex exec --skip-git-repo-check -",
-                  () => s.textAI.command,
-                  (x) => {
-                    s.textAI.command = x;
-                    if (x) delete s.textAI.preset;
-                  },
-                  false,
-                  { help: "问题从标准输入送进去、回答从标准输出读回来；选了「本机命令行」里的程序就不用填。" }
-                );
-              } else tab.httpFields(area, s.textAI, { modelHint: "deepseek-v4-flash", modelDesc: "" });
-              tab.addTestButton(area, "测试（发一句话，几乎不花钱）", ["-m", "link_brain", "selftest", "text"]);
-              sub(area, "问收藏页能换的模型", "models");
-              tab.renderChatModels(area);
-            },
-            summary: () => {
-              const m = s.summaryAI.mode || "inherit";
-              if (m === "off") {
-                area.createEl("p", { cls: "setting-item-description", text: "概要关着：在上面「概要与标签」里打开。" });
-                return;
-              }
-              if (m === "inherit") {
-                tab.textField(area, "只换模型名", "", s.textAI.model || "", () => s.summaryAI.model, (x) => s.summaryAI.model = x, false, { help: "空着 = 和问答用同一个模型；填了只换模型名，接口和 key 照旧。" });
-              } else {
-                tab.modeSetting(
-                  area,
-                  "单独配置用什么",
-                  "",
-                  s.summaryAI,
-                  [["http", "另配一个接口"], ["cli", "本机命令行（不要 key、不花钱）"]],
-                  { help: "本机命令行（Codex / Claude Code / OpenCode）用它自己的登录，每篇慢一些。" }
-                );
-                if (s.summaryAI.mode === "cli") tab.cliPicker(area, s.summaryAI);
-                else tab.httpFields(area, s.summaryAI, { modelHint: "qwen3.7-flash / gpt-4o-mini", modelDesc: "" });
-              }
-              tab.addTestButton(area, "测试概要模型（发一段短文，几乎不花钱）", ["-m", "link_brain", "selftest", "summary"]);
-            },
             vision: () => {
               tab.httpFields(area, s.visionAI, { modelHint: "qwen3.8-flash", modelDesc: "" });
               tab.addTestButton(area, "测试识图（发一张小图，几乎不花钱）", ["-m", "link_brain", "selftest", "vision"]);
             },
             refine: () => {
+              new Setting2(area).setName("优先使用 Gemini 免费池").setDesc("免费池不可用时再用下方模型").addToggle((t) => t.setValue(!!s.visionAI.freePoolFirst).onChange(async (on) => {
+                const old = s.visionAI.freePoolFirst;
+                try {
+                  await apply(async () => {
+                    s.visionAI.freePoolFirst = on;
+                    await plugin.saveSettings();
+                  });
+                } catch (e) {
+                  t.setValue(old);
+                  plugin.notify(errText(e), { kind: "error" });
+                }
+              }));
               const own = s.visionAI.refine && typeof s.visionAI.refine === "object";
               if (own) {
-                area.createEl("p", { cls: "setting-item-description", text: "精细识图（第二层）单独配了接口：" });
-                tab.httpFields(area, s.visionAI.refine, { modelHint: "qwen3.8-max", modelDesc: "" });
+                if (s.visionAI.refine.mode === "cli") tab.cliPicker(area, s.visionAI.refine);
+                else tab.httpFields(area, s.visionAI.refine, { modelHint: "qwen3.8-max", modelDesc: "" });
               } else area.createEl("p", { cls: "setting-item-description", text: "精细识图和识图用同一个接口和 key；模型名在「识别细项 → 精细识图模型」里改。" });
             },
             asr: () => {
@@ -11746,7 +12134,7 @@ var require_settings_v6 = __commonJS({
             },
             embed: () => {
               if (!s.embedAI || s.embedAI.wasDefault) {
-                area.createEl("p", { cls: "setting-item-description", text: "按意思搜现在用默认：跟着问答 / 识图那家的千问 key 走，一般不用动。" });
+                area.createEl("p", { cls: "setting-item-description", text: "可使用已接入的千问账号，或单独配置。" });
                 tab.link(new Setting2(area).setName("单独配一个接口"), "单独配置", async () => {
                   s.embedAI = { mode: embedValue() ? "http" : "off" };
                   try {
@@ -11766,18 +12154,15 @@ var require_settings_v6 = __commonJS({
         draw();
         return box;
       }
-      function hasAnyKey() {
-        const s = S();
-        const has = (c) => !!(c && (c.apiKey || c.keyFile || c.apiKeyEnv || (Array.isArray(c.keyPool) ? c.keyPool.length : c.keyPool)));
-        return ["textAI", "visionAI", "summaryAI", "asrAI", "embedAI", "refineAI", "ocr"].some((k) => has(s[k])) || (s.models || []).some(has);
+      function connections(g, tab, onDone) {
+        sub(g, "AI 接入", "models");
+        keyBox(g, tab, { onDone });
+        more(g, tab, "model-list", (b) => tab.renderChatModels(b), { label: "API 与 CLI · 管理模型", holds: ["models-list", "cli"] });
       }
       function groupAdvanced(g, tab) {
         const s = S();
-        if (!hasAnyKey()) {
-          const first = g.createDiv({ cls: "lb-key-first", attr: { "data-section": "ai-key-first" } });
-          first.createEl("p", { cls: "lb-key-first-lead", text: "本机的功能（转 Markdown、本机认字、本机语音）不用 key 就能用。要用 AI 识图、问收藏、概要，先粘一把 API key：" });
-          keyBox(first, tab, { onDone: () => tab.display() });
-        }
+        connections(g, tab, () => tab.display());
+        sub(g, "功能");
         featureRows(g, tab);
         const usageP = loadUsage().catch(() => null);
         const trouble = g.createDiv({ cls: "lb-key-trouble", attr: { "data-section": "key-trouble" } });
@@ -11795,6 +12180,18 @@ var require_settings_v6 = __commonJS({
           }
         });
         sub(g, "AI 控制台", "ai-console-head");
+        const paid = row(g, tab, "允许自动付费", "后台处理与自动切换付费 API 都需要此授权和正数上限。CLI 使用订阅额度。");
+        paid.addToggle((t) => t.setValue(!!s.budget.allowPaid).onChange(async (value) => {
+          const old = s.budget.allowPaid;
+          s.budget.allowPaid = value;
+          try {
+            await plugin.saveSettings();
+          } catch (e) {
+            s.budget.allowPaid = old;
+            t.setValue(old);
+            plugin.notify(errText(e), { kind: "error" });
+          }
+        }));
         const v = tab.view ? tab.view() : {};
         v.console || (v.console = {});
         safe(tab, g, "AI 控制台", () => {
@@ -11905,80 +12302,10 @@ var require_settings_v6 = __commonJS({
         const n = (name, get, set, def, help, unit = "") => tab.numberField(c, name, "", { get, set, def, help }).then((r) => {
           if (unit) r.controlEl.createSpan({ cls: "lb-unit", text: unit });
         });
-        n("回答长度上限", () => s.textAI.maxTokens, (v) => s.textAI.maxTokens = v, 1200, "模型一次最多写这么多 token（约等于字数）。", "token");
+        n("回答长度上限", () => s.textOptions.ask.maxTokens, (v) => s.textOptions.ask.maxTokens = v, 1200, "模型一次最多写这么多 token（约等于字数）。", "token");
         n("给模型看的字数", () => s.retrieval.totalCharLimit, (v) => s.retrieval.totalCharLimit = v, 8e3, "从收藏里摘出来、一起发给模型的字数上限。", "字");
         n("每篇摘录字数", () => s.retrieval.fragChars, (v) => s.retrieval.fragChars = v, 800, "每篇收藏摘一段，这段最长多少字。", "字");
         n("参考篇数", () => s.retrieval.topK, (v) => s.retrieval.topK = v, 8, "一次至少拿几篇收藏给模型看（字数够时会多拿几篇）。", "篇");
-      }
-      function cliRow(c, tab) {
-        const s = S();
-        const r = row(c, tab, "命令行程序", "用它自己的登录，不要 key，LWA 不替它算钱；选了就问收藏、写概要（跟随问答时）都用它，每问约 20 秒。选「不用」= 用接口。", { section: "cli" });
-        const host = r.controlEl.createDiv({ cls: "lb-cli-host" });
-        host.createSpan({ cls: "setting-item-description lb-loading", text: "读取中…" });
-        const paint = (table, err) => {
-          host.empty();
-          if (!table) {
-            plugin.failBox?.(host, "", err || new Error("命令行列表没读到"), () => {
-              plugin.aiTableCache = null;
-              tab.display();
-            });
-            return;
-          }
-          const list = table.cli || [];
-          const sel = host.createEl("select", { cls: "dropdown", attr: { "aria-label": "命令行程序" } });
-          sel.createEl("option", { text: "不用（用接口）", attr: { value: "" } });
-          for (const x of list) sel.createEl("option", { text: x.name, attr: { value: x.id } });
-          const curId = () => {
-            if (s.textAI.mode !== "cli") return "";
-            const x = s.textAI.preset ? list.find((c2) => c2.preset === s.textAI.preset) : list.find((c2) => c2.command && c2.command === s.textAI.command);
-            return x ? x.id : s.textAI.command ? "" : "";
-          };
-          sel.value = curId();
-          sel.onchange = async () => {
-            const prev = JSON.parse(JSON.stringify(s.textAI));
-            const pick = list.find((x) => x.id === sel.value);
-            if (!pick) {
-              s.textAI.mode = ["http"].includes(s.textAI.prevMode) ? s.textAI.prevMode : "http";
-              delete s.textAI.prevMode;
-            } else {
-              if (s.textAI.mode !== "cli") s.textAI.prevMode = s.textAI.mode;
-              s.textAI.mode = "cli";
-              if (pick.preset) {
-                s.textAI.preset = pick.preset;
-                delete s.textAI.command;
-              } else {
-                s.textAI.command = pick.command;
-                delete s.textAI.preset;
-              }
-            }
-            try {
-              await plugin.saveSettings();
-            } catch (e) {
-              s.textAI = prev;
-              sel.value = curId();
-              plugin.notify("没保存上，已改回原来的：" + errText(e), { kind: "error" });
-              return;
-            }
-            delete cache.usage;
-            if (pick) {
-              try {
-                await useAiNow();
-              } catch (e) {
-                console.error("[lb] 命令行接上了，问收藏没自动打开", e);
-              }
-            }
-            plugin.app.workspace?.trigger?.("link-brain:models-changed");
-          };
-        };
-        let cliAlive = true;
-        if (tab.stops) tab.stops.push(() => {
-          cliAlive = false;
-        });
-        whenIdle().then(() => cliAlive ? tab.loadAiTable() : null).then((t) => {
-          if (cliAlive) paint(t);
-        }, (e) => {
-          if (cliAlive) paint(null, e);
-        });
       }
       function appRows(body, tab, { guide = false, onState = null } = {}) {
         const list = body.createDiv({ cls: "lb-apps", attr: { "data-section": "mcp-apps" } });
@@ -12101,15 +12428,13 @@ var require_settings_v6 = __commonJS({
         ].join("\n");
       }
       function groupConnect(g, tab) {
-        sub(g, "本机命令行");
-        cliRow(g, tab);
         sub(g, "让其他 AI 读收藏");
         const twin = g.createDiv({ cls: "lb-twin lb-mcp-twin" });
         const pc = twin.createDiv({ cls: "lb-twin-card", attr: { "data-section": "mcp-pc" } });
         const ph = pc.createDiv({ cls: "lb-twin-head" });
         ph.createEl("strong", { text: "电脑端" });
         const pcState = ph.createSpan({ cls: "lb-twin-note lb-mcp-state", text: "读取中…" });
-        pc.createEl("p", { cls: "setting-item-description", text: "Claude Code、Codex、Cursor、Gemini CLI 等，一个开关接上；其余复制设置自己粘。只读，随时能断开。" });
+        pc.createEl("p", { cls: "setting-item-description", text: "Claude Code、Codex、Cursor、Gemini CLI 等，一个开关接上；其余复制设置自己粘。可编辑主题、选集及调用模型。" });
         appRows(pc, tab, { onState: (apps) => {
           const n = apps.filter((a) => a.connected).length;
           pcState.setText(n ? `● 已接入 ${n} 个` : "○ 还没接");
@@ -12117,9 +12442,9 @@ var require_settings_v6 = __commonJS({
         const web = twin.createDiv({ cls: "lb-twin-card", attr: { "data-section": "remote" } });
         const wh = web.createDiv({ cls: "lb-twin-head" });
         wh.createEl("strong", { text: "网页端" });
-        web.createEl("p", { cls: "setting-item-description", text: "ChatGPT、claude.ai 网页版和手机 App，要你自己的网址。只读。" });
+        web.createEl("p", { cls: "setting-item-description", text: "ChatGPT、claude.ai 网页版和手机 App，按连接授权编辑和模型调用。" });
         safe(tab, web, "网页端", () => tab.stops.push(plugin.remoteUI?.renderConnect(web, () => tab.display(), tab, { part: "web", toggleHost: wh })));
-        const term = row(g, tab, "终端里的 AI", "Claude Code、Codex、OpenCode 这类在终端里干活的 AI，不接 MCP 也能搜、读、问收藏：复制一段说明发给它。和上面是同一套工具，也只看你开放的文件夹。", { section: "cli-tool" });
+        const term = row(g, tab, "终端里的 AI", "复制终端检索命令。", { section: "cli-tool" });
         tab.link(term, "复制给 AI", () => plugin.copyText(terminalGuide()), "复制一段说明，发给终端里的 AI");
         sub(g, "连接 MCP 的 AI 能做什么", "mcp-tg");
         const tg = g.createDiv({ cls: "lb-tg", attr: { "data-section": "mcp-tg" } });
@@ -12132,8 +12457,8 @@ var require_settings_v6 = __commonJS({
           ],
           [
             "问收藏",
-            "走上面这套只读 MCP：搜、问、读全文 / 附件 / 图片、看最近收的。",
-            "也能看分类索引、Wiki 和你的批注。只读，不会改也不会删。"
+            "通过 MCP：搜、问、读全文 / 附件 / 图片、看最近收的。",
+            "也能看分类索引和你的批注。编辑与模型权限取决于接入方式。"
           ],
           [
             "批注里 @ TA",
@@ -12146,12 +12471,12 @@ var require_settings_v6 = __commonJS({
           tab.help(r, help);
           if (tag) r.nameEl.createSpan({ cls: "lb-tg-tag", text: tag });
         }
-        const open = row(g, tab, "开放收藏库", "小红书和 B 站的收藏。AI 只能看，不能改也不能删：可见笔记，加上每篇的机读版、附件全文、批注。.obsidian、隐藏文件夹、插件设置、密钥、数据库和日志永远不开放。别的文件夹在「更多」里加。", { section: "mcp-folders" });
+        const open = row(g, tab, "开放收藏库", "开放收藏原文与批注。模型和编辑权限按连接授权。", { section: "mcp-folders" });
         safe(tab, g, "开放收藏库", () => plugin.remoteUI?.xhsToggle(open, null));
         more(g, tab, "connect-more", (b) => {
-          sub(b, "还开放了哪些文件夹", "mcp-folders-more");
+          sub(b, "其他开放文件夹", "mcp-folders-more");
           safe(tab, b, "开放的文件夹", () => tab.stops.push(plugin.remoteUI?.renderConnect(b.createDiv(), () => tab.display(), tab, { part: "folders", skipXhs: true })));
-          sub(b, "端口、访问令牌、访问记录", "tokens");
+          sub(b, "远程访问", "tokens");
           safe(tab, b, "远程访问细项", () => plugin.remoteUI?.renderAdvanced(b.createDiv(), tab));
         }, { holds: ["mcp-folders-more", "tokens"] });
       }
@@ -12328,16 +12653,16 @@ var require_settings_v6 = __commonJS({
             onSettings(tab, sync);
           });
         };
-        toggle("认图片里的字", "在本机认截图、表格里的字，免费；默认装好。", "ocr");
-        toggle("视频说话转文字", "在本机把视频里说的话转成文字，免费；约 2 GB，勾上才在后台下载，不挡别的。", "asr");
+        toggle("认图片里的字", "", "ocr");
+        toggle("视频说话转文字", "本机 · 首次下载约 2 GB", "asr");
         const biliOn = !!plugin.featureOn?.("bilibili");
-        if (biliOn) biliFolderChecks(wrap, tab);
         more(wrap, tab, "lazy-more", (b) => {
           if (typeof tab.fieldCommentFloors === "function") tab.fieldCommentFloors(b);
           if (!biliOn) return;
           liveSelect(tab, select(row(b, tab, "B 站画质").setDesc(BILI_QUALITY_NOTE), BILI_QUALITY, () => biliOpts().quality, (v) => saveBili("quality", v), { label: "B 站画质" }), () => biliOpts().quality);
           liveSelect(tab, select(row(b, tab, "B 站超过多长先不下"), BILI_DURATION, () => String(biliOpts().maxDuration), (v) => saveBili("maxDuration", parseInt(v, 10) || 0), { label: "B 站时长上限" }), () => String(biliOpts().maxDuration));
         }, { label: biliOn ? "＋ 更多选项（评论楼数 · B 站画质 · 时长）" : "＋ 更多选项（评论楼数）" });
+        if (biliOn) biliFolderChecks(wrap, tab);
         return wrap;
       }
       function renderPage(c, tab) {
@@ -12346,15 +12671,18 @@ var require_settings_v6 = __commonJS({
         const nav = page.createEl("nav", { cls: "lb-anchors", attr: { "aria-label": "设置分组" } });
         const main = page.createDiv({ cls: "lb-v7-main" });
         const head = main.createDiv({ cls: "lb-v7-head" });
-        const lead = head.createEl("p", { cls: "lb-v7-lead", text: "常用的留在眼前，其余都在「更多」。改动自动保存。" });
-        const saved = lead.createSpan({ cls: "lb-saved", attr: { role: "status" } });
+        const saved = head.createSpan({ cls: "lb-saved", attr: { role: "status" } });
         const h0 = home();
         if (h0) {
-          const lazy = head.createDiv({ cls: "lb-lazy", attr: { "data-section": "lazy-install" } });
-          const top = lazy.createDiv({ cls: "lb-lazy-head" });
+          const lazy = head.createEl("details", { cls: "lb-lazy", attr: { "data-section": "lazy-install" } });
+          lazy.open = h0.state()?.run?.state === "running" || !S().onboarding?.guideDone && !S().setup?.firstRunAt;
+          const top = lazy.createEl("summary", { cls: "lb-lazy-head" });
           top.createEl("strong", { cls: "lb-lazy-title", text: "懒人安装" });
           const toRepair = top.createEl("button", { cls: "lb-link lb-lazy-repair", text: "问题与状态 → 06 修复" });
-          toRepair.onclick = () => focusSection(tab, "repair-state");
+          toRepair.onclick = (e) => {
+            e?.preventDefault?.();
+            focusSection(tab, "repair-state");
+          };
           safe(tab, lazy, "懒人安装的选项", () => lazyChoices(lazy, tab, h0));
           safe(tab, lazy, "懒人安装", () => tab.stops.push(h0.renderRun(lazy, tab, { brief: true, onDetails: () => focusSection(tab, "repair-state"), onLogin: () => focusSection(tab, "account-xhs") })));
         }
@@ -12383,7 +12711,6 @@ var require_settings_v6 = __commonJS({
           groups[id] = sec.createDiv({ cls: "lb-group-body" });
           groups[id].section = sec;
         }
-        nav.createDiv({ cls: "lb-anchor-foot", text: "所有页面共用一份设置。" });
         const draw = { "g-account": groupAccount, "g-sync": groupSync, "g-catalog": groupCatalog, "g-advanced": groupAdvanced, "g-connect": groupConnect, "g-repair": groupRepair };
         for (const [id] of GROUPS) safe(tab, groups[id], GROUPS.find((x) => x[0] === id)[2], () => draw[id](groups[id], tab));
         const mark = (id) => {
@@ -12592,12 +12919,13 @@ var require_settings_v6 = __commonJS({
               safe(tab, bili, "B 站同步", () => biliSync(bili, tab));
             }
           } else if (id === "ai") {
-            title("识别与问答", "本机的免费，其余要 key");
+            title("识别与问答", "可跳过");
+            body.createEl("p", { cls: "lb-guide-hint", text: "收藏、关键词搜索、本机认字和转写无需 Key。文字可用 CLI 订阅或 API，识图和向量需要相应接口。" });
+            connections(body, tab, () => paint());
             featureRows(body, tab, { guide: true });
-            keyBox(body, tab, { onDone: () => paint() });
           } else {
-            title("接入其他 AI（MCP）", "只读 · 可跳过");
-            body.createEl("p", { cls: "lb-guide-hint", text: "通过 MCP 把收藏库接给这些应用：在里面就能搜索、阅读你的收藏。只读，不会修改或删除，随时可以断开。" });
+            title("接入其他 AI（MCP）", "可跳过");
+            body.createEl("p", { cls: "lb-guide-hint", text: "电脑端可搜索、阅读、编辑主题和选集，也能调用模型。网页端按连接授权。" });
             appRows(body, tab, { guide: true });
             body.createEl("p", { cls: "setting-item-description", text: "ChatGPT、claude.ai 网页版要你自己的网址：走完后在设置「CLI 与外接 MCP → 网页端」里打开。" });
           }
@@ -12623,7 +12951,7 @@ var require_settings_v6 = __commonJS({
         PROV,
         SYNC_TIME,
         GROUPS,
-        _values: { asrValue, visionValue, askValue, summaryValue, embedValue },
+        _values: { asrValue, visionValue, embedValue },
         _parts: { apiConfig, recogRows, askRows }
       };
     };
@@ -12866,10 +13194,8 @@ var require_settings_pages = __commonJS({
       };
       const fmtYuan = (v) => v == null || !Number.isFinite(+v) ? "—" : "¥" + (+v >= 10 ? (+v).toFixed(1) : (+v).toFixed(2));
       function workingIndex(f) {
-        if (f.state !== "backup") return 0;
-        const t = String(f.state_text || "");
-        const i = (f.chain || []).findIndex((c, k) => k > 0 && (c.model && t.includes(c.model) || t.includes(c.label)));
-        return i > 0 ? i : 0;
+        if (Number.isInteger(f.working_index)) return f.working_index;
+        return -1;
       }
       function routeText(data, featureId) {
         const f = (data && data.features || []).find((x) => x.id === featureId);
@@ -13084,10 +13410,10 @@ var require_usage_ui = __commonJS({
         fold.createSpan({ cls: "lb-console-more", text: view.open ? "收起" : "看明细" });
         const cap = line.createDiv({ cls: "lb-console-cell lb-console-cap", attr: { "data-section": "ai-spend" } });
         const capK = cap.createSpan({ cls: "lb-console-k", text: "每天最多花" });
-        tab?.help?.({ nameEl: capK }, "只管后台的付费处理（夜里补识图、补概要、整理）：今天（北京时间）花到这个数就先停，明天接着补；你手动问收藏、连上的 Claude / ChatGPT 不受限。填 0 不限。");
+        tab?.help?.({ nameEl: capK }, "按北京时间估算。后台处理与自动付费接替到限就停。空白或 0 不自动花钱。");
         const capRow = cap.createSpan({ cls: "lb-console-v" });
         capRow.createSpan({ text: "¥" });
-        const input = capRow.createEl("input", { cls: "lb-spend-input", attr: { type: "number", min: "0", step: "0.5", "aria-label": "后台每天最多花多少元（0 = 不限）" } });
+        const input = capRow.createEl("input", { cls: "lb-spend-input", attr: { type: "number", min: "0", step: "0.5", "aria-label": "后台每天最多花多少元（0 暂停自动付费）" } });
         const capNote = cap.createSpan({ cls: "lb-console-sub" });
         const over = box.createDiv({ cls: "lb-console-over" });
         const body = box.createDiv({ cls: "lb-console-body", attr: { id: "lb-console-body" } });
@@ -13128,14 +13454,14 @@ var require_usage_ui = __commonJS({
         const savedCap = () => s.budget && s.budget.dailyYuan !== void 0 && s.budget.dailyYuan !== "" ? +s.budget.dailyYuan : null;
         const paintCap = () => {
           const b = data && data.budget || {};
-          const cur = savedCap() != null && Number.isFinite(savedCap()) ? savedCap() : Number.isFinite(+b.daily_yuan) ? +b.daily_yuan : "";
+          const cur = savedCap() ?? "";
           if (input.ownerDocument?.activeElement !== input) input.value = String(cur);
-          capNote.setText(cur === 0 ? "不限" : "");
+          capNote.setText(!+cur ? "自动付费暂停" : "0 不花钱");
         };
         input.addEventListener("change", async () => {
           const raw = String(input.value).trim();
           const n = Math.max(0, Math.round(+raw * 100) / 100);
-          if (raw === "" || !Number.isFinite(n)) {
+          if (!Number.isFinite(n)) {
             paintCap();
             return;
           }
@@ -13152,10 +13478,10 @@ var require_usage_ui = __commonJS({
         });
         function paintHead() {
           const b = data.budget || {}, m = monthOf(data);
-          todayV.setText(yuan(b.spent_today));
+          todayV.setText(b.unavailable ? "—" : yuan(b.spent_today));
           monthV.setText(yuan(m.cost));
           monthSub.setText(m.unpriced ? `另有 ${m.unpriced} 次未计价` : "");
-          over.setText(b.over ? "今天到上限了：后台的付费处理先停，北京时间明天 0 点恢复；你手动问收藏不受影响。" : "");
+          over.setText(b.unavailable ? "无法核实账本，自动付费已暂停" : b.over ? "今天到上限了：后台的付费处理先停，北京时间明天 0 点恢复；你手动问收藏不受影响。" : "");
           paintCap();
         }
         function paintDims() {
@@ -13501,7 +13827,6 @@ var require_home_ui = __commonJS({
     var REQUIRED_FALLBACK = ["core", "reader"];
     var STATUS_TEXT = { ready: "已装好", missing: "还没装", partial: "没装全", failed: "没装上", unknown: "没查出来", needs_key: "要填密钥" };
     var STAGE_MARK = { running: "⟳", ok: "✓", skipped: "–", failed: "✗", waiting: "…", partial: "◐" };
-    var AI_CAP = { ai_text: "textAI", ai_vision: "visionAI" };
     var FIRST_RUN_PROMPT = "Link Brain 还差一步：装读取和认字组件，约 1 分钟。";
     var FEATURE_TEXT2 = {
       core: { name: "程序本体", short: "程序", desc: "同步、浏览、关键词搜索" },
@@ -13509,10 +13834,9 @@ var require_home_ui = __commonJS({
       ocr: { name: "认图片里的字", short: "认字", desc: "本地 OCR：截图、表格里的字也能搜到", price: "free" },
       asr: { name: "视频说话转文字", short: "语音转文字", desc: "本地语音识别：视频里说的话也能搜到", price: "free" },
       capslock: { name: "按住 CapsLock 说话打字", short: "CapsLock 说话", desc: "在任何软件里按住 CapsLock 说话，松开就出字", price: "free" },
-      ai_text: { name: "问收藏 · 自动概要 · 打标签", short: "问收藏", desc: "用你的收藏回答问题；每篇自动写概要、打标签", price: [["summary", "概要和打标签"], ["ask", "问收藏"]] },
       ai_vision: { name: "识图", short: "识图", desc: "看懂表格、流程图、截图，看到的也能搜到", price: [["vision", ""]] }
     };
-    var AI_ORDER = ["ocr", "asr", "capslock", "ai_text", "ai_vision"];
+    var AI_ORDER = ["ocr", "asr", "capslock", "ai_vision"];
     var READER_CODES = ["TRANSIENT.DISCONNECTED", "NEEDS_HUMAN.NOT_INSTALLED"];
     var ACCOUNT_SUBCODES = ["NOT_LOGGED_IN", "CAPTCHA_REQUIRED", "ACCOUNT_RISK", "RISK_HOLD", "WRONG_ACCOUNT", "ACCOUNT_BLOCKED"];
     function resultKind(code) {
@@ -14570,7 +14894,6 @@ ${String(r.all || r.err || "").trim()}`);
           if (on.has("asr") && s.asrAI.mode === "off") s.asrAI.mode = "capswriter";
           if (!on.has("asr") && s.asrAI.mode === "capswriter") s.asrAI.mode = "off";
         }
-        if (s.textAI && on.has("ai_text") && s.textAI.mode === "off") s.textAI.mode = "http";
         if (s.visionAI && on.has("ai_vision") && s.visionAI.mode === "off") s.visionAI.mode = "http";
         const caps = on.has("capslock");
         if (s.voice && !!s.voice.capsLock !== caps) {
@@ -14584,10 +14907,10 @@ ${String(r.all || r.err || "").trim()}`);
           if (caps && !ok) plugin.notify("按住 CapsLock 说话要先装好语音识别：到「更多 → 高级」点「一键装好 / 跑完」", { kind: "warn" });
         }
       };
-      const RUNTIME_KEYS = ["setup", "ocr", "asrAI", "textAI", "visionAI", "voice"];
+      const RUNTIME_KEYS = ["setup", "ocr", "asrAI", "visionAI", "voice"];
       const snapRuntime = () => JSON.parse(JSON.stringify(Object.fromEntries(RUNTIME_KEYS.map((k) => [k, plugin.settings[k]]))));
-      const aiReady = (id) => {
-        const cfg = plugin.settings[AI_CAP[id]] || {};
+      const visionConfigured = () => {
+        const cfg = plugin.settings.visionAI || {};
         return cfg.mode === "cli" ? !!(cfg.command || cfg.preset) : cfg.mode === "http" ? !!(cfg.endpoint && cfg.model && (cfg.apiKey || cfg.keyFile || cfg.apiKeyEnv || cfg.keyPool)) : false;
       };
       function featureToggle(row, id, after) {
@@ -14662,7 +14985,7 @@ ${String(r.all || r.err || "").trim()}`);
       async function applyPreset(name = "recommended") {
         if (!S().plan) await loadPlan();
         const cs = comps();
-        const want = (S().plan && S().plan.presets && S().plan.presets[name] || LIGHT).filter((id) => !AI_CAP[id] || aiReady(id));
+        const want = (S().plan && S().plan.presets && S().plan.presets[name] || LIGHT).filter((id) => id !== "ai_text" && (id !== "ai_vision" || visionConfigured()));
         const snap = snapRuntime();
         const hadAsr = (setup().selected || []).includes("asr");
         setup().selected = withDeps(want, cs);
@@ -14789,7 +15112,6 @@ ${String(r.all || r.err || "").trim()}`);
         setFeature,
         applyPreset,
         isOn,
-        aiReady,
         runAll,
         stopRun,
         firstRun,
@@ -14819,7 +15141,7 @@ var require_backend_install = __commonJS({
     var fs2 = require("fs");
     var os = require("os");
     var path2 = require("path");
-    var crypto = require("crypto");
+    var crypto2 = require("crypto");
     var http = require("http");
     var https = require("https");
     var { spawn: spawn2 } = require("child_process");
@@ -14838,9 +15160,9 @@ var require_backend_install = __commonJS({
     var PYTHON_VERSION = "3.12";
     var BACKEND_RELEASE = {
       version: "0.2.6",
-      wheelUrl: "https://github.com/CyberMist123/link-brain/releases/download/v0.2.6/link_brain-0.2.6-py3-none-any.whl",
+      wheelUrl: "https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.6/link_brain-0.2.6-py3-none-any.whl",
       wheelSha256: "f50b4f675e498e4c11ad1396056d1092adce26bb49c3bdfe28995485942d6497",
-      lockUrl: "https://github.com/CyberMist123/link-brain/releases/download/v0.2.6/requirements.lock",
+      lockUrl: "https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.6/requirements.lock",
       lockSha256: "6d6fab4f5b286e08f910bcce3736c213e51463b298a816c7ef90c45a077e77d4"
     };
     var BACKEND_EXTRAS = ["ocr", "bilibili", "docs"];
@@ -14854,7 +15176,7 @@ var require_backend_install = __commonJS({
     var fail = (code, message, extra = null) => ({ ok: false, code, message, ...extra || {} });
     var isWin = (platform) => platform === "win32";
     var sha256File = (file) => new Promise((resolve, reject) => {
-      const h = crypto.createHash("sha256");
+      const h = crypto2.createHash("sha256");
       fs2.createReadStream(file).on("data", (d) => h.update(d)).on("error", reject).on("end", () => resolve(h.digest("hex")));
     });
     function homeDir({ env = process.env, home = os.homedir() } = {}) {
@@ -15507,7 +15829,9 @@ var require_problems_ui = __commonJS({
         const d = new Date(t), p = (n) => String(n).padStart(2, "0");
         return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
       }
+      const canRepair = (r) => !isHidden(r) && r.repairable && !AI_SETTINGS.has(subOf(r.code)) && (groupOf(r) !== "needs_you" || subOf(r.code) === "STUCK");
       function actionText(r) {
+        if (AI_SETTINGS.has(subOf(r.code))) return "需手动处理";
         if (r.status_text) return r.status_text;
         const base = ACTION_TEXT[r.action] || "";
         const at = r.action === "retry_later" || r.action === "retrying" ? shortTime(r.next_at) : "";
@@ -15677,6 +16001,8 @@ var require_problems_ui = __commonJS({
             }
           };
           const repair = head.createEl("button", { cls: "lb-problems-repair-all", text: "全部修一遍" });
+          this.repairAll = repair;
+          repair.style.display = "none";
           repair.onclick = () => this.repair(repair);
           this.body = c.createDiv({ cls: "lb-problems-body" });
           const cache = plugin.problemsCache;
@@ -15805,6 +16131,7 @@ var require_problems_ui = __commonJS({
             tmp.remove();
           }
           this.rows = fresh;
+          this.repairAll.style.display = fresh.some(canRepair) ? "" : "none";
           this.updateCounts();
         }
         // 修好的那一行停一会儿后拿掉（还标着已修好才拿：期间整体重画过就不用管了）；组空了连组拿掉，全空了画「没有问题」
@@ -15865,6 +16192,7 @@ var require_problems_ui = __commonJS({
           body.empty();
           const rows = (problems || []).filter(visibleRow);
           this.rows = rows;
+          this.repairAll.style.display = rows.some(canRepair) ? "" : "none";
           this.auth = authNow();
           Promise.resolve().then(() => this.syncAuth()).catch(() => {
           });
@@ -15949,7 +16277,8 @@ var require_problems_ui = __commonJS({
           if (act) line.createSpan({ cls: "lb-problem-action", text: act });
           if (Number(x.count) > 1) line.createSpan({ cls: "lb-problem-count", text: `${x.count} 次` });
           if (isHidden(x) && Number(x.hidden_repeats) > 0) line.createSpan({ cls: "lb-problem-hidden-repeats", text: `隐藏后又出现 ${x.hidden_repeats} 次` });
-          const why = x.hover || x.reason;
+          const reason = x.hover || x.reason;
+          const why = AI_SETTINGS.has(subOf(x.code)) && reason ? reason.replace(/[，、 ]*再?点「现在修」/g, "") : reason;
           if (why) row.createDiv({ cls: "lb-problem-why", text: why });
           if (Array.isArray(x.items) && x.items.length) {
             const list = row.createDiv({ cls: "lb-problem-items" });
@@ -15989,7 +16318,7 @@ var require_problems_ui = __commonJS({
             const b = btns.createEl("button", { cls: "lb-problem-undismiss", text: "恢复显示" });
             b.onclick = () => this.undismiss(b, x.key);
           }
-          if (!isHidden(x) && x.repairable && (groupOf(x) !== "needs_you" || subOf(x.code) === "STUCK" || String(x.step || "").startsWith("ai."))) {
+          if (canRepair(x)) {
             n++;
             const repair = btns.createEl("button", { cls: "lb-problem-repair", text: groupOf(x) === "gave_up" ? "再试一次" : "现在修" });
             if (x.repairing) {
@@ -16443,7 +16772,8 @@ var require_hidden_media = __commonJS({
         if (node.classList?.contains("internal-embed")) {
           const [path2, size] = (node.getAttribute("src") || "").split("|");
           const rel = normalizePosix(path2);
-          if (!rel || !/(^|\/)\._archive\/.+\/raw\/v\d+\/assets\/[^/]+\.(webp|png|jpe?g|gif)$/i.test(rel)) continue;
+          const archive = archiveLayout.extractArchiveRel(rel);
+          if (!archive?.hidden || !/^.+\/raw\/v\d+\/assets\/[^/]+\.(webp|png|jpe?g|gif)$/i.test(archive.tail)) continue;
           const img = node.ownerDocument.createElement("img");
           img.setAttribute("src", adapter.getResourcePath(rel));
           const width = node.getAttribute("width") || size || node.getAttribute("alt");
@@ -17497,42 +17827,11 @@ function backendDesc(backend) {
   if (backend.mode === "command") return `✓ 找到：${backend.exe}`;
   return "✗ 没找到这个程序。" + backendMissingText(backend);
 }
-function effectiveTextAI(settings, name = settings.activeModel) {
-  const entry = (settings.models || []).find((model) => model.name === name);
-  if (!entry || entry.mode === "inherit") return settings;
-  const keep = Object.fromEntries(Object.entries(entry).filter(([key, value]) => key !== "name" && value != null && value !== ""));
-  const base = { ...settings.textAI };
-  const ownKey = ["apiKey", "keyFile", "apiKeyEnv", "keyPool"].some((key) => String(keep[key] || "").trim());
-  const host = endpointHost(keep.endpoint || base.endpoint || "");
-  const otherHost = host !== endpointHost(base.endpoint || "");
-  if (entry.mode === "http" && !ownKey && otherHost && !["127.0.0.1", "localhost", "::1"].includes(host))
-    return { ...settings, modelFallback: { name, reason: "no_key_other_host", host } };
-  if (ownKey || otherHost) for (const key of ["apiKey", "keyFile", "keyField", "apiKeyEnv", "keyPool"]) delete base[key];
-  return { ...settings, textAI: { ...base, ...keep } };
-}
-function modelState(settings, name = settings.activeModel) {
-  const chosen = effectiveTextAI(settings, name), cfg = chosen.textAI || {};
-  const entry = (settings.models || []).find((model) => model.name === name) || {};
-  const inherited = !entry.mode || entry.mode === "inherit" || !!chosen.modelFallback;
-  const key = cfg.mode !== "http" ? "n/a" : cfg.apiKey ? !inherited && entry.apiKey ? "own" : "inherit-key" : cfg.keyPool ? "pool" : cfg.keyFile ? !inherited && entry.keyFile ? "file" : "inherit-file" : cfg.apiKeyEnv ? "env" : "none";
-  return {
-    name,
-    mode: cfg.mode,
-    fallback: !!chosen.modelFallback,
-    reason: chosen.modelFallback?.reason || "",
-    host: endpointHost(cfg.endpoint || ""),
-    model: cfg.model || "",
-    key,
-    usable: !aiGate(settings, "textAI").gated && (cfg.mode === "cli" ? hasCli(cfg) : cfg.mode === "http" && !!cfg.endpoint && !!cfg.model && (!cfg.requireKey || key !== "none"))
-  };
-}
-function hasCli(cfg) {
-  return !!(cfg && (cfg.command || cfg.preset));
-}
-function aiGate(settings, cap) {
-  const component = { textAI: "ai_text", summaryAI: "ai_text", embedAI: "ai_text", visionAI: "ai_vision" }[cap];
-  const setup = settings.setup || {}, selected = setup.selected;
-  return { component, gated: !!(component && Array.isArray(selected) && setup.aiSynced && !selected.includes(component)) };
+var modelRoutes = require_model_routes();
+function modelState(settings, name, readiness) {
+  const model = modelRoutes.selected(settings, "ask", name);
+  if (!settings.modelRoutes?.ask?.enabled || !model) return { usable: false };
+  return readiness?.[model.id] || {};
 }
 function normalizeEndpoint(kind, value) {
   let url = String(value || "").trim().replace(/\/+$/, "");
@@ -17699,9 +17998,6 @@ var DEFAULT_ANSWER_PROMPT = "你根据用户的本地收藏回答问题。先筛
 var DEFAULT_SETTINGS = {
   // CONVENTIONS §4（第 1B 批）：每个能力一个键；mode 词表 http / cli / local / capswriter / off（旧的 media 已删，
   // Python 读到旧值时在内存里换算，见 link_brain/ai_config.py _migrate_legacy）。和 ai_config.DEFAULTS 对齐。
-  textAI: { mode: "http", model: "", endpoint: "", apiKey: "", maxTokens: 1200 },
-  // 归档摘要 / 打标：inherit=和文本 AI 同一个接口（model 可单独填）
-  summaryAI: { mode: "inherit", model: "", endpoint: "", apiKey: "" },
   ocr: { mode: "local" },
   // videoScreenText：视频每 2 秒抽一帧本地 OCR 出「视频画面文字」（0926），不花钱但吃 CPU。refineModel 空=同第一层。
   visionAI: { mode: "http", model: "", refineModel: "", endpoint: "", apiKey: "", videoScreenText: true },
@@ -17712,12 +18008,7 @@ var DEFAULT_SETTINGS = {
   // 1220：默认关——它会在任何程序里监听 CapsLock，要用户自己打开（装语音组件时勾上会打开）
   // 问答页模型下拉（0926）：http=接口；cli=本机命令行（codex / claude 用自己的登录，不需要 key）。
   // 1023：命令行条目只存 preset（用哪个命令行），命令本身只在 link_brain/ai_config.py 的 CLI_PRESETS，后端按 preset 补上。
-  models: [
-    { name: "文本 AI", mode: "inherit" },
-    { name: "Codex", mode: "cli", preset: "codex" },
-    { name: "Sonnet", mode: "cli", preset: "claude" }
-  ],
-  activeModel: "文本 AI",
+  models: [],
   chatPlaceholder: "问点什么呢？",
   // 1027：设置页不再有这一行（问收藏页读它，没填就用这句）
   prompts: { summary: "", answer: DEFAULT_ANSWER_PROMPT },
@@ -17793,7 +18084,7 @@ function fillGapOf(v) {
 var FEATURE_KEYS = ["bilibili", "personalWiki", "categoryWiki", "arrange"];
 var FEATURE_TEXT = {
   bilibili: ["B 站收藏", "同步、挑选、下载 B 站收藏夹（试验中）"],
-  personalWiki: ["个人 Wiki", "自己写的 Wiki 页和日记（WIKI 页、日记快捷键）"],
+  personalWiki: ["个人 Wiki", "实验性 · 参与搜索和问答"],
   categoryWiki: ["分类 wiki", "在目录的分类上用 AI 生成汇总页（会花模型费用）"],
   arrange: ["目录编排", "拖动目录页的模块、改字体和间距"]
 };
@@ -17801,14 +18092,14 @@ function mergeSettings(saved) {
   const out = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
   for (const key of Object.keys(out)) {
     if (!saved || saved[key] == null) continue;
-    if (Array.isArray(out[key])) out[key] = saved[key];
+    if (Array.isArray(out[key])) out[key] = JSON.parse(JSON.stringify(saved[key]));
     else if (out[key] !== null && typeof out[key] === "object" && typeof saved[key] === "object") Object.assign(out[key], saved[key]);
     else out[key] = saved[key];
   }
   if (saved && typeof saved === "object") {
     for (const key of Object.keys(saved)) if (!(key in out)) out[key] = JSON.parse(JSON.stringify(saved[key]));
   }
-  return out;
+  return modelRoutes.migrate(out);
 }
 function mergeConcurrentSetting(key, baseline, local, disk) {
   if (!baseline || JSON.stringify(disk) === baseline) return local;
@@ -18368,15 +18659,6 @@ function scheduleStatusText(cur) {
   const next = cur.enabled !== false && cur.next_run ? "　·　下次 " + String(cur.next_run).replace("T", " ") : "";
   return "当前：" + head + extra + next;
 }
-function otherAISummary(s, tests = {}) {
-  const legacy = "旧版配置（已自动换算）";
-  const sum = s.summaryAI || {}, vis = s.visionAI || {}, asr = s.asrAI || {};
-  const summary = sum.mode === "off" ? "关闭" : sum.mode === "http" ? "单独接口" + (sum.model ? " · " + sum.model : "") : sum.mode === "media" ? legacy : sum.model ? "文本 AI 接口 · " + sum.model : "和文本 AI 相同";
-  const vision = vis.mode === "off" ? "未开启" : vis.mode === "media" ? legacy : vis.endpoint || vis.keyFile ? vis.model || "已开启" : "未配置";
-  const speech = asr.mode === "off" ? "关闭" : asr.mode === "http" ? "接口" + (asr.model ? " " + asr.model : "") : asr.mode === "media" ? legacy : "本机 CapsWriter";
-  const mark = (kind) => tests[kind]?.state === "ok" ? " ✓" : tests[kind]?.state === "fail" ? " ✗" : "";
-  return `归档摘要：${summary}${mark("summary")} · 识图：${vision}${mark("vision")} · 语音识别：${speech}${mark("asr")}`;
-}
 function registryEntry(reg, code) {
   code = String(code || "");
   if (!reg || !code) return null;
@@ -18537,17 +18819,11 @@ var LinkBrainActions = class extends Plugin {
       this.taskChanged();
     };
     this._readyPromise = (async () => {
-      {
-        const raw = await this.loadData();
-        this.snapDisk(raw);
-        this.settings = mergeSettings(raw);
-        this.watchSettingsFile();
-      }
-      try {
-        if (await this.syncSetupSelectionWithAI()) await this.saveSettings();
-      } catch (e) {
-        console.error("[lb] 功能选择没对齐", e);
-      }
+      const raw = await this.loadData();
+      this.snapDisk(raw);
+      this.settings = mergeSettings(raw);
+      this.watchSettingsFile();
+      if (this.syncSetupSelectionWithAI() || raw?.routeVersion !== this.settings.routeVersion) await this.saveSettings();
       try {
         if (this.declarePageFormats()) await this.saveSettings();
       } catch (e) {
@@ -18842,6 +19118,7 @@ var LinkBrainActions = class extends Plugin {
       out[k] = refreshInPlace(v, value);
       this.settings[k] = out[k];
     }
+    for (const k of ["activeModel", "textModelOrder", "textAI", "summaryAI"]) delete out[k];
     this._dirtyKeys = /* @__PURE__ */ new Set();
     try {
       await this.saveData(out);
@@ -18850,6 +19127,7 @@ var LinkBrainActions = class extends Plugin {
       throw e;
     }
     this.snapDisk(out);
+    this.aiTableCache = this.modelReadiness = null;
   }
   // 1027：页面 / 编排就地改的键先登记，下次保存一定写（目录页 catalogTitle / catalogColumns / catalogLayout / budget）
   markSettingDirty(...keys) {
@@ -18893,25 +19171,16 @@ var LinkBrainActions = class extends Plugin {
       this.snapDisk(raw);
       Object.assign(next, mine);
       refreshInPlace(this.settings, next);
+      this.aiTableCache = this.modelReadiness = null;
       await this.remoteUI?.attach?.();
       this.app?.workspace?.trigger?.("link-brain:settings");
     } catch (e) {
       console.error("[lb] 外部改了设置，重读失败", e);
     }
   }
-  // 1008：setup.selected 是列表、还没对齐过 → 已配好的 textAI / summaryAI 勾上 ai_text、visionAI 勾上 ai_vision。返回有没有改动。
   syncSetupSelectionWithAI() {
     const su = this.settings.setup;
     if (!su || !Array.isArray(su.selected) || su.aiSynced) return false;
-    const on = (c) => c && (c.mode === "cli" ? hasCli(c) : c.mode === "http" ? !!(c.endpoint && (c.apiKey || c.keyFile || c.apiKeyEnv)) : false);
-    const want = [];
-    if (on(this.settings.textAI) || on(this.settings.summaryAI)) want.push("ai_text");
-    if (on(this.settings.visionAI)) want.push("ai_vision");
-    let changed = false;
-    for (const id of want) if (!su.selected.includes(id)) {
-      su.selected.push(id);
-      changed = true;
-    }
     su.aiSynced = true;
     return true;
   }
@@ -19884,21 +20153,28 @@ var LinkBrainActions = class extends Plugin {
     return [
       { id: "open-catalog", name: "打开收藏目录", callback: () => this.openLibraryPage("catalog") },
       { id: "open-ask", name: "问收藏", callback: () => this.openLibraryPage("chat") },
-      { id: "open-wiki", name: "打开个人 Wiki", ...gated("personalWiki", () => this.openLibraryPage("wiki")) },
-      // 1116 作者：一键跳到当日日记。默认 Ctrl/⌘+Shift+D；改键就是 Obsidian 的命令快捷键（设置 ③「Wiki 日记快捷键」或「设置 → 快捷键」，同一份）
-      { id: WIKI_DIARY_CMD, name: "Wiki：打开今天的日记", hotkeys: WIKI_DIARY_KEYS, ...gated("personalWiki", () => this.openTodayDiary()) },
       { id: "open-problems", name: "维护：打开问题列表", callback: () => this.openProblems() },
       { id: "open-sync-log", name: "打开同步记录", callback: () => this.openSyncLog() },
       { id: "open-trash", name: "打开回收站", callback: () => this.openLibraryPage("trash") },
+      { id: "open-wiki", name: "打开个人 Wiki", ...gated("personalWiki", () => this.openLibraryPage("wiki")) },
+      { id: WIKI_DIARY_CMD, name: "Wiki：打开今天的日记", hotkeys: WIKI_DIARY_KEYS, ...gated("personalWiki", () => this.openTodayDiary()) },
       { id: "open-bili-pending", name: "B 站：挑要下的视频", ...gated("bilibili", () => this.openBiliPending()) }
     ];
   }
+  modelState(name) {
+    return modelState(this.settings, name, this.modelReadiness);
+  }
+  async readModelStatus() {
+    if (!this.settings.models?.length) return;
+    const pending = this.settingTab.loadAiTable();
+    const table = await pending;
+    if (pending === this.aiTableCache) this.modelReadiness = table.readiness;
+  }
   featureOn(name) {
-    const f = this.settings && this.settings.features;
-    return !!(f && f[name]);
+    return name !== "categoryWiki" && this.settings?.features?.[name] === true;
   }
   featureList() {
-    return FEATURE_KEYS.map((k) => [k, ...FEATURE_TEXT[k]]);
+    return FEATURE_KEYS.filter((k) => k !== "categoryWiki").map((k) => [k, ...FEATURE_TEXT[k]]);
   }
   // 1218：把「这个收藏库的插件装在哪个 Obsidian 配置目录」记进 ~/.link-brain/config.json（obsidian_dirs，按收藏库）——
   // 后台定时任务被拉起时据此判断插件还在不在、启没启用（ai_config.plugin_presence）；停用 / 卸载后不再用号。没变就不写
@@ -19945,18 +20221,10 @@ var LinkBrainActions = class extends Plugin {
         return false;
       }
     };
-    const listMd = async (p) => {
-      try {
-        const r = await adapter.list(p);
-        return (r.files || []).some((f) => f.endsWith(".md")) || (r.folders || []).length > 0;
-      } catch {
-        return false;
-      }
-    };
     const inUse = {
       bilibili: async () => exists(this.archivePath("bilibili")),
-      personalWiki: async () => exists(this.lbPath("PersonalWiki")),
-      categoryWiki: async () => await exists(this.lbPath("wiki")) && listMd(this.lbPath("wiki")),
+      personalWiki: async () => false,
+      categoryWiki: async () => false,
       arrange: async () => !!(s.catalogLayout && typeof s.catalogLayout === "object" && Object.keys(s.catalogLayout).length)
     };
     const next = { ...cur };
@@ -20308,7 +20576,7 @@ var LinkBrainActions = class extends Plugin {
       checking: ["检查中", "加载中，请稍候", ""],
       idle: ["", "读取组件没在运行，还没有登录证据；点「检查」会启动它确认。", ""]
     };
-    const neverLoggedIn = (r) => platform.id === "xhs" && !!this.settings?.setup?.newcomer && !r.account && !r.code && ["idle", "unknown"].includes(r.state) && authStateOf(r) === "unknown" && !needsVerify(r);
+    const neverLoggedIn = (r) => platform.id === "xhs" && (r.configured === false || !!this.settings?.setup?.newcomer) && !r.account && !r.code && ["idle", "unknown"].includes(r.state) && authStateOf(r) === "unknown" && !needsVerify(r);
     const buttonOf = (r) => {
       if (["checking", "busy", "syncing", "unconfigured"].includes(r.state)) return { kind: "", text: "" };
       const auth = authStateOf(r);
@@ -20341,7 +20609,8 @@ var LinkBrainActions = class extends Plugin {
         console.error("[lb] 开始页没刷新", e);
       }
       const [plain, tip] = VIEW[r.state] || VIEW.unknown;
-      const restrictions = restrictionLines(r);
+      const loginFirst = platform.id === "xhs" && authStateOf(r) === "logged_out" && restrictionsOf(r).some((x) => x.scope === "global" && (x.code === "NOT_LOGGED_IN" || VERIFY_CODES.includes(x.code)));
+      const restrictions = loginFirst ? [] : restrictionLines(r);
       const replyCooling = !!r.sub_comments_until && !r.code;
       const tri = neverLoggedIn(r) && !["checking", "busy", "syncing"].includes(r.state) ? { label: "还没登录", cls: "not_logged_in" } : accountTriState(r, { prev: shownLabel });
       shownLabel = tri.label || shownLabel;
@@ -20351,9 +20620,9 @@ var LinkBrainActions = class extends Plugin {
       state.setText(tri.label ? (inCard && !r.account ? "" : " · ") + tri.label + (r._at && authStateOf(r) === "logged_in" && r.state !== "syncing" ? `（${confirmedAgo(r._at)}）` : "") : "");
       state.className = "lb-acct-state is-" + tri.cls;
       const line = r.state === "ready" || r.state === "syncing" ? "" : [why && why !== tri.label ? why : "", detail].filter(Boolean).join("：");
-      guide.setText(line || (r.state === "checking" ? "加载中，请稍候" : ""));
+      guide.setText(loginFirst ? "请先登录。登录后如仍需验证，再按提示处理。" : line || (r.state === "checking" ? "加载中，请稍候" : ""));
       guide.toggleClass("lb-loading", r.state === "checking" || r.state === "busy");
-      const vrt = verifyResultText(r);
+      const vrt = loginFirst ? "" : verifyResultText(r);
       restrLine.setText([...restrictions, vrt && `${vrt}。${VERIFY_AGAIN_TIP}`].filter(Boolean).join("；"));
       if (running) bar.addClass("is-running");
       else bar.removeClass("is-running");
@@ -20466,7 +20735,7 @@ var LinkBrainActions = class extends Plugin {
         }));
       }
       const globalHeld = restrictionsOf(current).some((x) => x.scope === "global" && VERIFY_CODES.includes(String(x.code || "")));
-      if (globalHeld && typeof this.restoreHold === "function") {
+      if (globalHeld && authStateOf(current) !== "logged_out" && typeof this.restoreHold === "function") {
         menu.addItem((i) => i.setTitle("我确认账号没事，解除全局暂停…").setIcon("shield-check").onClick(async () => {
           try {
             const r = await this.restoreHold("global");
@@ -21143,7 +21412,7 @@ var LinkBrainActions = class extends Plugin {
   // 兜底 = 2 × timeoutSec + 60 秒。旧版写死 150 秒、比后端还短，会抢在后端前面把正常回答判超时（第 3 批验收④）。
   answerBackstopMs() {
     if (this.answerTimeoutMs) return this.answerTimeoutMs;
-    const sec = Number(this.settings?.textAI?.timeoutSec) || 180;
+    const sec = Number(this.settings?.textOptions?.ask?.timeoutSec) || 180;
     return (2 * sec + 60) * 1e3;
   }
   // onPhase：后端真实阶段（检索收藏 / 挑选材料 / 生成回答），页面只显示这些，不轮播假文案（§1.6）。
@@ -21367,6 +21636,7 @@ var LinkBrainActions = class extends Plugin {
   // 插件级排队（wikiChain）：几个 Wiki 页 / 换页前的旧闭包同时保存也一条一条写，不交叉。
   // 成功返回后端 JSON；失败抛 Error（message = 后端那句给人看的话，code = CONFLICT / BAD_ARGS / … ），页面照 CONVENTIONS §1.5 提示。
   wikiCall(op, { args = [], input = null, timeoutMs = 6e4 } = {}) {
+    if (!this.featureOn("personalWiki")) return Promise.reject(new Error("个人 Wiki 已关闭"));
     const run = async () => {
       const r = await this.runPy(["-m", "link_brain", "pwiki", op, ...args.map(String)], {
         input: input == null ? null : JSON.stringify(input),
@@ -21444,13 +21714,17 @@ var LinkBrainActions = class extends Plugin {
   // 1116：快捷键「Wiki：打开今天的日记」——先留一张单子再开 Wiki 页；页面第一次画完 / 旧页挂回 / 收到事件时取走单子，
   // 有今天的日记就打开落光标，没有就建（同左栏「日记」按钮）。单子 30 秒过期，页面没开出来也不会过后突然跳。
   async openTodayDiary() {
+    if (!this.featureOn("personalWiki")) return;
     this.pendingWikiDiary = Date.now();
     await this.openLibraryPage("wiki");
     this.app.workspace.trigger?.("link-brain:wiki-diary");
   }
   // leaf（可选，10-04 ⑩）：在指定窗格里打开（笔记正文的「← 目录」= 它自己那一格）；没给 = 当前窗格
   async openLibraryPage(role, leaf = null, made = false) {
-    const prefix = this.lbRoot ? this.lbRoot + "/" : "";
+    if (role === "wiki" && !this.featureOn("personalWiki")) {
+      this.notify("个人 Wiki 已关闭", { kind: "info" });
+      return;
+    }
     for (const file of this.app.vault.getMarkdownFiles()) {
       if (file.parent.path !== (this.lbRoot || "/") && file.parent.path !== this.lbRoot) continue;
       const cached = this.app.metadataCache.getFileCache(file)?.frontmatter?.["lb-page"];
@@ -22684,35 +22958,10 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
     if (typeof super.hide === "function") super.hide();
   }
   // —— 小积木 ——
-  // 「ⓘ」：只讲规则是什么（后果写在按钮字或确认框里）。1027 设置页：说明一律在这里，不占行
-  // 1101 作者「按问号没反应」：1031 悬停气泡全局去掉（no-tooltip.js）后 ⓘ 就只剩悬停，什么也不出——改成点一下（或回车 / 空格）
-  //   在这一行名字下面展开一行说明，再点收起；读屏照样念 aria-label
+  // Keep accessible descriptions without Obsidian's hover bubbles.
   help(row, text) {
-    const host = row && (row.nameEl || row.settingEl);
-    if (!host || !text || typeof host.createSpan !== "function") return null;
-    const q = host.createSpan({ cls: "lb-help", text: "ⓘ" });
-    q.setAttribute?.("tabindex", "0");
-    q.setAttribute?.("role", "button");
-    q.setAttribute?.("aria-label", text);
-    q.setAttribute?.("aria-expanded", "false");
-    const under = row && row.infoEl || host.parentElement || host;
-    let box = null;
-    const flip = (ev) => {
-      ev?.preventDefault?.();
-      ev?.stopPropagation?.();
-      if (!box) {
-        box = under.createDiv({ cls: "lb-help-text", text });
-        box.hidden = true;
-      }
-      box.hidden = !box.hidden;
-      q.toggleClass?.("is-open", !box.hidden);
-      q.setAttribute?.("aria-expanded", String(!box.hidden));
-    };
-    q.addEventListener?.("click", flip);
-    q.addEventListener?.("keydown", (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") flip(ev);
-    });
-    return q;
+    const host = row?.nameEl || row?.settingEl;
+    if (text) host?.setAttribute?.("aria-description", text);
   }
   // 开关改了立刻存；存失败把内存和开关都拨回原值并提示一句（Obsidian 1.14 的 ToggleComponent.setValue 会再触发 onChange，拨回时挡一下）
   // snap / restore（可选）：拨回时要还原的不只是开没开（比如方式从 off / media 改成 http 的那种），默认就是 get / set
@@ -22762,7 +23011,7 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
     });
     return el;
   }
-  // 问收藏页能换的模型（④「更多 → 接口与密钥 → 问答模型」）：勾上的才出现在问收藏页的下拉里；「改」就地展开那几格（不弹窗），改了就存
+  // 问收藏页能换的模型（④「更多 → 接口与密钥 → 问答模型」）：勾上的才出现在模型菜单中；「改」就地展开那几格（不弹窗），改了就存
   renderChatModels(c) {
     const s = this.plugin.settings;
     const list = c.createDiv({ cls: "lb-model-list", attr: { "data-section": "models-list" } });
@@ -22781,27 +23030,15 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
     const draw = (openIndex = -1) => {
       list.empty();
       (s.models || []).forEach((m, i) => {
-        const state = modelState(s, m.name);
-        const row = new Setting(list).setName(m.name || "没起名").setDesc(m.mode === "cli" ? "本机命令行：" + (m.command || (m.preset ? "内置 " + m.preset : "")) : `接口：${state.host || "和「问答模型」那一项填的一样"} · ${state.model || "没填模型名"}${state.fallback ? " · 没填 key，先用问答那一项的" : ""}`);
+        const row = new Setting(list).setName(m.name || "没起名").setDesc(m.mode === "cli" ? "CLI · " + (m.hidden ? "未列入菜单" : m.preset || (m.command ? "自定义命令" : "待配置")) : "API · " + [endpointHost(m.endpoint || ""), m.model].filter(Boolean).join(" · ") || "待配置");
         row.settingEl.addClass("lb-model-row");
         const check = row.settingEl.createEl("input", { cls: "lb-model-check", prepend: true, attr: { type: "checkbox", "aria-label": `「${m.name}」出现在问收藏页的下拉里` } });
         check.checked = !m.hidden;
         check.onchange = async () => {
           const prev = !!m.hidden;
-          const shown = (s.models || []).filter((x) => !x.hidden).length;
-          if (!check.checked && !prev && shown <= 1) {
-            check.checked = true;
-            this.plugin.notify("至少留一个模型在下拉里");
-            return;
-          }
-          if (check.checked) delete m.hidden;
-          else m.hidden = true;
-          const prevActive = s.activeModel;
-          if (m.hidden && s.activeModel === m.name) s.activeModel = (s.models.find((x) => !x.hidden) || {}).name || "";
+          m.hidden = !check.checked;
           if (!await saveOr(() => {
-            if (prev) m.hidden = true;
-            else delete m.hidden;
-            s.activeModel = prevActive;
+            m.hidden = prev;
             check.checked = !prev;
           })) return;
           row.settingEl.classList.toggle("is-unchecked", !!m.hidden);
@@ -22812,9 +23049,20 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
           b.buttonEl?.addClass?.("lb-link");
         });
         row.addExtraButton((b) => b.setIcon("trash").setTooltip("删掉（能撤销）").onClick(async () => {
-          const snapshot = JSON.parse(JSON.stringify({ models: s.models, activeModel: s.activeModel }));
+          const impact = Object.entries(modelRoutes.textFeatures).filter(([k]) => s.modelRoutes[k].order.includes(m.id));
+          const affected = impact.map(([k, label]) => label + (s.modelRoutes[k].order[0] === m.id ? "（首选，删除后关闭）" : "（备用）"));
+          if (impact.length && !await this.plugin.confirm({ title: "删除「" + m.name + "」？", body: affected.join("、") + "。不会自动替换首选。", ok: "删除", danger: true })) return;
+          const snapshot = JSON.parse(JSON.stringify({ models: s.models, modelRoutes: s.modelRoutes }));
           s.models.splice(i, 1);
-          if (s.activeModel === m.name) s.activeModel = (s.models.find((x) => !x.hidden) || s.models[0] || {}).name || "";
+          for (const route of Object.values(s.modelRoutes)) {
+            if (!route.order?.includes(m.id)) continue;
+            if (route.order[0] === m.id) {
+              route.enabled = false;
+              if (route.order.length === 1) route.order = [];
+              else route.order[0] = null;
+            } else route.order = route.order.filter((id) => id !== m.id);
+            if (!route.order.some(Boolean)) route.order = [];
+          }
           if (!await saveOr(() => Object.assign(s, snapshot))) {
             draw(openIndex);
             return;
@@ -22833,10 +23081,10 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
         s.models = s.models || [];
         let k = s.models.length + 1, name = "新模型";
         while (s.models.some((x) => x.name === name)) name = "新模型 " + k++;
-        s.models.push({ name, mode: "http", endpoint: "", model: "", apiKey: "" });
+        s.models.push({ id: modelRoutes.newId(), name, mode: "http", endpoint: "", model: "", apiKey: "" });
         if (!await saveOr(() => s.models.pop())) return;
         draw(s.models.length - 1);
-      }, "在问收藏页的下拉里加一个能选的模型（就地填，改了就存）");
+      }, "接入 API 或 CLI，保存后可供各功能选择");
     };
     draw();
     return list;
@@ -22871,18 +23119,15 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
           this.plugin.notify(`已经有叫「${v}」的了`, { kind: "error" });
           return;
         }
-        const wasActive = s.activeModel === old;
         await put(() => {
           m.name = v;
-          if (wasActive) s.activeModel = v;
         }, () => {
           m.name = old;
-          if (wasActive) s.activeModel = old;
         });
         redraw();
       });
     });
-    new Setting(box).setName("用什么").addDropdown((d) => d.addOption("inherit", "和「问答模型」那一项填的一样").addOption("http", "另一个接口").addOption("cli", "本机命令行（Codex / Claude Code）").setValue(m.mode || "http").onChange(async (v) => {
+    new Setting(box).setName("用什么").addDropdown((d) => d.addOption("http", "API").addOption("cli", "CLI").setValue(m.mode).onChange(async (v) => {
       const prev = m.mode;
       await put(() => {
         m.mode = v;
@@ -22891,29 +23136,37 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
       });
       redraw();
     }));
+    if (m.mode === "cli") {
+      box.redraw = redraw;
+      this.cliPicker(box, m);
+    }
     const field = (name, key, placeholder, password = false, help = "") => {
       const r = new Setting(box).setName(name).addText((t) => {
         if (password) t.inputEl.type = "password";
         t.setPlaceholder(placeholder).setValue(m[key] || "");
         t.inputEl.addEventListener("change", async () => {
-          const v = t.inputEl.value.trim(), prev = m[key];
-          await put(() => {
-            m[key] = v;
-          }, () => {
-            m[key] = prev;
-            t.setValue(prev || "");
+          const v = t.inputEl.value.trim(), prev = { ...m };
+          await put(() => modelRoutes.changeCredential(m, key, v), () => {
+            for (const k of Object.keys(m)) delete m[k];
+            Object.assign(m, prev);
+            t.setValue(prev[key] || "");
           });
+          if (key === "endpoint") redraw();
         });
       });
       if (help) this.help(r, help);
       return r;
     };
-    if (m.mode === "cli") field("命令", "command", m.preset ? "空着用内置的「" + m.preset + "」" : "codex exec --skip-git-repo-check -s read-only -", false, "问题从标准输入送进去、回答从标准输出读回来。例：codex exec --skip-git-repo-check -s read-only -  /  claude -p  /  opencode run");
-    else if (m.mode === "http") {
+    if (m.mode === "http" || m.mode === "media") {
       field("接口地址", "endpoint", "https://api.example.com/v1/chat/completions");
       field("模型名", "model", "deepseek-chat");
       field("API key", "apiKey", "sk-…", true, m.keyFile ? "现在从别处的文件读；这里填了就用这里的。" : "只存在这台电脑的插件设置里。");
     }
+    this.addTestButton(
+      box,
+      m.mode === "cli" ? "测试这个 CLI · 使用订阅" : "测试这个 API · 按用量计费",
+      ["-m", "link_brain", "selftest", "model", "--entry-id", m.id]
+    );
     return box;
   }
   renderPrompts(c) {
@@ -23067,7 +23320,7 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
     for (const line of [
       "必需：Windows 10/11（macOS 能用，但没有 CapsLock 说话）· Python 3.11+（插件会自己装）· Obsidian · ffmpeg（视频）。",
       "内存：建议 8 GB 以上；同步收藏时会开一个后台浏览器（约 300–500 MB）。不装本地大模型，不要独立显卡。",
-      "问收藏：文本模型（现在是 " + (s.activeModel || "默认") + "）+ 向量模型（建索引一次，之后每问一次很便宜）。",
+      "问收藏：文本模型（现在是 " + (s.modelRoutes?.ask?.enabled ? modelRoutes.selected(s, "ask")?.name || "未选择" : "已关闭") + "）+ 向量模型（建索引一次，之后每问一次很便宜）。",
       "图片里的字：本地 OCR（CPU，免费）+ 识图模型（" + (s.visionAI.mode === "off" || !s.visionAI.model ? "没配" : s.visionAI.model) + "）；流程图 / 大表格再用 " + (s.visionAI.refineModel || "同一个模型") + " 精细识别（只看挑出来的少数）。",
       "附件：PDF / Word 转 Markdown 在本机完成（扫描件走本地 OCR），不花钱、不要密钥。",
       "视频：语音转文字默认本机 CapsWriter（免费）；画面里的字是本地 OCR（只占 CPU）。",
@@ -23089,7 +23342,7 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
         unit: "篇",
         help: "定时的、点「立即同步」的，每次最多新收这么多篇；0 = 不限。一次收得少一点，每次同步更快结束、更不容易被小红书限制；没收完的下次接着收。另外还受「每天新收」管。"
       }
-    ).then((st) => st.controlEl.createSpan({ cls: "lb-unit", text: "篇" }));
+    ).then((st) => st.controlEl.createSpan({ cls: "lb-unit", text: "篇 · 0 不限" }));
   }
   // 补评论节奏（1015）：同一篇两次开页至少隔多久——只能比默认 45 分钟慢（再密会被小红书限制）
   fieldFillPace(c) {
@@ -23260,7 +23513,7 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
     });
     const paint = (table, err) => {
       host.empty();
-      const row = new Setting(host).setName("用哪个命令行").setDesc("本机已经登录好的；用它自己的账号，不要 key、不花钱。");
+      const row = new Setting(host).setName("用哪个命令行").setDesc("使用已登录的 CLI 账号，消耗其订阅额度。");
       if (!table) {
         row.setDesc("命令行列表没读到（" + (err && err.message || "原因不明") + "），可以在下面自己写命令。");
         return;
@@ -23327,28 +23580,12 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
       t.setPlaceholder(placeholder).setValue(get() || "").onChange(async (v) => {
         set(v.trim());
         if (cfg && cfg.mode === "media") cfg.mode = "http";
-        await this.autoSelectAI();
         await this.save();
         this.plugin.app.workspace?.trigger?.("link-brain:models-changed");
       });
     });
     if (help) this.help(row, help);
     return row;
-  }
-  async autoSelectAI() {
-    var _a;
-    const settings = this.plugin.settings;
-    for (const cap of ["textAI", "summaryAI", "visionAI"]) {
-      const cfg = settings[cap], gate = aiGate(settings, cap);
-      if (!gate.gated || !(cfg.mode === "cli" && hasCli(cfg) || cfg.mode === "http" && cfg.endpoint && (cfg.apiKey || cfg.keyFile || cfg.apiKeyEnv))) continue;
-      settings.setup.selected.push(gate.component);
-      if (gate.component === "ai_vision" && !settings.setup.selected.includes("ocr")) settings.setup.selected.push("ocr");
-      (_a = this.plugin).aiAutoNotified || (_a.aiAutoNotified = /* @__PURE__ */ new Set());
-      if (!this.plugin.aiAutoNotified.has(gate.component)) {
-        this.plugin.aiAutoNotified.add(gate.component);
-        this.plugin.notify(`已打开「${cap === "visionAI" ? "识图" : "问收藏 · 自动概要 · 打标签"}」（接口和密钥填齐了）`);
-      }
-    }
   }
   // 接口地址 · 密钥 · 模型名（问收藏 / 识图 / 概要单独的接口 / 在线语音转写共用）
   httpFields(box, cfg, { modelHint, modelDesc = "服务商文档里的模型名。", kind = "chat" }) {
@@ -23358,7 +23595,7 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
       "服务商给的网址。",
       kind === "asr" ? "https://api.example.com/v1/audio/transcriptions" : "https://api.example.com/v1/chat/completions",
       () => cfg.endpoint,
-      (v) => cfg.endpoint = v,
+      (v) => modelRoutes.changeCredential(cfg, "endpoint", v),
       false,
       { cfg, help: kind === "asr" ? "一般以 /audio/transcriptions 结尾（OpenAI 兼容格式）；只填到 /v1 也行，会自动补全。" : "一般以 /chat/completions 结尾（OpenAI 兼容格式）；只填到 /v1 也行，会自动补全。" }
     );
@@ -23377,14 +23614,14 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
         hint.setText("这个地址看着不完整，检查一下");
       }
     });
-    if (cfg.keyFile) box.createEl("p", { cls: "setting-item-description", text: "密钥现在从别处的文件读，这里不显示。" });
+    if (cfg.keyFile && !cfg.apiKey) box.createEl("p", { cls: "setting-item-description", text: "密钥现在从别处的文件读，这里不显示。" });
     this.textField(
       box,
       "密钥（API Key）",
       "只存在这台电脑的插件设置里。",
       "sk-…",
       () => cfg.apiKey,
-      (v) => cfg.apiKey = v,
+      (v) => modelRoutes.changeCredential(cfg, "apiKey", v),
       true,
       { cfg, help: "在服务商网站上新建一个，复制过来。本机跑的模型服务不要密钥，可以空着。" }
     );
@@ -23400,7 +23637,7 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
     }
   }
   addTestButton(container, label, args) {
-    const kind = args.at(-1), view = this.view();
+    const kind = args[3] === "model" ? "model:" + args.at(-1) : args.at(-1), view = this.view();
     view.tests || (view.tests = {});
     const row = new Setting(container), result = row.descEl.createDiv({ cls: "lb-test-result" });
     row.settingEl.addClass("lb-test-row");
@@ -23449,7 +23686,6 @@ module.exports.syncTaskProgressLine = syncTaskProgressLine;
 module.exports.mergeSyncStatus = mergeSyncStatus;
 module.exports.registryEntry = registryEntry;
 module.exports.syncSummaryLine = syncSummaryLine;
-module.exports.otherAISummary = otherAISummary;
 module.exports.dailyNewLimitOf = dailyNewLimitOf;
 module.exports.FEATURE_KEYS = FEATURE_KEYS;
 Object.assign(module.exports, { perRunLimitOf, fillGapOf, FILL_PACE, SETTING_TABS, SETTING_SUBTABS, TAB_ALIAS });
@@ -23474,7 +23710,7 @@ Object.assign(module.exports, {
   NIGHTLY_TASK,
   LEGACY_SYNC_TASK
 });
-Object.assign(module.exports, { effectiveTextAI, modelState, endpointHost, normalizeEndpoint, aiGate, resultMessage, scheduleShort });
+Object.assign(module.exports, { modelState, endpointHost, normalizeEndpoint, resultMessage, scheduleShort });
 module.exports.lastRiskNote = lastRiskNote;
 module.exports.syncProgressView = syncProgressView;
 module.exports.renderSyncProgress = renderSyncProgress;

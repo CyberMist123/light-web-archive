@@ -376,7 +376,7 @@ button.lb-sched-add { align-self: flex-start; font-size: 12px; }
 @media (hover: none) { .lb-player-tools { opacity: 1; pointer-events: auto; } }
 .lb-player-loop[aria-pressed="true"], .lb-player-pick[aria-expanded="true"] { background: rgb(255 255 255 / .22) !important; font-weight: 600; }
 .lb-player-end { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #fff; background: rgb(0 0 0 / .65); }
-.lb-player-fs-drawer { position: absolute; right: 16px; bottom: 112px; z-index: 11; width: min(340px, calc(100% - 32px)); max-height: min(56vh, 420px); display: flex; flex-direction: column; border-radius: var(--lb-radius); background: rgb(20 20 24 / .92); backdrop-filter: blur(12px); border: 1px solid rgb(255 255 255 / .16); color: #fff; box-shadow: 0 10px 30px rgb(0 0 0 / .5); overflow: hidden; }
+.lb-player-fs-drawer { position: absolute; right: 16px; bottom: 112px; z-index: 11; width: min(340px, calc(100% - 32px)); box-sizing: border-box; max-height: min(56vh, 420px, calc(100% - 124px)); display: flex; flex-direction: column; border-radius: var(--lb-radius); background: rgb(20 20 24 / .92); backdrop-filter: blur(12px); border: 1px solid rgb(255 255 255 / .16); color: #fff; box-shadow: 0 10px 30px rgb(0 0 0 / .5); overflow: hidden; }
 .lb-player-fs-drawer[hidden] { display: none !important; }
 .lb-player-fs-drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid rgb(255 255 255 / .12); font-size: var(--lb-fs-small); color: rgb(255 255 255 / .8); }
 .lb-player-fs-drawer-head button { background: transparent !important; border: 0 !important; box-shadow: none !important; color: rgb(255 255 255 / .8); height: 24px; padding: 0 8px; cursor: pointer; }
@@ -409,18 +409,10 @@ button.lb-sched-add { align-self: flex-start; font-size: 12px; }
    每栏最多一个主按钮（mod-cta）；次要动作是「像链接的一行字」（.lb-link）；「?」悬停讲规则（.lb-help）；读不到的块（.lb-fail）。 */
 .lb-tab-intro { margin: 2px 0 12px; color: var(--text-muted); }
 .lb-tab-pane > h4, .lb-tab-pane .lb-connect-main > h4 { margin: 20px 0 4px; font-size: var(--font-ui-small); color: var(--text-muted); }
-.lb-settings .lb-help { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; border-radius: 50%;
-  font-size: 11px; line-height: 1; color: var(--text-faint); border: 1px solid var(--background-modifier-border); cursor: help; vertical-align: 1px; }
-.lb-settings .lb-help:hover, .lb-settings .lb-help:focus-visible { color: var(--text-normal); border-color: var(--text-muted); outline: none; }
 /* 1101：首次设置「登录账号」「同步」两步借设置页 .lb-v7 的卡片 / 切换样式，但不要它的左栏锚点网格 */
 .lb-settings .lb-v7.lb-guide-v7 { display: block; padding: 0; }
 .lb-settings .lb-v7.lb-guide-v7 .lb-twin { margin-top: 0; }
 @container (max-width: 560px) { .lb-settings .lb-v7.lb-guide-v7 .lb-twin { grid-template-columns: minmax(0, 1fr); } }
-/* 1101：ⓘ 点开的那行说明（no-tooltip 之后悬停不出气泡，说明改成点开） */
-.lb-settings .lb-help { cursor: pointer; }
-.lb-settings .lb-help.is-open { color: var(--text-normal); }
-.lb-settings .lb-help-text { margin-top: 4px; font-size: var(--font-ui-smaller); line-height: 1.5; color: var(--text-muted); }
-.lb-settings .lb-help-text[hidden] { display: none; }
 .lb-settings button.lb-link { background: transparent !important; box-shadow: none !important; border: 0 !important; height: auto; padding: 2px 4px;
   color: var(--text-accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font-size: var(--font-ui-small); }
 .lb-settings button.lb-link:hover { color: var(--text-accent-hover, var(--text-accent)); }
@@ -826,8 +818,6 @@ button.lb-sched-add { align-self: flex-start; font-size: 12px; }
 .lb-settings .lb-v7 .setting-item-control input[type="number"] { width: 6em; text-align: right; }
 .lb-settings .lb-v7 .lb-unit { color: var(--lb-muted); font-size: var(--lb-fs-small); }
 .lb-settings .lb-v7 .checkbox-container.is-enabled { background-color: var(--lb-accent); }
-.lb-settings .lb-v7 .lb-help { width: auto; height: auto; border: 0; margin-left: 5px; font-size: 13px; color: var(--lb-faint); vertical-align: 0; }
-.lb-settings .lb-v7 .lb-help:hover, .lb-settings .lb-v7 .lb-help:focus-visible { color: var(--lb-ink); }
 .lb-settings .lb-v7 .setting-item.is-warn .setting-item-description { color: var(--lb-warn); }
 .lb-settings .lb-v7 .setting-item.is-disabled { opacity: .55; }
 /* 组底「＋ 更多」 */
@@ -991,6 +981,36 @@ button.lb-sched-add { align-self: flex-start; font-size: 12px; }
 
 /* 1031 作者：LWA 界面悬停不出提示气泡。no-tooltip.js 在鼠标移进 lb* 元素时给 body 挂 .lb-notip，这里藏掉 Obsidian 的黑气泡 */
 body.lb-notip .tooltip{display:none!important;}
+body:has(.lb-settings:hover) .tooltip {display:none!important;}
+.lb-settings .lb-v7 .lb-account-bars .extra-setting-button svg {width:18px;height:18px}
+.lb-settings .lb-v7 .lb-account-bars .lb-accounts {width:100%;min-width:0}
+.lb-settings .lb-v7 .lb-account-bars .lb-acct-row .setting-item-control {margin-inline-start:auto}
+.lb-settings .lb-v7 .lb-account-bars .lb-acct-row .setting-item-description:has(.lb-acct-guide:empty) {display:none}
+.lb-settings .lb-v7 .lb-account-bars {grid-template-columns:minmax(0,1fr);gap:10px}
+.lb-settings .lb-v7 .lb-account-bars .lb-twin-card {display:grid;grid-template-columns:5em minmax(0,1fr);align-items:center;gap:10px;padding:9px 16px;min-height:44px}
+.lb-settings .lb-v7 .lb-account-bars .lb-twin-head {margin:0}
+.lb-settings .lb-v7 .lb-account-bars .lb-acct-row {padding:3px 0;min-height:0;align-items:center;align-content:center}
+.lb-settings .lb-v7 .lb-account-bars .lb-acct-row > .setting-item-info,
+.lb-settings .lb-v7 .lb-account-bars .lb-acct-row > .setting-item-control {align-self:center;padding-block:0;margin-block:0}
+.lb-settings .lb-v7 .lb-account-bars .lb-acct-row .setting-item-name {display:flex;align-items:baseline;gap:.3em;flex-wrap:wrap}
+.lb-settings .lb-v7 .lb-account-bars .lb-acct-guide:empty {display:none}
+.lb-settings .lb-v7 .lb-subfold {border-top:1px solid var(--lb-line)}
+.lb-settings .lb-v7 .lb-subfold>summary,.lb-settings .lb-v7 summary.lb-lazy-head {cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;min-height:40px;padding:2px 0}
+.lb-settings .lb-v7 .lb-subfold>summary::before,.lb-settings .lb-v7 summary.lb-lazy-head::before {content:"";border:solid var(--text-muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);width:6px;height:6px;flex:none;margin-inline:2px}
+.lb-settings .lb-v7 .lb-subfold[open]>summary::before,.lb-settings .lb-v7 .lb-lazy[open]>.lb-lazy-head::before {transform:rotate(45deg)}
+.lb-settings .lb-v7 details.lb-lazy {padding-block:1px}
+.lb-settings .lb-v7 details.lb-lazy[open] {padding-bottom:12px}
+.lb-settings .lb-v7 .lb-lazy-head .lb-lazy-title {margin:0 auto 0 0}
+.lb-settings .lb-v7 .lb-lazy .lb-bili-folder-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr));gap:9px 16px}
+.lb-settings .lb-v7 .lb-bili-folder span {overflow-wrap:anywhere}
+.lb-settings .lb-v7 .lb-bili-folder input {flex:none}
+.lb-settings .lb-v7 .lb-route-order select {width:clamp(128px, 30vw, 182px);max-width:100%}
+.lb-settings .lb-v7 .lb-remote-adv .lb-subfold>div {padding:0 0 10px 18px}
+.lb-settings .lb-v7 .lb-remote-adv .lb-subfold p {overflow-wrap:anywhere}
+@container (max-width: 440px) {
+  .lb-settings .lb-v7 .lb-account-bars .lb-twin-card {grid-template-columns:1fr;gap:2px}
+}
+
 /* 1031 作者「没有让我选哪些下载」：设置页②「挑选要同步的…」入口 + 挑选弹窗（收藏夹开关、超长视频逐条勾）。弹窗大一点，中间可滚，底部按钮常在 */
 .lb-settings .lb-v7 .lb-bili-pick-entry { margin: var(--lb-space-3) 0 var(--lb-space-2); }
 .lb-settings .lb-v7 .lb-bili-pick-entry .lb-bili-pick-btn { height: auto; min-height: var(--lb-ctl-h); padding: 6px var(--lb-space-5); }
@@ -1055,3 +1075,11 @@ body.lb-notip .tooltip{display:none!important;}
 .lb-agent-view .lb-agent-badge { font-size: var(--font-ui-smaller); color: var(--lb-faint); white-space: nowrap; }
 .lb-agent-view .lb-agent-path { font-size: var(--font-ui-smaller); color: var(--text-faint); overflow-wrap: anywhere; }
 .lb-agent-view .lb-agent-empty { padding: 14px 16px; border: 1px solid var(--lb-warn-border); border-radius: var(--radius-s); background: var(--lb-warn-bg); color: var(--text-normal); }
+
+.lb-settings .lb-route-order { padding-inline-start: 30px; }
+.lb-settings .lb-route-order select, .lb-settings .lb-feat button.lb-link[aria-expanded] {
+  max-width: min(38vw, 230px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

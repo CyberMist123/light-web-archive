@@ -33,6 +33,7 @@ module.exports = function (obsidian, plugin) {
   const pages = plugin.settingsPages();
   const home = () => (plugin.homeUI ? plugin.homeUI() : null);
   const safe = (tab, c, what, fn) => (tab.safe ? tab.safe(c, what, fn) : fn());
+  const {textFeatures, newId, changeCredential, sameCredential } = require('./model-routes.js');
   const S = () => plugin.settings;
   const openUrl = url => {
     if (!/^https:\/\//.test(url || '')) return;
@@ -44,7 +45,7 @@ module.exports = function (obsidian, plugin) {
   const GROUPS = [['g-account', '01', '账号登录'], ['g-sync', '02', '收藏与同步'], ['g-catalog', '03', '目录与批注'],
     ['g-advanced', '04', '高级功能'], ['g-connect', '05', 'CLI 与外接 MCP'], ['g-repair', '06', '修复']];
   const PROV = { google: 'Gemini', deepseek: 'DeepSeek', aliyun: '通义千问', openai: 'OpenAI' };
-  const CAP_NAME = { textAI: '问答', summaryAI: '概要', visionAI: '识图', 'visionAI.refine': '精细识图', embedAI: '按意思搜', asrAI: '语音转文字' };
+  const CAP_NAME = { classify:'自动归类', textAI: '问答', summaryAI: '概要', visionAI: '识图', 'visionAI.refine': '精细识图', embedAI: '按意思搜', asrAI: '语音转文字' };
 
   // —— 图标：一套线条图标（24 格、1.5 粗、圆头），和名字成对出现；屏幕阅读器读名字 ——
   const ICONS = {
@@ -67,7 +68,7 @@ module.exports = function (obsidian, plugin) {
   }
 
   // —— 小积木 ——
-  // 一行：名字（可带图标）+ ⓘ 悬停说明 + 右边控件；说明不占行（作者：每行「名称 + 控件」，规则在 ⓘ 里）
+  // 说明仅供辅助阅读。
   function row(parent, tab, name, help = '', { icon = '', cls = '', section = '' } = {}) {
     const r = new Setting(parent).setName(name);
     if (icon) { const ic = iconEl(r.nameEl, icon); if (ic && r.nameEl.firstChild !== ic) r.nameEl.insertBefore(ic, r.nameEl.firstChild); r.settingEl.addClass('lb-feat'); }
@@ -188,44 +189,26 @@ module.exports = function (obsidian, plugin) {
       if (!PROV[id]) continue;
       const quota = String(k.code || '').endsWith('QUOTA_EXCEEDED');
       const caps = Array.isArray(k.caps) ? k.caps : [];
-      out.push({ id, name: PROV[id], quota, caps, entry: k.entry, text: `${PROV[id]} ${quota ? '额度用完或余额不足' : 'key 用不了'}` + (caps.length ? `（${[...new Set(caps.map(c => CAP_NAME[c] || c))].join('、')}）` : '') });
+      out.push({ id, name: PROV[id], quota, caps, entry: k.entry, entryIds:k.entry_ids || [], text: `${PROV[id]} ${quota ? '额度用完或余额不足' : 'key 用不了'}` + (caps.length ? `（${[...new Set(caps.map(c => CAP_NAME[c] || c))].join('、')}）` : '') });
     }
     return out;
   }
   // ———————————————————— 粘一把 key ————————————————————
-  // 唯一的 key 入口（④「更多 → 接口与密钥」，首次设置第 3 步也是它）：粘进来 → 后端认出是哪家（`keys detect`，key 走标准输入）→
-  //   这家的 key 正好用不了（usage.keys 点了名）→ 换掉：在用这家的那几格（主用 / 备用 / 精细识图那一层）填上新 key（apiKey 排最前，原来的
-  //   密钥文件 / 环境变量引用一个不删）；否则 → 只往空着的格子里填（已经填好的地址、别的密钥引用一个不动）。
+  // 后端识别提供商。换 Key 只改报错的接入，同时移除该接入旧凭据的引用。
   const blank = v => !String(v || '').trim();
   const hasKeyRef = cfg => !!(cfg && (cfg.apiKey || cfg.keyFile || cfg.apiKeyEnv || cfg.keyPool));
-  // 1223：问收藏下拉里单独配的接口条目（如「DeepSeek」）也认这家的地址。以前粘 key 只看四个主格子：主格子是命令行时整把 key 被丢掉，
-  //   下拉那条照旧借密钥文件里过期的那把，一问就 401。onlyEmpty=只填自己没 key 的（新增）；false=这家正坏着，连自带的一起换
   const trimUrl = v => String(v || '').trim().replace(/\/+$/, '');
-  function fillModels(endpoints, key) {
-    const want = new Set((endpoints || []).map(trimUrl).filter(Boolean)), names = [];
-    for (const m of S().models || []) {
-      if (!m || m.mode !== 'http' || !want.has(trimUrl(m.endpoint)) || hasKeyRef(m)) continue;
-      m.apiKey = key; names.push(`问收藏下拉「${m.name}」`);
+  const accountSnapshot = s => JSON.parse(JSON.stringify({
+    visionAI:s.visionAI, embedAI:s.embedAI, asrAI:s.asrAI, models:s.models, modelRoutes:s.modelRoutes
+  }));
+  function restoreAccounts(s, snapshot) {
+    for (const key of ['visionAI','embedAI','asrAI','models','modelRoutes']) {
+      if (key in snapshot) s[key] = snapshot[key]; else delete s[key];
     }
-    return names;
   }
   async function detectKey(key) {
     const r = await plugin.runPy(['-m', 'link_brain', 'keys', 'detect'], { input: key + '\n', label: '认 key', timeoutMs: 40000, okCodes: [0, 1], fallback: '没认出来' });
     return r && r.json;
-  }
-  // 1103 作者：「填好 key 或接好命令行，AI 就该直接能用，不要再去设置里选一遍提供方」——唯一的收口：
-  //   ① 打开「问收藏」这一项（setup.selected 的 ai_text，后端各步按它放行）；② 问答下拉停在用不了的模型上
-  //   （列表里没有它 / 它是单独配的接口却没 key）→ 换回「跟着文本 AI 那一格走」的那个（就是刚填好的那一格）
-  async function useAiNow() {
-    const s = S();
-    const list = (s.models || []).filter(m => m && m.name && !m.hidden);
-    const cur = list.find(m => m.name === s.activeModel);
-    const usable = m => !!m && (m.mode === 'inherit' || (m.mode === 'cli' && !!(m.command || m.preset)) || (m.mode === 'http' && !!m.endpoint && hasKeyRef(m)));
-    const inherit = list.find(m => m.mode === 'inherit');
-    if (!usable(cur) && inherit) { s.activeModel = inherit.name; await plugin.saveSettings(); }
-    const h = home();
-    if (h && gated('ai_text')) { materialize(); await h.setFeature('ai_text', true); }
-    plugin.app.workspace?.trigger?.('link-brain:models-changed');
   }
   async function addKey(raw, { detected = null } = {}) {
     const key = String(raw || '').trim();
@@ -233,17 +216,44 @@ module.exports = function (obsidian, plugin) {
     const j = detected || await detectKey(key);
     if (!j || !j.ok) { plugin.notify((j && j.message) || '没认出来', { kind: 'error' }); return null; }
     const s = S();
-    const before = JSON.parse(JSON.stringify(Object.fromEntries([...Object.keys(j.fills || {}), 'models'].map(k => [k, s[k]]))));
+    const before = accountSnapshot(s);
     const filled = [];
-    const NAMES = { textAI: '问收藏', summaryAI: '概要', visionAI: '识图', embedAI: '按意思搜' };
+    const NAMES = { visionAI:'识图', embedAI:'按意思搜' };
+    const text = j.fills?.textAI || j.fills?.summaryAI;
+    if (text?.endpoint) {
+      const same = s.models.filter(m => m.mode === 'http' && trimUrl(m.endpoint) === trimUrl(text.endpoint));
+      const empty = same.filter(m => !hasKeyRef(m));
+      let target = same.find(m => m.apiKey === key);
+      if (!target && empty.length === 1) {
+        target = empty[0];
+        target.model ||= text.model;
+        changeCredential(target, 'apiKey', key);
+        filled.push(target.name);
+      }
+      if (!target) {
+        if (same.length && !await plugin.confirm({title:'添加另一个账号？',
+          body:`已有 ${same.length} 个同地址接入，保留原接入并新增一个。`, ok:'新增账号'})) return null;
+        let name = j.name || text.model;
+        for (let i = 2; s.models.some(m => m.name === name); i++) name = (j.name || text.model) + ' ' + i;
+        target = {...text, mode:'http', name, id:newId(), apiKey:key};
+        s.models.push(target);
+        filled.push(name);
+      }
+      if (!s.modelRoutes.ask.order.some(Boolean)) {
+        s.modelRoutes.ask.order = [target.id];
+        filled.push('问收藏首选');
+      }
+    }
     for (const [cap, sugg] of Object.entries(j.fills || {})) {
+      if (cap === 'textAI' || cap === 'summaryAI') continue;
       const cfg = s[cap] || (s[cap] = {});
       // 1103：这一格已经接好了本机命令行（不要 key）：本来就能用，不拿 key 盖掉它
       if (cfg.mode === 'cli' && (cfg.command || cfg.preset)) continue;
       const sameEndpoint = String(cfg.endpoint || '').replace(/\/+$/, '') === sugg.endpoint;
       // 1103 作者：「填好 key，AI 就该直接能用」——填着别家地址、却一把 key 都没有的格子本来就用不了，也换成这家（不只填空格子）
       const dead = !hasKeyRef(cfg) && !blank(cfg.endpoint) && !sameEndpoint && cap !== 'embedAI';
-      if (blank(cfg.endpoint) || dead || (cap === 'embedAI' && !hasKeyRef(cfg) && sameEndpoint)) {
+      if (cfg.mode === 'off' || hasKeyRef(cfg)) continue;
+      if (blank(cfg.endpoint) || dead || (cap === 'embedAI' && sameEndpoint)) {
         // 空着（或用不了）的一格：填地址、模型（空着或换了家才填）和这把 key；已经填好的密钥引用一个不动
         Object.assign(cfg, { mode: 'http', endpoint: sugg.endpoint }, blank(cfg.model) || dead ? { model: sugg.model } : {}, hasKeyRef(cfg) ? {} : { apiKey: key });
         filled.push(NAMES[cap] || cap);
@@ -252,15 +262,11 @@ module.exports = function (obsidian, plugin) {
         cfg.apiKey = key; if (!['http', 'inherit'].includes(cfg.mode)) cfg.mode = 'http'; filled.push(NAMES[cap] || cap);
       }
     }
-    filled.push(...fillModels(Object.values(j.fills || {}).map(f => f && f.endpoint), key));
     if (!filled.length) { plugin.notify(`认出是 ${j.name}：对应的几项都已经配好了，没改`, { ms: 8000 }); return j; }
     try {
       await plugin.saveSettings();
-      const h = home();
-      if (h && s.textAI && !blank(s.textAI.endpoint)) await useAiNow().catch(() => {});
-      if (h && s.visionAI && !blank(s.visionAI.endpoint) && filled.includes('识图')) await h.setFeature('ai_vision', true).catch(() => {});
     } catch (e) {
-      for (const k of Object.keys(before)) { if (before[k] === undefined) delete s[k]; else s[k] = before[k]; }
+      restoreAccounts(s, before);
       plugin.notify('没保存上，原来的设置没动：' + errText(e), { kind: 'error' });
       return null;
     }
@@ -268,54 +274,66 @@ module.exports = function (obsidian, plugin) {
     plugin.notify(`认出是 ${j.name}：已用在 ${filled.join('、')}（已经配好的没动）`, { kind: 'ok', ms: 8000 });
     return j;
   }
-  // 哪几格在用这家：后端 `keys detect` 给的 slots（「summaryAI.fallback」「visionAI.refine」…，pricing.provider_of 一处认哪家，前端不猜）；
-  // 只换撞上问题的那几项（caps，来自 usage.keys）；概要「跟随问答」撞上了 = 问答那一格
+  // Match saved account IDs, never infer an account from the route position.
   function slotsFor(slots, caps) {
-    const s = S();
-    const roots = new Set((caps || []).map(c => String(c).split('.')[0]));
-    if (roots.has('summaryAI') && s.summaryAI && (!s.summaryAI.mode || s.summaryAI.mode === 'inherit')) roots.add('textAI');
-    const pick = (slots || []).filter(p => !roots.size || roots.has(String(p).split('.')[0]));
-    const out = [];
-    for (const p of pick) {
-      const [root, sub] = String(p).split('.');
-      const cfg = s[root] && typeof s[root] === 'object' ? (sub ? s[root][sub] : s[root]) : null;
-      if (cfg && typeof cfg === 'object' && !out.includes(cfg)) out.push(cfg);
+    const s = S(), affected = new Set(caps || []);
+    const out = new Set();
+    for (const path of slots || []) {
+      if (path.startsWith('models.')) {
+        const hit = s.models.find(m => m.id === path.slice(7));
+        if (hit) out.add(hit);
+        continue;
+      }
+      const [root, sub] = path.split('.');
+      if (!['visionAI','embedAI','asrAI'].includes(root) || (affected.size && !affected.has(path))) continue;
+      const cfg = sub ? s[root]?.[sub] : s[root];
+      if (cfg) out.add(cfg);
     }
-    return out;
+    return [...out];
   }
-  // 1027 修：以前状态卡上「换一个 key」只往空格子里填——key 坏了的那一格已经有密钥引用，换不掉。现在换的是在用这家、撞上问题的那几格。
-  async function replaceKey(provider, raw, caps, slots, endpoints = [], entry = null) {
+  async function replaceKey(provider, raw, caps, slots, endpoints = [], entry = null, entryIds = []) {
     const key = String(raw || '').trim();
     if (!key) { plugin.notify('先粘贴一把 key'); return null; }
     const s = S();
     if (!Array.isArray(slots)) { plugin.notify('后台程序是旧版，认不出哪几格在用这家：先更新后台程序，或在下面选那一项自己填 key', { kind: 'warn', ms: 10000 }); return null; }
-    const targets = entry
-      ? (s.models || []).filter(m => m.name === entry && m.mode === 'http' && endpoints.some(e => trimUrl(e) === trimUrl(m.endpoint)))
-      : slotsFor(slots, caps);
-    if (entry && targets.length !== 1) {
-      plugin.notify('报错的模型已变更，请在问收藏里重新测试后再替换。', { kind: 'warn' });
-      return null;
-    }
-    if (!targets.length) { plugin.notify(`认出是 ${PROV[provider] || provider}，但没找到哪一项在用它的接口：在下面选那一项，自己填 key`, { kind: 'warn', ms: 10000 }); return null; }
-    const snap = JSON.parse(JSON.stringify({ textAI: s.textAI, summaryAI: s.summaryAI, visionAI: s.visionAI, embedAI: s.embedAI, asrAI: s.asrAI, models: s.models }));
-    for (const slot of targets) slot.apiKey = key;   // apiKey 排在 keyPool / keyFile / 环境变量前面（providers.resolve_key）：不删原来的引用也能换掉
-    const inList = entry ? [`问收藏下拉「${entry}」`] : [];
-    // 旧版故障记录没有条目名。只在命令行主格下能唯一确定下拉目标时兼容替换。
-    if (!entry && caps?.includes('textAI') && s.textAI?.mode === 'cli') {
-      const matches = (s.models || []).filter(m => m.mode === 'http' && endpoints.some(e => trimUrl(e) === trimUrl(m.endpoint)));
-      if (matches.length === 1) {
-        matches[0].apiKey = key;
-        inList.push(`问收藏下拉「${matches[0].name}」`);
+    const matches = slot => slot.mode !== 'cli' && endpoints.some(e => {
+      if (!e || !slot.endpoint) return false;
+      try { return new URL(e).origin === new URL(slot.endpoint).origin; } catch { return false; }
+    });
+    const accounts = s.models.filter(matches);
+    let targets;
+    if (entryIds.length || entry) {
+      targets = accounts.filter(m => entryIds.length ? entryIds.includes(m.id) : m.name === entry);
+      if (targets.length !== 1 || entryIds.length > 1) {
+        plugin.notify('请在「管理模型」中选定需要换 Key 的账号。', {kind:'warn'});
+        return null;
       }
+    } else {
+      targets = slotsFor(slots, caps).filter(m => !m.id && matches(m));
+      const textCaps = {textAI:'ask',summaryAI:'summary',classify:'classify'};
+      const ids = new Set((caps || []).flatMap(k => s.modelRoutes[textCaps[k]]?.order || []));
+      const candidates = accounts.filter(m => ids.has(m.id));
+      if (candidates.length > 1) {
+        plugin.notify('这家有多个账号，请在「管理模型」里选择要换 Key 的模型。', {kind:'warn'});
+        return null;
+      }
+      targets.push(...candidates);
     }
+    // Expand from the exact failing slots in either direction, never by provider alone.
+    const shared = slotsFor(slots, []).filter(m => matches(m) &&
+      targets.some(t => sameCredential(t, m)));
+    targets = [...new Set([...targets, ...shared])];
+    if (!targets.length) { plugin.notify(`认出是 ${PROV[provider] || provider}，但没找到哪一项在用它的接口：在下面选那一项，自己填 key`, { kind: 'warn', ms: 10000 }); return null; }
+    const snap = accountSnapshot(s);
+    for (const slot of targets) changeCredential(slot, 'apiKey', key);
+    const inList = targets.filter(m => m.name).map(m => `「${m.name}」`);
     try { await plugin.saveSettings(); }
-    catch (e) { for (const [k, v] of Object.entries(snap)) { if (v === undefined) delete s[k]; else s[k] = v; } plugin.notify('没保存上，原来的 key 没动：' + errText(e), { kind: 'error' }); return null; }
+    catch (e) { restoreAccounts(s,snap); plugin.notify('没保存上，原来的 key 没动：' + errText(e), { kind: 'error' }); return null; }
     delete cache.usage;
     const used = entry ? [] : [...new Set((caps || []).map(c => CAP_NAME[c] || c))];
     const where = [...used, ...inList];
-    const pooled = targets.some(slot => slot.keyPool);
-    const detail = pooled ? '仍设置了密钥池，概要或识图可能继续使用池中的密钥' : '原来的 key 文件和环境变量已保留';
-    plugin.notify(`已换上新的 ${PROV[provider] || provider} key${where.length ? '：用在 ' + where.join('、') : ''}（${detail}）`, { kind: pooled ? 'warn' : 'ok', ms: 10000 });
+    const detail = '已更新对应接入';
+    plugin.notify(`已换上新的 ${PROV[provider] || provider} key${where.length ? '：用在 ' + where.join('、') : ''}（${detail}）`, { kind: 'ok', ms: 10000 });
     return { provider, slots: targets.length };
   }
   async function pasteKey(raw) {
@@ -326,12 +344,12 @@ module.exports = function (obsidian, plugin) {
     let usage = null;
     try { usage = await loadUsage(true); } catch {}
     const bad = keyTrouble(usage).find(k => k.id === j.provider);
-    if (bad) return replaceKey(j.provider, key, bad.caps, j.slots, Object.values(j.fills || {}).map(f => f && f.endpoint), bad.entry);
+    if (bad) return replaceKey(j.provider, key, bad.caps, j.slots, Object.values(j.fills || {}).map(f => f && f.endpoint), bad.entry, bad.entryIds);
     return addKey(key, { detected: j });
   }
   function keyBox(parent, tab, { onDone = null } = {}) {
     const wrap = parent.createDiv({ cls: 'lb-key-paste-row', attr: { 'data-section': 'ai-key-paste' } });
-    const r = row(wrap, tab, '粘一把 key', '从 AI 服务商网站复制一串 key 粘进来，自动认出是哪家、填进要用它的几项（这家原来的 key 坏了就换掉）。只存在这台电脑上。');
+    const r = row(wrap, tab, '粘一把 key', '自动识别服务商，密钥保存在本机。');
     let input = null, btn = null;
     r.addText(t => { input = t.inputEl; t.inputEl.type = 'password'; t.inputEl.addClass?.('lb-key-paste'); t.setPlaceholder('粘贴 API key'); t.inputEl.setAttribute?.('autocomplete', 'off'); t.inputEl.setAttribute?.('aria-label', 'API key'); });
     r.addButton(b => { btn = b; b.setButtonText('认出并用上').onClick(async () => {
@@ -353,11 +371,10 @@ module.exports = function (obsidian, plugin) {
 
   // ———————————————————— ① 账号登录 ————————————————————
   function groupAccount(g, tab) {
-    const twin = g.createDiv({ cls: 'lb-twin' });
+    const twin = g.createDiv({ cls: 'lb-twin lb-account-bars' });
     const xhs = twin.createDiv({ cls: 'lb-twin-card', attr: { 'data-platform': 'xhs', 'data-section': 'account-xhs' } });
     const head = xhs.createDiv({ cls: 'lb-twin-head' });
     head.createEl('strong', { text: '小红书' });
-    head.createSpan({ cls: 'lb-twin-note', text: '登哪个号就同步哪个号' });
     safe(tab, xhs, '小红书账号', () => plugin.renderAccounts(xhs, { inCard: true }));
     if (!plugin.featureOn?.('bilibili')) return;   // 1218：公开版只展示小红书；B 站开关在「目录与批注 → ＋ 其他功能」
     const bili = twin.createDiv({ cls: 'lb-twin-card lb-bili', attr: { 'data-platform': 'bilibili', 'data-section': 'account-bili' } });
@@ -524,7 +541,6 @@ module.exports = function (obsidian, plugin) {
   function biliCard(card, tab) {
     const head = card.createDiv({ cls: 'lb-twin-head' });
     head.createEl('strong', { text: 'B 站' });
-    head.createSpan({ cls: 'lb-twin-note', text: '收藏夹名当专辑' });
     const box = card.createDiv({ cls: 'lb-accounts lb-bili-login', attr: { 'data-section': 'bili-login' } });
     // 手搭和小红书 renderAccountRow 同一套类名（setting-item lb-acct-row / lb-acct-who / lb-acct-state / lb-acct-guide / ⋯），样子自动一致
     const rowEl = box.createDiv({ cls: 'setting-item lb-acct-row' });
@@ -636,7 +652,7 @@ module.exports = function (obsidian, plugin) {
   //   `bilibili folders`：只列自己的收藏夹（一次请求，不扫内容、不下载），结果放 plugin.biliFolders（这一次打开 Obsidian 内有效）；
   //   B 站登录卡看到已登录 / 扫码登上时在后台读，读完通知所有勾选列表重画。勾选存 settings.bilibili.skipFolders（和挑选弹窗同一份）
   const biliFolderPainters = new Set();
-  const BILI_DOC_URL = 'https://github.com/CyberMist123/link-brain/blob/main/README.md';
+  const BILI_DOC_URL = 'https://github.com/CyberMist123/light-web-archive/blob/main/README.md';
   function loadBiliFolders({ force = false } = {}) {
     if (plugin.biliFoldersLoading) return plugin.biliFoldersLoading;
     if (plugin.biliFolders && !force) return Promise.resolve(plugin.biliFolders);
@@ -649,10 +665,13 @@ module.exports = function (obsidian, plugin) {
     return plugin.biliFoldersLoading;
   }
   function biliFolderChecks(parent, tab) {
-    const box = parent.createDiv({ cls: 'lb-bili-folders', attr: { 'data-section': 'lazy-bili-folders' } });
+    const fold = parent.createEl('details', {cls:'lb-subfold', attr:{'data-section':'lazy-bili-folders'}});
+    const title = fold.createEl('summary', {text:'B 站收藏夹'});
+    const box = fold.createDiv({cls:'lb-bili-folders'});
     const paint = () => {
       box.empty();
-      const r = row(box, tab, 'B 站同步哪些收藏夹');
+      title.setText('B 站收藏夹');
+      const r = row(box, tab, '同步范围');
       const d = plugin.biliFolders, folders = ((d && d.folders) || []).filter(f => f && f.id != null);
       const loggedIn = !!(biliStatus && biliStatus.state === 'logged_in');
       if (!folders.length) {
@@ -662,7 +681,8 @@ module.exports = function (obsidian, plugin) {
       }
       const skip = new Set(biliSkip(biliOpts()));
       const on = folders.filter(f => !skip.has(String(f.id))).length;
-      r.setDesc(`勾上的才同步（${on} / ${folders.length}）；新建的收藏夹自动算勾上。`);
+      title.setText(`B 站收藏夹 · 已选 ${on} / ${folders.length}`);
+      r.setDesc('自动包含新收藏夹');
       // 1104 作者：全选 / 取消全选（同一个按钮，有没勾的 = 全选；全勾着 = 取消全选）
       const all = on === folders.length;
       r.addButton(b => b.setButtonText(all ? '取消全选' : '全选').onClick(async () => {
@@ -1033,7 +1053,7 @@ module.exports = function (obsidian, plugin) {
   }
   function diaryHotkeyRow(g, tab) {
     const hm = plugin.app && plugin.app.hotkeyManager;
-    const r = row(g, tab, 'Wiki 日记快捷键', '在 Obsidian 里任何地方按它：打开个人 Wiki，跳到今天的日记（没有就新建一篇）。和 Obsidian「设置 → 快捷键」里搜「今天的日记」改的是同一个。', { section: 'diary-hotkey' });
+    const r = row(g, tab, 'Wiki 日记快捷键', '', { section: 'diary-hotkey' });
     if (!hm || typeof hm.setHotkeys !== 'function' || typeof hm.save !== 'function') {
       tab.link(r, '去快捷键设置', () => { try { plugin.app.setting.openTabById('hotkeys'); } catch (e) { plugin.notify('没打开：' + errText(e), { kind: 'error' }); } }, '打开 Obsidian 的快捷键设置');
       return r;
@@ -1099,17 +1119,21 @@ module.exports = function (obsidian, plugin) {
           plugin.app.workspace?.trigger?.('link-brain:catalog-prefs');
         });
       });
-    if (plugin.featureOn?.('personalWiki')) diaryHotkeyRow(g, tab);
-    // 1218：可选功能（新装默认关；用过的库照开）。开 / 关只管入口露不露，已有的页面和数据一个不动
     more(g, tab, 'extras', b => {
-      b.createEl('p', { cls: 'lb-more-lead', text: '这些功能默认关着。打开后对应的入口会出现；关掉只是收起入口，已有的页面和数据都还在。' });
       for (const [key, name, desc] of plugin.featureList?.() || []) {
         let reverting = false;
+        let hotkey;
+        const syncHotkey = () => {
+          if (key !== 'personalWiki') return;
+          if (plugin.featureOn(key)) hotkey ||= diaryHotkeyRow(b, tab);
+          else { hotkey?.settingEl.remove(); hotkey = null; }
+        };
         row(b, tab, name, desc, { section: 'feature-' + key }).addToggle(t => t.setValue(!!plugin.featureOn?.(key)).onChange(async on => {
           if (reverting) return;
-          try { await plugin.setFeature(key, on); plugin.notify(`${name}已${on ? '打开' : '收起'}：重新打开设置页 / 目录页后生效`, { kind: 'ok' }); }
+          try { await plugin.setFeature(key, on); syncHotkey(); if (key !== 'personalWiki') plugin.notify(`${name}已${on ? '打开' : '收起'}：重新打开设置页 / 目录页后生效`, { kind: 'ok' }); }
           catch (e) { reverting = true; try { t.setValue(!on); } finally { reverting = false; } plugin.notify('没保存上，开关已拨回原来的位置：' + errText(e), { kind: 'error' }); }
         }));
+        syncHotkey();
       }
     }, { label: '＋ 其他功能' });
     more(g, tab, 'catalog-more', b => {
@@ -1123,9 +1147,6 @@ module.exports = function (obsidian, plugin) {
   // 一项功能一个控件（作者：别先开一层再进另一页改模式）；底下的双重门禁（setup.selected 和各能力的 mode）在这里一起对上：
   //   语音转文字：关闭 / 本机（setup 'asr' + asrAI.mode=capswriter）/ 在线接口（asrAI.mode=http）；
   //   识图：关闭（'ocr' 关，识图跟着关）/ 本机认字（'ocr' 开、'ai_vision' 关）/ 本机认字 + AI 识图（'ai_vision' 开）；
-  //   问答模型：问收藏页下拉里的同一个值（activeModel）；「关闭」= 'ai_text' 关（问答、概要、按意思搜是同一个开关，三行都如实显示关）；
-  //   概要与标签：关闭（summaryAI.mode=off）/ 跟随问答模型（inherit）/ 单独配置（http 或命令行，细项在「更多 → 接口与密钥」）；
-  //   按意思搜：embedAI.mode（没配过的关了再开 = 回到后端默认，不留一个空的 embedAI）。打开概要 / 按意思搜 / 选模型都顺手打开 'ai_text'。
   const selectedOf = () => { const su = S().setup || {}; return Array.isArray(su.selected) ? su.selected : null; };
   // 和后端 providers.gate 同一规则：选过（列表）+ 对齐过（aiSynced）+ 没勾 = 关
   const gated = comp => { const su = S().setup || {}, sel = selectedOf(); return !!(sel && su.aiSynced && !sel.includes(comp)); };
@@ -1137,18 +1158,8 @@ module.exports = function (obsidian, plugin) {
     if (!ocr) return 'off';
     return gated('ai_vision') || planOn('ai_vision') === false ? 'local' : 'ai';
   };
-  const textOn = () => !gated('ai_text');
-  const askValue = () => (textOn() ? (S().activeModel || '') : 'off');
-  const summaryValue = () => {
-    const cfg = S().summaryAI || {};
-    if (!textOn() || cfg.mode === 'off') return 'off';
-    if (cfg.mode && cfg.mode !== 'inherit') return 'custom';
-    const host = url => { try { return new URL(url).hostname.toLowerCase().replace(/^www[.]/, ''); } catch { return ''; } };
-    const own = host(cfg.endpoint);
-    return own && own !== host(S().textAI?.endpoint) ? 'custom' : 'inherit';
-  };
-  const embedValue = () => textOn() && (!S().embedAI || S().embedAI.mode !== 'off');
-  const RUNTIME = ['setup', 'ocr', 'asrAI', 'textAI', 'summaryAI', 'visionAI', 'voice', 'embedAI', 'activeModel'];
+  const embedValue = () => !!S().modelRoutes.embed.enabled;
+  const RUNTIME = ['setup', 'ocr', 'asrAI', 'visionAI', 'voice', 'embedAI', 'modelRoutes'];
   async function apply(change) {
     const s = S();
     const snap = JSON.parse(JSON.stringify(Object.fromEntries(RUNTIME.map(k => [k, s[k]]))));
@@ -1166,12 +1177,10 @@ module.exports = function (obsidian, plugin) {
     if ((s.ocr || {}).mode !== 'off') on.push('ocr');
     if ((s.asrAI || {}).mode === 'capswriter') on.push('asr');
     if (s.voice && s.voice.capsLock) on.push('capslock');
-    on.push('ai_text');
     if (on.includes('ocr')) on.push('ai_vision');
     s.setup.selected = on; s.setup.aiSynced = true;
   };
   const feature = async (id, on) => { const h = home(); if (!h) throw new Error('功能清单没加载上：重启一次 Obsidian 再试'); materialize(); await h.setFeature(id, on); };
-  const ensureText = async () => { if (gated('ai_text')) await feature('ai_text', true); };
   async function setAsr(v) {
     const s = S(); s.asrAI = s.asrAI || {};
     await apply(async () => {
@@ -1193,50 +1202,12 @@ module.exports = function (obsidian, plugin) {
       await feature('ai_vision', true);
     });
   }
-  async function setAsk(v) {
-    const s = S();
-    await apply(async () => {
-      if (v === 'off') return feature('ai_text', false);
-      s.activeModel = v;
-      await plugin.saveSettings();
-      await ensureText();
-    });
-  }
-  async function setSummary(v) {
-    const s = S(); const cfg = s.summaryAI || (s.summaryAI = {});
-    await apply(async () => {
-      if (v === 'off') { if (cfg.mode && cfg.mode !== 'off') cfg.prevMode = cfg.mode; cfg.mode = 'off'; await plugin.saveSettings(); return; }
-      if (v === 'inherit') {
-        // Preserve the independent configuration for switching back, outside active routing fields.
-        const mode = cfg.mode === 'off' ? cfg.prevMode : cfg.mode;
-        if (mode !== 'inherit' || cfg.endpoint || cfg.model) {
-          cfg.prevOwn = {mode: mode === 'cli' ? 'cli' : 'http'};
-          for (const k of ['endpoint','apiKey','keyFile','keyField','apiKeyEnv','keyPool','model','command','preset']) {
-            if (k in cfg) { cfg.prevOwn[k] = cfg[k]; delete cfg[k]; }
-          }
-        }
-        cfg.mode = 'inherit';
-      } else {
-        if (cfg.prevOwn) { Object.assign(cfg, cfg.prevOwn); delete cfg.prevOwn; }
-        else cfg.mode = [cfg.prevMode, cfg.mode].find(m => ['http','cli'].includes(m)) || 'http';
-      }
-      delete cfg.prevMode;
-      await plugin.saveSettings();
-      await ensureText();
-    });
-  }
   async function setEmbed(on) {
     const s = S();
     await apply(async () => {
-      if (!on) {
-        if (!s.embedAI) s.embedAI = { mode: 'off', wasDefault: true };   // 原来没配过：记一下，再打开就回到后端默认
-        else { if (s.embedAI.mode && s.embedAI.mode !== 'off') s.embedAI.prevMode = s.embedAI.mode; s.embedAI.mode = 'off'; }
-        await plugin.saveSettings(); return;
-      }
-      if (s.embedAI && s.embedAI.wasDefault) s.embedAI = undefined;   // 存盘时 undefined 不写出去 = 回到「没配过」（后端照旧跟着问答那家走）
-      else if (s.embedAI) { s.embedAI.mode = s.embedAI.prevMode || (s.embedAI.mode === 'off' ? 'http' : s.embedAI.mode || 'http'); delete s.embedAI.prevMode; }
+      s.modelRoutes.embed.enabled = on;
+      if (on && s.embedAI?.mode === 'off') s.embedAI.mode = 'http';
       await plugin.saveSettings();
-      await ensureText();
     });
   }
   // 功能那几行（④ 和首次设置第 3 步共用）；返回 repaint（功能清单读回来后把下拉对上实际值）
@@ -1247,14 +1218,66 @@ module.exports = function (obsidian, plugin) {
       .controlEl.createSpan({ cls: 'lb-feat-tag', text: 'PDF / Word · 本机免费 · 自动' });
     const asr = row(g, tab, '语音转文字', '把视频里说的话转成文字，搜得到。本机免费；在线接口按用量付费（接口在「更多 → 接口与密钥」）。', { icon: 'audio', section: 'ai-asr' });
     ctl.asr = select(asr, [['off', '关闭'], ['local', '本机 · 免费'], ['http', '在线接口']], asrValue, v => setAsr(v).then(() => repaint()), { label: '语音转文字' });
-    const vis = row(g, tab, '识图', '认出图片里的字（本机，免费）；选 AI 还会看懂表格、流程图并描述图片（要 key）。', { icon: 'image', section: 'ai-vision' });
+    const vis = row(g, tab, '识图', '本机认字免费，在线识图需要 Key。', { icon: 'image', section: 'ai-vision' });
     ctl.vision = select(vis, [['off', '关闭'], ['local', '本机认字 · 免费'], ['ai', '本机认字 + AI 识图']], visionValue, v => setVision(v).then(() => repaint()), { label: '识图' });
-    const models = () => (s.models || []).filter(m => m && m.name && !m.hidden).map(m => [m.name, m.name]);
-    const ask = row(g, tab, '问答模型', '问收藏用哪个模型（和问收藏页输入框右边的下拉是同一个）。选「关闭」= 问答、概要、按意思搜都不用 AI。', { icon: 'chat', section: 'ask-model' });
-    ctl.ask = select(ask, [...models(), ['off', '关闭']], askValue, v => setAsk(v).then(() => repaint()), { label: '问答模型' });
-    const sum = row(g, tab, '概要与标签', '每篇自动写概要、打标签，不动你手改的。「单独配置」在「更多 → 接口与密钥 → 概要与标签」里选接口或命令行。', { icon: 'summary', section: 'ai-summary' });
-    ctl.summary = select(sum, [['off', '关闭'], ['inherit', '跟随问答模型'], ['custom', '单独配置']], summaryValue, v => setSummary(v).then(() => repaint()), { label: '概要与标签' });
-    const emb = row(g, tab, '按意思搜', '按意思找相近的收藏（搜「便宜的火锅」也能找到「人均 50 的锅子」）；关掉照样能按关键词搜。', { icon: 'search', section: 'ai-embed' });
+    const routes = {};
+    for (const [id, title] of Object.entries(textFeatures)) {
+      const r = row(g, tab, title, '', {icon: id === 'ask' ? 'chat' : 'summary', section: id === 'ask' ? 'ask-model' : 'ai-' + id});
+      const orderBox = g.createDiv({cls: 'lb-route-order'});
+      orderBox.hidden = true;
+      const pick = r.controlEl.createEl('button', {cls:'lb-link', attr:{'aria-label': title + '模型顺序'}});
+      pick.onclick = () => { orderBox.hidden = !orderBox.hidden; paintRoute(); };
+      let toggle;
+      const change = async patch => {
+        try {
+          await apply(async () => {
+            Object.assign(s.modelRoutes[id], patch);
+            await plugin.saveSettings();
+          });
+        } catch(e) { plugin.notify('没保存上，已恢复原设置。' + errText(e), {kind:'error'}); }
+        repaint();
+      };
+      r.addToggle(t => {
+        toggle = t;
+        t.setValue(s.modelRoutes[id].enabled).onChange(on => {
+          if (!ctl.quiet) return change({enabled:on});
+        });
+      });
+      function paintRoute() {
+        const current = s.modelRoutes[id], order = current.order;
+        const first = s.models.find(m => m.id === order[0]);
+        pick.setText((first?.name || '选择模型') + (order.length > 1 ? ' +' + (order.length - 1) : ''));
+        pick.setAttribute('aria-expanded', String(!orderBox.hidden));
+        ctl.quiet = true; toggle.setValue(current.enabled); ctl.quiet = false;
+        if (orderBox.hidden) return;
+        orderBox.empty();
+        const choicesForRoute = s.models.filter(m => !m.hidden || order.includes(m.id));
+        if (!choicesForRoute.length) {
+          orderBox.createEl('p',{cls:'setting-item-description',text:'先在「AI 接入」添加 API 或 CLI。'});
+          return;
+        }
+        const ids = order.filter(Boolean).length < choicesForRoute.length && !order.includes(null) ? [...order, ''] : order;
+        ids.forEach((value, i) => {
+          const label = i ? (value ? '备用 ' + i : '备用') : '首选';
+          const line = new Setting(orderBox).setName(label);
+          const choices = [...(i || !value ? [['', i ? (value ? '移除' : '添加备用') : '选择模型']] : []), ...choicesForRoute.filter(m => !i || value || !order.includes(m.id)).map(m => [m.id, m.name])];
+          select(line, choices, () => value || '', async next => {
+            if ((!next && !i) || (i && !value && order.includes(next))) return;
+            const copy = [...order], other = copy.indexOf(next);
+            if (next && other >= 0) copy[other] = value;
+            copy[i] = next;
+            await change({order:copy.filter((v,j) => v || j === 0)});
+          }, {label:title + label});
+        });
+        if (first && !guide) {
+          const label = first.mode === 'cli' ? '测试首选 · 使用订阅' : '测试首选 · 按用量计费';
+          tab.addTestButton(orderBox, label, ['-m','link_brain','selftest','model','--entry-id',first.id]);
+        }
+      }
+      paintRoute();
+      routes[id] = {r, paintRoute, open:()=>{orderBox.hidden=false; paintRoute();}};
+    }
+    const emb = row(g, tab, '按意思搜', '关闭后仍可用关键词搜索。', { icon: 'search', section: 'ai-embed' });
     emb.addToggle(t => {
       ctl.embed = t;
       let reverting = false;
@@ -1285,14 +1308,13 @@ module.exports = function (obsidian, plugin) {
       if (u === undefined) return fallback;
       const f = u && (u.features || []).find(x => x.id === fid);
       if (!f) return /正在读…）$/.test(fallback.text) ? { ...fallback, text: fallback.text.replace(/（[^（]*正在读…）$/, '') + '（用的是哪家、多少钱：在下面「AI 控制台」看）' } : fallback;
-      if (!(f.chain || []).length) return { ok: false, text: `还不能用：还没填 key（DeepSeek、千问、Gemini 这类在线接口${PAY}）` };
-      const c = f.chain[pages.workingIndex ? pages.workingIndex(f) : 0] || f.chain[0];
-      const money = c.provider === 'cli' ? '免费（用本机已登录的命令行，不要 key）'
-        : c.free ? '免费（免费额度的 key）'
-        : c.unpriced ? `${PAY}（这个模型价格表里查不到，花多少在「AI 控制台」看）`
-        : c.price && c.price !== '按用量' ? `${PAY}，${c.price}` : `${PAY}（花多少在「AI 控制台」看）`;
-      const warn = f.state && !['ok', 'off'].includes(f.state) && f.state_text ? ' · ⚠ ' + f.state_text : '';
-      return { ok: !warn || f.state === 'backup', text: `能用 · 用的是 ${c.label} · ${money}${warn}` };
+      if (!f.on) return {text:'已关闭'};
+      if (!f.chain?.length) return {ok:false,text:'未配置或凭据不可用',cap:fid};
+      const last = f.chain[pages.workingIndex(f)];
+      const counts = [f.switched_count ? '已接替 ' + f.switched_count + ' 次' : '', f.pending && !f.state_text?.includes('待补') ? '待补 ' + f.pending + ' 篇' : ''].filter(Boolean);
+      const price = (last || f.chain[0]).price;
+      const info = [f.state_text || (f.state === 'ok' ? '上次调用成功' : '待验证'), last && f.state === 'ok' ? last.label : '', price, ...counts].filter(Boolean);
+      return {ok:f.state === 'unverified' ? undefined : ['ok','backup'].includes(f.state), text:info.join(' · ')};
     };
     function nowOf(key, u) {
       if (key === 'asr') {
@@ -1303,7 +1325,7 @@ module.exports = function (obsidian, plugin) {
         const a = u && u.asr;
         if (u === undefined || !a) return { text: `已填接口 · ${PAY}，按录音时长算` + (u === undefined ? '' : '（多少钱：在下面「AI 控制台」看）') };
         if (!a.ready) return { ok: false, text: '还不能用：' + (a.why || '在线接口没配好'), cap: 'asr' };
-        return { ok: true, text: `能用 · 用的是 ${a.label} · ` + (a.free ? '免费' : a.price === '—，未计价' ? `${PAY}（这个模型价格表里查不到）` : `${PAY}，${a.price}`) };
+        return { text: `已配置 · ${a.label} · ` + (a.free ? '免费' : a.price === '—，未计价' ? `${PAY}（这个模型价格表里查不到）` : `${PAY}，${a.price}`) };
       }
       if (key === 'vision') {
         const v = visionValue();
@@ -1315,25 +1337,11 @@ module.exports = function (obsidian, plugin) {
         const r = routeNow(u, 'vision', { text: `认字在本机（免费）；AI 识图${PAY}（多少钱正在读…）` });
         return ocr.ok === false ? { ok: false, text: ocr.text + '；AI 识图：' + r.text } : r;
       }
-      if (key === 'ask') {
-        if (askValue() === 'off') return { text: '关着：问答、概要、按意思搜都不用 AI，不花钱' };
-        const m = (s.models || []).find(x => x.name === s.activeModel) || {};
-        if (m.mode === 'cli' || ((!m.mode || m.mode === 'inherit') && (s.textAI || {}).mode === 'cli'))
-          return { ok: true, text: '能用 · 本机命令行，免费（用它自己已登录的账号，不要 key）' };
-        if (m.mode && m.mode !== 'inherit') return { text: `「${m.name}」单独配了接口：${PAY}（花多少在下面「AI 控制台」看）` };
-        if (!ready('textAI') && !(u && (u.features || []).some(x => x.id === 'ask' && (x.chain || []).length)))
-          return { ok: false, text: `还不能用：还没填 key（DeepSeek、千问、Gemini 这类在线接口${PAY}）`, cap: 'ask' };
-        return routeNow(u, 'ask', { text: `已填 key · ${PAY}（多少钱正在读…）` });
-      }
-      if (key === 'summary') {
-        const v = summaryValue();
-        if (v === 'off') return { text: '关着：不自动写概要、打标签（不花钱）' };
-        const cfg = v === 'custom' ? s.summaryAI : s.textAI;
-        if (v === 'custom' && !ready('summaryAI')) return { ok: false, text: '还不能用：单独配置还没填好（选本机命令行免费；选接口要 key、按用量付费）', cap: 'summary' };
-        const fb = (cfg || {}).mode === 'cli' ? { ok: true, text: `能用 · 本机命令行${cfg.preset ? ' ' + cfg.preset : ''}，免费（用它自己已登录的账号，不要 key）` }
-          : { text: `${PAY}（用的是哪家、多少钱正在读…）` };
-        const r = routeNow(u, 'summary', fb);
-        return r.ok === false ? { ...r, cap: 'summary' } : r;
+      if (routes[key]) {
+        const current = s.modelRoutes[key];
+        if (!current.enabled) return {text:'已关闭'};
+        if (!current.order[0]) return {ok:false,text:'还没选择模型',cap:key};
+        return routeNow(u, key, {text:u === undefined ? '正在读取状态…' : '暂时无法核实'});
       }
       if (key === 'embed') {
         if (!embedValue()) return { text: '关着：照样能按关键词搜（不花钱）' };
@@ -1342,7 +1350,7 @@ module.exports = function (obsidian, plugin) {
       }
       return null;
     }
-    const rowsOf = { asr, vision: vis, ask, summary: sum, embed: emb };
+    const rowsOf = { asr, vision:vis, embed:emb, ...Object.fromEntries(Object.entries(routes).map(([id, item]) => [id,item.r])) };
     const paintNow = (key, n) => {
       const r = rowsOf[key];
       let el = r.descEl.querySelector?.('.lb-feat-now');
@@ -1352,7 +1360,11 @@ module.exports = function (obsidian, plugin) {
       el.toggleClass?.('lb-feat-need', n.ok === false); el.toggleClass?.('is-ok', n.ok === true);
       el.createSpan({ cls: 'lb-feat-now-k', text: '现在' });
       el.createSpan({ text: (n.ok === true ? '✓ ' : n.ok === false ? '⚠ ' : '') + n.text });
-      if (n.ok === false && n.cap && !guide) { const b = el.createEl('button', { cls: 'lb-link', text: '去填' }); b.onclick = () => openApiFor(tab, n.cap); }
+      if (n.ok === false && n.cap) {
+        const choose = routes[key] && s.models.some(m => !m.hidden);
+        const action = el.createEl('button', {cls:'lb-link',text:choose ? '选择模型' : '去配置'});
+        action.onclick = () => choose ? routes[key].open() : openApiFor(tab, n.cap);
+      }
     };
     let paintSeq = 0;
     function paintHints() {
@@ -1363,18 +1375,25 @@ module.exports = function (obsidian, plugin) {
     }
     function repaint() {
       const set = (d, v) => { try { if (d && d.getValue() !== v) d.setValue(v); } catch {} };
-      set(ctl.asr, asrValue()); set(ctl.vision, visionValue()); set(ctl.ask, askValue()); set(ctl.summary, summaryValue());
+      set(ctl.asr, asrValue()); set(ctl.vision, visionValue());
+      for (const item of Object.values(routes)) item.paintRoute();
       if (ctl.embed && ctl.embed.getValue() !== embedValue()) { ctl.quiet = true; try { ctl.embed.setValue(embedValue()); } catch {} finally { ctl.quiet = false; } }
       paintHints();
     }
     paintHints();
     if (h && h.state && !h.state().plan) h.loadPlan().then(() => { if (alive) repaint(); }).catch(() => {});
     // 1103：功能清单（plan）或页顶「懒人安装」开关保存后，这几行下拉和「现在」跟着重画
-    onSettings(tab, () => { if (alive) repaint(); });
+    onSettings(tab, () => { if (alive) { delete cache.usage; repaint(); } });
     if (h && typeof h.onRepaint === 'function') { const off = h.onRepaint(() => { if (alive) repaint(); }); if (tab.stops) tab.stops.push(off); }
     return repaint;
   }
   function openApiFor(tab, cap) {
+    if (textFeatures[cap]) {
+      focusSection(tab, 'model-list')?.lbDraw?.();
+      const list = tab.containerEl.querySelector('[data-section="model-list"]');
+      if (list) list.open = true;
+      return;
+    }
     const v = tab.view ? tab.view() : {};
     v.apiCap = cap;
     const box = tab.containerEl?.querySelector?.('[data-section="ai-keys"]');
@@ -1386,58 +1405,37 @@ module.exports = function (obsidian, plugin) {
     const s = S();
     const box = b.createDiv({ cls: 'lb-api', attr: { 'data-section': 'ai-keys' } });
     // 旧版「本机千问配置」（mode=media）：只如实说一句，不在界面里偷偷改写；改了对应那一格就存成新格式
-    if (['textAI', 'visionAI', 'asrAI', 'ocr'].some(k => s[k] && s[k].mode === 'media'))
+    if (['visionAI', 'asrAI', 'ocr'].some(k => s[k] && s[k].mode === 'media'))
       box.createEl('p', { cls: 'setting-item-description lb-legacy-note', text: '你的设置里还有旧版「本机千问配置」：程序已经按等价的新设置在跑（识图、概要走千问兼容接口，语音走本机 CapsWriter，认字在本机）。改一下对应那一格就会存成新格式。' });
-    // 一把 key 都没有时这一格在「高级功能」最上面（只留一处）；有了 key 才回到这里
-    if (hasAnyKey()) keyBox(box, tab, { onDone: () => draw() });
-    else box.createEl('p', { cls: 'setting-item-description', text: '还没有 key：在「高级功能」最上面粘一把。' });
-    const CAPS = [['ask', '问答模型'], ['summary', '概要与标签'], ['vision', 'AI 识图'], ['refine', '精细识图'], ['asr', '语音转文字（在线）'], ['embed', '按意思搜']];
+    const CAPS = [['vision', 'AI 识图'], ['refine', '精细识图'], ['asr', '语音转文字（在线）'], ['embed', '按意思搜']];
     const v = tab.view ? tab.view() : {};
     const pick = row(box, tab, '配置哪一项', '一次只看一项：它用哪个接口、模型、key，下面就能测。', { section: 'ai-keys-pick' });
     let dd = null;
-    pick.addDropdown(d => { dd = d; for (const [id, n] of CAPS) d.addOption(id, n); d.setValue(v.apiCap || 'ask'); d.onChange(x => { v.apiCap = x; draw(); }); });
+    pick.addDropdown(d => { dd = d; for (const [id, n] of CAPS) d.addOption(id, n); d.setValue(CAPS.some(([k]) => k === v.apiCap) ? v.apiCap : 'vision'); d.onChange(x => { v.apiCap = x; draw(); }); });
     const route = box.createDiv({ cls: 'setting-item-description lb-api-route' });
     const area = box.createDiv({ cls: 'lb-api-fields' });
     box.lbPick = cap => { v.apiCap = cap; try { dd.setValue(cap); } catch {} draw(); };
     const redraw = () => draw();
     area.redraw = redraw;
     function draw() {
-      const cap = v.apiCap || 'ask';
+      const cap = CAPS.some(([k]) => k === v.apiCap) ? v.apiCap : 'vision';
       area.empty();
-      usageP.then(u => { route.setText(u ? (pages.routeText(u, cap === 'ask' ? 'ask' : cap) ? '现在：' + pages.routeText(u, cap === 'ask' ? 'ask' : cap) : '') : ''); }).catch(() => route.setText(''));
+      usageP.then(u => { route.setText(u ? (pages.routeText(u, cap) ? '现在：' + pages.routeText(u, cap) : '') : ''); }).catch(() => route.setText(''));
       safe(tab, area, '接口与密钥', () => ({
-        ask: () => {
-          if (s.textAI.mode === 'cli') {
-            area.createEl('p', { cls: 'setting-item-description', text: '问收藏 · 概要现在用本机命令行（在「CLI 与外接 MCP → 本机命令行」里换）。' });
-            tab.textField(area, '自己写命令', '', 'codex exec --skip-git-repo-check -', () => s.textAI.command, x => { s.textAI.command = x; if (x) delete s.textAI.preset; },
-              false, { help: '问题从标准输入送进去、回答从标准输出读回来；选了「本机命令行」里的程序就不用填。' });
-          } else tab.httpFields(area, s.textAI, { modelHint: 'deepseek-v4-flash', modelDesc: '' });
-          tab.addTestButton(area, '测试（发一句话，几乎不花钱）', ['-m', 'link_brain', 'selftest', 'text']);
-          sub(area, '问收藏页能换的模型', 'models');
-          tab.renderChatModels(area);
-        },
-        summary: () => {
-          const m = s.summaryAI.mode || 'inherit';
-          if (m === 'off') { area.createEl('p', { cls: 'setting-item-description', text: '概要关着：在上面「概要与标签」里打开。' }); return; }
-          if (m === 'inherit') {
-            tab.textField(area, '只换模型名', '', s.textAI.model || '', () => s.summaryAI.model, x => s.summaryAI.model = x, false, { help: '空着 = 和问答用同一个模型；填了只换模型名，接口和 key 照旧。' });
-          } else {
-            tab.modeSetting(area, '单独配置用什么', '', s.summaryAI, [['http', '另配一个接口'], ['cli', '本机命令行（不要 key、不花钱）']],
-              { help: '本机命令行（Codex / Claude Code / OpenCode）用它自己的登录，每篇慢一些。' });
-            if (s.summaryAI.mode === 'cli') tab.cliPicker(area, s.summaryAI);
-            else tab.httpFields(area, s.summaryAI, { modelHint: 'qwen3.7-flash / gpt-4o-mini', modelDesc: '' });
-          }
-          tab.addTestButton(area, '测试概要模型（发一段短文，几乎不花钱）', ['-m', 'link_brain', 'selftest', 'summary']);
-        },
         vision: () => {
           tab.httpFields(area, s.visionAI, { modelHint: 'qwen3.8-flash', modelDesc: '' });
           tab.addTestButton(area, '测试识图（发一张小图，几乎不花钱）', ['-m', 'link_brain', 'selftest', 'vision']);
         },
         refine: () => {
+          new Setting(area).setName('优先使用 Gemini 免费池').setDesc('免费池不可用时再用下方模型').addToggle(t => t.setValue(!!s.visionAI.freePoolFirst).onChange(async on => {
+            const old = s.visionAI.freePoolFirst;
+            try { await apply(async () => { s.visionAI.freePoolFirst = on; await plugin.saveSettings(); }); }
+            catch (e) { t.setValue(old); plugin.notify(errText(e), {kind:'error'}); }
+          }));
           const own = s.visionAI.refine && typeof s.visionAI.refine === 'object';
           if (own) {
-            area.createEl('p', { cls: 'setting-item-description', text: '精细识图（第二层）单独配了接口：' });
-            tab.httpFields(area, s.visionAI.refine, { modelHint: 'qwen3.8-max', modelDesc: '' });
+            if (s.visionAI.refine.mode === 'cli') tab.cliPicker(area, s.visionAI.refine);
+            else tab.httpFields(area, s.visionAI.refine, { modelHint: 'qwen3.8-max', modelDesc: '' });
           } else area.createEl('p', { cls: 'setting-item-description', text: '精细识图和识图用同一个接口和 key；模型名在「识别细项 → 精细识图模型」里改。' });
         },
         asr: () => {
@@ -1447,7 +1445,7 @@ module.exports = function (obsidian, plugin) {
         },
         embed: () => {
           if (!s.embedAI || s.embedAI.wasDefault) {
-            area.createEl('p', { cls: 'setting-item-description', text: '按意思搜现在用默认：跟着问答 / 识图那家的千问 key 走，一般不用动。' });
+            area.createEl('p', { cls: 'setting-item-description', text: '可使用已接入的千问账号，或单独配置。' });
             tab.link(new Setting(area).setName('单独配一个接口'), '单独配置', async () => {
               s.embedAI = { mode: embedValue() ? 'http' : 'off' };
               try { await plugin.saveSettings(); } catch (e) { s.embedAI = undefined; plugin.notify('没保存上：' + errText(e), { kind: 'error' }); }
@@ -1463,19 +1461,15 @@ module.exports = function (obsidian, plugin) {
     return box;
   }
   // 这台电脑上配过任何一把在线接口的 key 没有（只看设置，不联网）
-  function hasAnyKey() {
-    const s = S();
-    const has = c => !!(c && (c.apiKey || c.keyFile || c.apiKeyEnv || (Array.isArray(c.keyPool) ? c.keyPool.length : c.keyPool)));
-    return ['textAI', 'visionAI', 'summaryAI', 'asrAI', 'embedAI', 'refineAI', 'ocr'].some(k => has(s[k])) || (s.models || []).some(has);
+  function connections(g, tab, onDone) {
+    sub(g, 'AI 接入', 'models');
+    keyBox(g, tab, {onDone});
+    more(g, tab, 'model-list', b => tab.renderChatModels(b), {label:'API 与 CLI · 管理模型', holds:['models-list','cli']});
   }
   function groupAdvanced(g, tab) {
     const s = S();
-    // 1027b 作者：「作为初次使用者，填 api key 是否不太方便？」——是：要点开「＋ 更多」才看得到。一把都没有时直接摆在最上面
-    if (!hasAnyKey()) {
-      const first = g.createDiv({ cls: 'lb-key-first', attr: { 'data-section': 'ai-key-first' } });
-      first.createEl('p', { cls: 'lb-key-first-lead', text: '本机的功能（转 Markdown、本机认字、本机语音）不用 key 就能用。要用 AI 识图、问收藏、概要，先粘一把 API key：' });
-      keyBox(first, tab, { onDone: () => tab.display() });
-    }
+    connections(g, tab, () => tab.display());
+    sub(g, '功能');
     featureRows(g, tab);
     const usageP = loadUsage().catch(() => null);
     // key 用不了 / 额度用完：一句 + 去充值 + 换 key（落到「更多 → 接口与密钥」那一格，粘新 key 就换掉坏的那几格）
@@ -1491,6 +1485,13 @@ module.exports = function (obsidian, plugin) {
       }
     });
     sub(g, 'AI 控制台', 'ai-console-head');
+    const paid = row(g, tab, '允许自动付费', '后台处理与自动切换付费 API 都需要此授权和正数上限。CLI 使用订阅额度。');
+    paid.addToggle(t => t.setValue(!!s.budget.allowPaid).onChange(async value => {
+      const old = s.budget.allowPaid;
+      s.budget.allowPaid = value;
+      try { await plugin.saveSettings(); }
+      catch (e) { s.budget.allowPaid = old; t.setValue(old); plugin.notify(errText(e), {kind:'error'}); }
+    }));
     const v = tab.view ? tab.view() : {};
     v.console ||= {};
     safe(tab, g, 'AI 控制台', () => { const c = plugin.usageUI().renderConsole(g, tab, { load: force => loadUsage(!!force), view: v.console }); tab.stops.push(c.stop); });
@@ -1551,7 +1552,7 @@ module.exports = function (obsidian, plugin) {
     tab.toggleRow(c, '扩展同义词', '', () => s.retrieval.queryExpand !== false, v => { s.retrieval.queryExpand = v; },
       { help: '提问时先想几个同义词、地名、角色一起搜；每问多一次很小的调用（用写概要的模型），和检索同时跑。' });
     const n = (name, get, set, def, help, unit = '') => tab.numberField(c, name, '', { get, set, def, help }).then(r => { if (unit) r.controlEl.createSpan({ cls: 'lb-unit', text: unit }); });
-    n('回答长度上限', () => s.textAI.maxTokens, v => s.textAI.maxTokens = v, 1200, '模型一次最多写这么多 token（约等于字数）。', 'token');
+    n('回答长度上限', () => s.textOptions.ask.maxTokens, v => s.textOptions.ask.maxTokens = v, 1200, '模型一次最多写这么多 token（约等于字数）。', 'token');
     n('给模型看的字数', () => s.retrieval.totalCharLimit, v => s.retrieval.totalCharLimit = v, 8000, '从收藏里摘出来、一起发给模型的字数上限。', '字');
     n('每篇摘录字数', () => s.retrieval.fragChars, v => s.retrieval.fragChars = v, 800, '每篇收藏摘一段，这段最长多少字。', '字');
     n('参考篇数', () => s.retrieval.topK, v => s.retrieval.topK = v, 8, '一次至少拿几篇收藏给模型看（字数够时会多拿几篇）。', '篇');
@@ -1560,41 +1561,6 @@ module.exports = function (obsidian, plugin) {
   // ———————————————————— ⑤ CLI 与外接 MCP ————————————————————
   // 本机命令行 = LWA 用哪个 AI（textAI 走命令行时用哪个程序：Codex / Claude Code / OpenCode…，表从后端 usage --table 读）；
   // 让其他 AI 读收藏 = 别的 AI 怎么读 LWA（电脑端一个开关接上 · 网页端要你自己的网址）。两件事分开写，不把命令行当成一条外接。
-  function cliRow(c, tab) {
-    const s = S();
-    const r = row(c, tab, '命令行程序', '用它自己的登录，不要 key，LWA 不替它算钱；选了就问收藏、写概要（跟随问答时）都用它，每问约 20 秒。选「不用」= 用接口。', { section: 'cli' });
-    const host = r.controlEl.createDiv({ cls: 'lb-cli-host' });
-    host.createSpan({ cls: 'setting-item-description lb-loading', text: '读取中…' });
-    const paint = (table, err) => {
-      host.empty();
-      if (!table) { plugin.failBox?.(host, '', err || new Error('命令行列表没读到'), () => { plugin.aiTableCache = null; tab.display(); }); return; }
-      const list = table.cli || [];
-      const sel = host.createEl('select', { cls: 'dropdown', attr: { 'aria-label': '命令行程序' } });
-      sel.createEl('option', { text: '不用（用接口）', attr: { value: '' } });
-      for (const x of list) sel.createEl('option', { text: x.name, attr: { value: x.id } });
-      const curId = () => { if (s.textAI.mode !== 'cli') return ''; const x = s.textAI.preset ? list.find(c => c.preset === s.textAI.preset) : list.find(c => c.command && c.command === s.textAI.command); return x ? x.id : (s.textAI.command ? '' : ''); };
-      sel.value = curId();
-      sel.onchange = async () => {
-        const prev = JSON.parse(JSON.stringify(s.textAI));
-        const pick = list.find(x => x.id === sel.value);
-        if (!pick) { s.textAI.mode = ['http'].includes(s.textAI.prevMode) ? s.textAI.prevMode : 'http'; delete s.textAI.prevMode; }
-        else {
-          if (s.textAI.mode !== 'cli') s.textAI.prevMode = s.textAI.mode;
-          s.textAI.mode = 'cli';
-          if (pick.preset) { s.textAI.preset = pick.preset; delete s.textAI.command; } else { s.textAI.command = pick.command; delete s.textAI.preset; }
-        }
-        try { await plugin.saveSettings(); }
-        catch (e) { s.textAI = prev; sel.value = curId(); plugin.notify('没保存上，已改回原来的：' + errText(e), { kind: 'error' }); return; }
-        delete cache.usage;
-        // 1103：选了命令行 = 问收藏 / 概要（跟随问答时）直接用它：打开这一项、问答下拉回到跟着这一格走的那个，不用再去选
-        if (pick) { try { await useAiNow(); } catch (e) { console.error('[lb] 命令行接上了，问收藏没自动打开', e); } }
-        plugin.app.workspace?.trigger?.('link-brain:models-changed');
-      };
-    };
-    let cliAlive = true;
-    if (tab.stops) tab.stops.push(() => { cliAlive = false; });
-    whenIdle().then(() => (cliAlive ? tab.loadAiTable() : null)).then(t => { if (cliAlive) paint(t); }, e => { if (cliAlive) paint(null, e); });
-  }
   // 电脑端：照 Claudian 设置页「Claude Code v2.1.302 · 自动检测」那一行：图标（右下角点 = 找到了）· 名字 + 版本 · 一句 · 右边开关
   function appRows(body, tab, { guide = false, onState = null } = {}) {
     const list = body.createDiv({ cls: 'lb-apps', attr: { 'data-section': 'mcp-apps' } });
@@ -1689,23 +1655,21 @@ module.exports = function (obsidian, plugin) {
     ].join('\n');
   }
   function groupConnect(g, tab) {
-    sub(g, '本机命令行');
-    cliRow(g, tab);
     sub(g, '让其他 AI 读收藏');
     const twin = g.createDiv({ cls: 'lb-twin lb-mcp-twin' });
     const pc = twin.createDiv({ cls: 'lb-twin-card', attr: { 'data-section': 'mcp-pc' } });
     const ph = pc.createDiv({ cls: 'lb-twin-head' });
     ph.createEl('strong', { text: '电脑端' });
     const pcState = ph.createSpan({ cls: 'lb-twin-note lb-mcp-state', text: '读取中…' });
-    pc.createEl('p', { cls: 'setting-item-description', text: 'Claude Code、Codex、Cursor、Gemini CLI 等，一个开关接上；其余复制设置自己粘。只读，随时能断开。' });
+    pc.createEl('p', { cls: 'setting-item-description', text: 'Claude Code、Codex、Cursor、Gemini CLI 等，一个开关接上；其余复制设置自己粘。可编辑主题、选集及调用模型。' });
     appRows(pc, tab, { onState: apps => { const n = apps.filter(a => a.connected).length; pcState.setText(n ? `● 已接入 ${n} 个` : '○ 还没接'); } });
     const web = twin.createDiv({ cls: 'lb-twin-card', attr: { 'data-section': 'remote' } });
     const wh = web.createDiv({ cls: 'lb-twin-head' });
     wh.createEl('strong', { text: '网页端' });
-    web.createEl('p', { cls: 'setting-item-description', text: 'ChatGPT、claude.ai 网页版和手机 App，要你自己的网址。只读。' });
+    web.createEl('p', { cls: 'setting-item-description', text: 'ChatGPT、claude.ai 网页版和手机 App，按连接授权编辑和模型调用。' });
     safe(tab, web, '网页端', () => tab.stops.push(plugin.remoteUI?.renderConnect(web, () => tab.display(), tab, { part: 'web', toggleHost: wh })));
     // 1101 作者「cli 也可以接问收藏」：终端里的 AI 不接 MCP，直接跑 `link_brain tool …`——和 MCP 同一张工具表、同一张开放名单
-    const term = row(g, tab, '终端里的 AI', 'Claude Code、Codex、OpenCode 这类在终端里干活的 AI，不接 MCP 也能搜、读、问收藏：复制一段说明发给它。和上面是同一套工具，也只看你开放的文件夹。', { section: 'cli-tool' });
+    const term = row(g, tab, '终端里的 AI', '复制终端检索命令。', { section: 'cli-tool' });
     tab.link(term, '复制给 AI', () => plugin.copyText(terminalGuide()), '复制一段说明，发给终端里的 AI');
     // 1028 作者：「MCP 显示实际 tg 功能（现在没有介绍）」——TG 机器人那边接的是同一套只读 MCP，再加两条只在 TG 有的路：
     //   发链接入库（机器人调 catch --origin tg，目录里记在机器人那一组）、批注 @ 它（note notify 交给通知命令，回复写回批注框）
@@ -1715,8 +1679,8 @@ module.exports = function (obsidian, plugin) {
     for (const [name, desc, help, tag] of [
       ['发链接就入库', '脚本入库转录，几分钟后发 AI 机读版链接。',
         '要你的机器人后台对接（MCP 里没有这一项）：收到消息就在后台跑一次「link-brain catch "<消息原文>" --origin tg」，它找出里面的小红书链接收进库，只回一行 JSON（机读版在哪）。目录里记在机器人收的那一组；已经在库的直接告诉你在哪，不重抓。', '要后台对接'],
-      ['问收藏', '走上面这套只读 MCP：搜、问、读全文 / 附件 / 图片、看最近收的。',
-        '也能看分类索引、Wiki 和你的批注。只读，不会改也不会删。'],
+      ['问收藏', '通过 MCP：搜、问、读全文 / 附件 / 图片、看最近收的。',
+        '也能看分类索引和你的批注。编辑与模型权限取决于接入方式。'],
       ['批注里 @ TA', '批注以「@名字」开头，定时送到 AI，回复写回同一个批注框。',
         '手机上写的也算。名字在 ③ 目录与批注 →「更多」→「留言对象」里填；还要配好通知命令（~/.link-brain/notify-cmd.txt）。'],
     ]) {
@@ -1725,12 +1689,12 @@ module.exports = function (obsidian, plugin) {
       tab.help(r, help);
       if (tag) r.nameEl.createSpan({ cls: 'lb-tg-tag', text: tag });
     }
-    const open = row(g, tab, '开放收藏库', '小红书和 B 站的收藏。AI 只能看，不能改也不能删：可见笔记，加上每篇的机读版、附件全文、批注。.obsidian、隐藏文件夹、插件设置、密钥、数据库和日志永远不开放。别的文件夹在「更多」里加。', { section: 'mcp-folders' });
+    const open = row(g, tab, '开放收藏库', '开放收藏原文与批注。模型和编辑权限按连接授权。', { section: 'mcp-folders' });
     safe(tab, g, '开放收藏库', () => plugin.remoteUI?.xhsToggle(open, null));   // 1101：说明并进上面那个 ⓘ（以前两个 ⓘ 并排）
     more(g, tab, 'connect-more', b => {
-      sub(b, '还开放了哪些文件夹', 'mcp-folders-more');
+      sub(b, '其他开放文件夹', 'mcp-folders-more');
       safe(tab, b, '开放的文件夹', () => tab.stops.push(plugin.remoteUI?.renderConnect(b.createDiv(), () => tab.display(), tab, { part: 'folders', skipXhs: true })));
-      sub(b, '端口、访问令牌、访问记录', 'tokens');
+      sub(b, '远程访问', 'tokens');
       safe(tab, b, '远程访问细项', () => plugin.remoteUI?.renderAdvanced(b.createDiv(), tab));
     }, { holds: ['mcp-folders-more', 'tokens'] });
   }
@@ -1855,11 +1819,10 @@ module.exports = function (obsidian, plugin) {
         onSettings(tab, sync);   // 设置④里改了认字 / 语音转文字，这里跟着变
       });
     };
-    toggle('认图片里的字', '在本机认截图、表格里的字，免费；默认装好。', 'ocr');
-    toggle('视频说话转文字', '在本机把视频里说的话转成文字，免费；约 2 GB，勾上才在后台下载，不挡别的。', 'asr');
+    toggle('认图片里的字', '', 'ocr');
+    toggle('视频说话转文字', '本机 · 首次下载约 2 GB', 'asr');
     // 1103 作者：B 站收藏夹登录后就在后台读好，这里直接勾（不再点按钮等「正在读收藏夹」）
     const biliOn = !!plugin.featureOn?.('bilibili');   // 1219：B 站没开，卡片上也不出它的选项（下面没有 B 站账号卡，勾了也没处登录）
-    if (biliOn) biliFolderChecks(wrap, tab);
     // 1103 作者「卡片内容太多」：不常改的几项收进「更多选项」（值和「收藏与同步」那几格是同一份）
     more(wrap, tab, 'lazy-more', b => {
       if (typeof tab.fieldCommentFloors === 'function') tab.fieldCommentFloors(b);
@@ -1867,6 +1830,7 @@ module.exports = function (obsidian, plugin) {
       liveSelect(tab, select(row(b, tab, 'B 站画质').setDesc(BILI_QUALITY_NOTE), BILI_QUALITY, () => biliOpts().quality, v => saveBili('quality', v), { label: 'B 站画质' }), () => biliOpts().quality);
       liveSelect(tab, select(row(b, tab, 'B 站超过多长先不下'), BILI_DURATION, () => String(biliOpts().maxDuration), v => saveBili('maxDuration', parseInt(v, 10) || 0), { label: 'B 站时长上限' }), () => String(biliOpts().maxDuration));
     }, { label: biliOn ? '＋ 更多选项（评论楼数 · B 站画质 · 时长）' : '＋ 更多选项（评论楼数）' });
+    if (biliOn) biliFolderChecks(wrap, tab);
     return wrap;
   }
 
@@ -1877,17 +1841,17 @@ module.exports = function (obsidian, plugin) {
     const nav = page.createEl('nav', { cls: 'lb-anchors', attr: { 'aria-label': '设置分组' } });
     const main = page.createDiv({ cls: 'lb-v7-main' });
     const head = main.createDiv({ cls: 'lb-v7-head' });
-    const lead = head.createEl('p', { cls: 'lb-v7-lead', text: '常用的留在眼前，其余都在「更多」。改动自动保存。' });
-    const saved = lead.createSpan({ cls: 'lb-saved', attr: { role: 'status' } });
+    const saved = head.createSpan({ cls:'lb-saved', attr:{role:'status'} });
     // 1028 作者：页顶加「懒人安装」——第一次用不想一项项看，点一下装好打开的功能、把同步 / 认字 / 概要 / 整理目录跑完（原来在 ⑥ 修复最前面，挪到这里，只留一处）
     // 1103 作者（虚拟机）：卡片只留必要的选项和进度；问题 / 状态不堆在卡片里，只给一个跳到「06 修复」的入口（那里是同一份判断）
     const h0 = home();
     if (h0) {
-      const lazy = head.createDiv({ cls: 'lb-lazy', attr: { 'data-section': 'lazy-install' } });
-      const top = lazy.createDiv({ cls: 'lb-lazy-head' });
+      const lazy = head.createEl('details', { cls: 'lb-lazy', attr: { 'data-section': 'lazy-install' } });
+      lazy.open = h0.state()?.run?.state === 'running' || (!S().onboarding?.guideDone && !S().setup?.firstRunAt);
+      const top = lazy.createEl('summary', { cls: 'lb-lazy-head' });
       top.createEl('strong', { cls: 'lb-lazy-title', text: '懒人安装' });
       const toRepair = top.createEl('button', { cls: 'lb-link lb-lazy-repair', text: '问题与状态 → 06 修复' });
-      toRepair.onclick = () => focusSection(tab, 'repair-state');
+      toRepair.onclick = e => { e?.preventDefault?.(); focusSection(tab, 'repair-state'); };
       safe(tab, lazy, '懒人安装的选项', () => lazyChoices(lazy, tab, h0));
       safe(tab, lazy, '懒人安装', () => tab.stops.push(h0.renderRun(lazy, tab, { brief: true, onDetails: () => focusSection(tab, 'repair-state'), onLogin: () => focusSection(tab, 'account-xhs') })));
     }
@@ -1902,7 +1866,7 @@ module.exports = function (obsidian, plugin) {
       groups[id] = sec.createDiv({ cls: 'lb-group-body' });
       groups[id].section = sec;
     }
-    nav.createDiv({ cls: 'lb-anchor-foot', text: '所有页面共用一份设置。' });
+
     const draw = { 'g-account': groupAccount, 'g-sync': groupSync, 'g-catalog': groupCatalog, 'g-advanced': groupAdvanced, 'g-connect': groupConnect, 'g-repair': groupRepair };
     for (const [id] of GROUPS) safe(tab, groups[id], GROUPS.find(x => x[0] === id)[2], () => draw[id](groups[id], tab));
     // 锚点跟着滚动高亮当前那一组（滚的是 Obsidian 设置窗口的内容区）
@@ -2062,12 +2026,13 @@ module.exports = function (obsidian, plugin) {
           safe(tab, bili, 'B 站同步', () => biliSync(bili, tab));
         }
       } else if (id === 'ai') {
-        title('识别与问答', '本机的免费，其余要 key');
+        title('识别与问答', '可跳过');
+        body.createEl('p', {cls:'lb-guide-hint', text:'收藏、关键词搜索、本机认字和转写无需 Key。文字可用 CLI 订阅或 API，识图和向量需要相应接口。'});
+        connections(body, tab, () => paint());
         featureRows(body, tab, { guide: true });
-        keyBox(body, tab, { onDone: () => paint() });
       } else {
-        title('接入其他 AI（MCP）', '只读 · 可跳过');
-        body.createEl('p', { cls: 'lb-guide-hint', text: '通过 MCP 把收藏库接给这些应用：在里面就能搜索、阅读你的收藏。只读，不会修改或删除，随时可以断开。' });
+        title('接入其他 AI（MCP）', '可跳过');
+        body.createEl('p', { cls: 'lb-guide-hint', text: '电脑端可搜索、阅读、编辑主题和选集，也能调用模型。网页端按连接授权。' });
         appRows(body, tab, { guide: true });
         body.createEl('p', { cls: 'setting-item-description', text: 'ChatGPT、claude.ai 网页版要你自己的网址：走完后在设置「CLI 与外接 MCP → 网页端」里打开。' });
       }
@@ -2078,5 +2043,5 @@ module.exports = function (obsidian, plugin) {
 
   return { renderPage, renderGuide, needsGuide, syncTimeEditor, syncRows, featureRows, focusSection, addKey, replaceKey, pasteKey, keyTrouble, slotsFor,
     bili: { biliCard, biliSync, biliSyncArgs, biliLoginLines, biliPicker, biliSkip, estimateText, lastText, openPending, choosePending, syncNow, BILI_DEFAULTS, BILI_WORKERS, BILI_RUN_LABEL },
-    STEPS, PROV, SYNC_TIME, GROUPS, _values: { asrValue, visionValue, askValue, summaryValue, embedValue }, _parts: { apiConfig, recogRows, askRows } };
+    STEPS, PROV, SYNC_TIME, GROUPS, _values: { asrValue, visionValue, embedValue }, _parts: { apiConfig, recogRows, askRows } };
 };

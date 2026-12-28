@@ -629,7 +629,7 @@ module.exports = (obsidian, plugin, deps = {}) => {
     ensureRoot() { if (!this.root) this.root = this.contentEl.createEl('div', { cls: 'lb-player' }); }
     load(j, index = 0) {
       this._detachDanmaku();
-      this.items = j.items || []; this.failed = new Set(); this.loop = false;
+      this.random = false; this.history = []; this.items = j.items || []; this.failed = new Set(); this.loop = false;
       // M9：仅当本轮队列明确带 _start 时才记入 st.start；「乱序再播」等未传 start 的新队列必须清掉旧 start，避免恢复时错位
       const startKey = j && j._start ? j._start : null;
       this.st = { tag: j.tag, order: j.order, seed: j.seed, ...(startKey ? { start: startKey } : {}) };
@@ -658,6 +658,13 @@ module.exports = (obsidian, plugin, deps = {}) => {
       this.speedBtn.setRate = rate => this.cycleSpeed(SPEEDS.indexOf(rate));
       this.loopBtn = btn('lb-player-loop', '循环', () => this.toggleLoop(), '单曲循环');
       this.loopBtn.setAttribute('aria-pressed', 'false');
+      this.randomBtn = btn('lb-player-random', '随机', () => {
+        if (this.loop) this.toggleLoop();
+        this.random = !this.random;
+        this.history = [];
+        this.randomBtn.setAttribute('aria-pressed', String(this.random));
+      }, '随机播放');
+      this.randomBtn.setAttribute('aria-pressed', 'false');
       btn('lb-player-next', '下一条 ⏭', () => this.next());
       this.pickBtn = btn('lb-player-pick', '选集', () => this.toggleDrawer(), '选集列表');
       this.pickBtn.setAttribute('aria-expanded', 'false');
@@ -706,9 +713,9 @@ module.exports = (obsidian, plugin, deps = {}) => {
       this.items.forEach((it, i) => {
         const label = `${it.title || '（无标题）'}` + (mmss(it.duration_sec) ? ` · ${mmss(it.duration_sec)}` : '');
         const li = this.ol.createEl('li', { text: label });
-        li.addEventListener('click', () => this.play(i));
+        li.addEventListener('click', () => this.choose(i));
         const dli = this.drawerOl.createEl('li', { text: label });
-        dli.addEventListener('click', () => { this.play(i); this.toggleDrawer(false); });
+        dli.addEventListener('click', () => { this.choose(i); this.toggleDrawer(false); });
       });
       this.play(Math.max(0, index));
     }
@@ -726,6 +733,10 @@ module.exports = (obsidian, plugin, deps = {}) => {
     src(rel) {
       const rebased = typeof plugin.rebaseArchivePath === 'function' ? plugin.rebaseArchivePath(rel) : rel;
       return app().vault.adapter.getResourcePath(plugin.lbPath(rebased));
+    }
+    choose(i) {
+      if (this.random && i !== this.idx) this.history.push(this.idx);
+      this.play(i);
     }
     play(i) {
       if (!this.items || i < 0 || i >= this.items.length) return;
@@ -751,8 +762,16 @@ module.exports = (obsidian, plugin, deps = {}) => {
       [...(this.ol?.children || [])].forEach((li, i) => { li.classList.toggle('is-current', i === this.idx); li.classList.toggle('is-failed', this.failed.has(i)); });
       [...(this.drawerOl?.children || [])].forEach((li, i) => { li.classList.toggle('is-current', i === this.idx); li.classList.toggle('is-failed', this.failed.has(i)); });
     }
-    next() { if (this.idx < this.items.length - 1) this.play(this.idx + 1); else this.finish(); }
-    prev() { if (this.idx > 0) this.play(this.idx - 1); }
+    next() {
+      if (this.random) {
+        const choices = this.items.map((_, i) => i).filter(i => i !== this.idx && !this.failed.has(i));
+        if (!choices.length) return this.finish();
+        return this.choose(choices[Math.floor(Math.random() * choices.length)]);
+      }
+      if (this.idx < this.items.length - 1) this.play(this.idx + 1); else this.finish(); }
+    prev() {
+      if (this.random) return this.history.length && this.play(this.history.pop());
+      if (this.idx > 0) this.play(this.idx - 1); }
     onEnded() { if (this.loop) return; this.next(); }
     onError() {
       if (!this.items) return;
@@ -786,7 +805,10 @@ module.exports = (obsidian, plugin, deps = {}) => {
         try { this.contentEl.focus?.(); } catch {}
       } });
     }
-    toggleLoop() { this.loop = !this.loop; this.video.loop = this.loop; this.loopBtn.setAttribute('aria-pressed', String(this.loop)); this.loopBtn.classList.toggle('is-active', this.loop); }
+    toggleLoop() {
+      this.random = false;
+      this.randomBtn.setAttribute('aria-pressed', 'false');
+      this.loop = !this.loop; this.video.loop = this.loop; this.loopBtn.setAttribute('aria-pressed', String(this.loop)); this.loopBtn.classList.toggle('is-active', this.loop); }
     cycleSpeed(index = (this.speed + 1) % SPEEDS.length) { this.speed = index; this.video.playbackRate = SPEEDS[this.speed]; this.speedBtn.textContent = SPEEDS[this.speed] + '×'; }
     async openNote() {
       const it = this.items && this.items[this.idx];

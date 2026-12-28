@@ -14,6 +14,7 @@ from typing import Any
 FEATURES = [
     ("ask", "问收藏", "textAI", "ask", 1, "次"),
     ("summary", "概要 · 打标签", "summaryAI", "summary", 100, "篇"),
+    ("classify", "自动归类", "classify", "classify", 100, "篇"),
     ("vision", "识图", "visionAI", "vision", 100, "张"),
     ("refine", "精细识图", "visionAI.refine", "refine", 100, "张"),
     ("embed", "语义搜索", "embedAI", "embed", 100, "次"),
@@ -46,10 +47,11 @@ def _entry(cfg: dict[str, Any], label: str, table: dict[str, Any], tokens: tuple
            per: int, unit: str) -> dict[str, Any]:
     from . import ai_health, pricing, providers, usage
     model = str(cfg.get("model") or "")
-    out: dict[str, Any] = {"label": label, "model": model}
+    out: dict[str, Any] = {"label": label, "model": model, "id": cfg.get("id", "")}
     if cfg.get("mode") == "cli":
-        out.update(provider="cli", model=usage.model_name(cfg), free=True, price="免费（本机）",
-                   key="本机已登录的账号")
+        out["installed"] = providers.cli_installed(cfg)
+        out.update(provider="cli", model=usage.model_name(cfg), free=True, price="CLI 订阅",
+                   key="CLI 账号", price_type="subscription")
         return out
     name = ai_health.provider_name(cfg)
     out["provider"] = PROVIDER_ID.get(name) or pricing.provider_of(cfg.get("endpoint"), model)
@@ -75,6 +77,8 @@ def _entry(cfg: dict[str, Any], label: str, table: dict[str, Any], tokens: tuple
 
 def _label(cfg: dict[str, Any]) -> str:
     from . import ai_health
+    if cfg.get("id") and cfg.get("name"):
+        return str(cfg["name"])
     if cfg.get("label"):
         return str(cfg["label"])
     if cfg.get("mode") == "cli":
@@ -104,10 +108,13 @@ def _collapse_pool(chain: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _chains(settings: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     """每个功能的配置链（含 key，只在内存里）。"""
-    from . import llm, providers, vision
+    from . import ai_config, llm, providers, vision
     chains: dict[str, list[dict[str, Any]]] = {}
-    text = providers.resolve("textAI", settings)
-    chains["ask"] = [text] if text else []
+    text = providers.resolve("textAI", ai_config.with_model(settings))
+    chains["ask"] = [text, *ai_config.text_backups(text, settings)] if text else []
+    if "modelRoutes" in settings:
+        cls, _ = providers.finalize("textAI", ai_config.route_config(settings, "classify"), settings=settings)
+        chains["classify"] = [cls, *ai_config.text_backups(cls, settings)] if cls else []
     summ = providers.resolve("summaryAI", settings)
     chains["summary"] = ([summ] + llm.summary_fallbacks(summ, settings)) if summ else []
     vis = providers.resolve("visionAI", settings)
@@ -131,10 +138,18 @@ def _state(health: dict[str, Any], cap: str, on: bool, budget_over: bool, chain:
     if not e:
         return "ok", "正常"
     code = str(e.get("code") or "")
+    if e.get("recovered") and e.get("items"):
+        return "waiting", f"已恢复，待补 {e['items']} 篇"
+    if e.get("switched_to") and not e.get("items"):
+        return "backup", f"主用的暂时不行，{e['switched_to']} 顶着"
+    if e.get("recovered"):
+        return "ok", "已恢复"
+    if code == "TRANSIENT.BUDGET" and e.get("detail"):
+        return "budget", e["detail"]
     if code == "TRANSIENT.BUDGET" or (budget_over and code.startswith("TRANSIENT.")):
         return "budget", "今天到上限，只用免费的"
-    if e.get("switched_to"):
-        return "backup", f"主用的暂时不行，{e['switched_to']} 顶着"
+    if e.get("items"):
+        return "waiting", f"还有 {e['items']} 篇待补"
     if code.startswith("NEEDS_HUMAN."):
         return "down", "停了：" + (e.get("detail") or "key 用不了")
     return "waiting", "暂时不通，好了自动补"
@@ -167,21 +182,63 @@ def routes(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     bud = budget.status(settings)
     sel = settings.get("setup", {}).get("selected") if isinstance(settings.get("setup"), dict) else None
     sel = set(sel) if isinstance(sel, list) else None
-    on_of = {"ask": "ai_text", "summary": "ai_text", "embed": "ai_text", "vision": "ai_vision", "refine": "ai_vision"}
+    routes_by_feature = settings.get("modelRoutes") or {}
     try:
         chains = _chains(settings)
     except Exception as exc:  # noqa: BLE001
         return {"features": [], "budget": bud, "error": f"读不出各功能的配置（{exc}）"}
     out = []
     for fid, name, cap, feat, per, unit in FEATURES:
+        if fid == "classify" and "modelRoutes" not in settings:
+            continue
         tokens = _avg_tokens(rows, feat) or _fallback_tokens(feat)
         chain = _collapse_pool([_entry(c, _label(c), table, tokens, per, unit) for c in chains.get(fid) or [] if c])
-        on = sel is None or on_of[fid] in sel
-        state, text = _state(health, cap, on, bud["over"], chain)
-        out.append({"id": fid, "name": name, "cap": cap, "on": on, "chain": chain, "state": state, "state_text": text})
+        if fid in routes_by_feature:
+            on = bool(routes_by_feature[fid].get("enabled"))
+        else:
+            from . import providers
+            comp = providers.SETUP_COMPONENT.get(cap)
+            on = sel is None or comp in sel
+        e = health.get(cap) or {}
+        if e.get("entry_id") and not any(c.get("id") == e["entry_id"] for c in chain):
+            e = {"items": e["items"]} if e.get("items") else {}
+        state, text = _state({cap: e}, cap, on, bud["over"], chain)
+        # 旧流水没有账号标识，保留在明细里，不能拿来判定新顺位中的接入状态。
+        by_source = {(c.get("id") or "", c["model"]): i for i, c in enumerate(chain)}
+        last = None
+        current = None
+        for record in reversed(rows):
+            if record.get("f") != feat:
+                continue
+            index = by_source.get((record.get("entry") or "", record.get("m")))
+            if index is not None:
+                last = record
+                if last.get("ok"):
+                    current = index
+                break
+        if on and chain and state == "ok":
+            if last and not last.get("ok"):
+                state, text = "waiting", chain[index]["label"] + " 上次调用失败"
+            elif current is None:
+                state, text = "unverified", "已配置，待验证"
+            elif current:
+                state, text = "backup", "上次由 " + chain[current]["label"] + " 接替"
+            else:
+                text = "上次调用成功"
+        if on and chain and chain[0]["provider"] == "cli":
+            from .text_stream import quota_cooling
+            if not chain[0].get("installed") and state not in ("backup", "off"):
+                state, text = "down", "未找到主用 CLI"
+            elif quota_cooling(chain[0]["model"]) and state != "backup":
+                state, text = "waiting", "主用额度已用完，冷却中"
+        out.append({"id": fid, "name": name, "cap": cap, "on": on, "chain": chain,
+                    "state": state, "state_text": text, "working_index": current,
+                    "pending": e.get("items", 0), "switched_count": e.get("switched_count") or 0,
+                    "last_at": last.get("ts") if last else None})
     models = [m.get("name") for m in settings.get("models") or [] if isinstance(m, dict) and not m.get("hidden")]
     out[0]["choices"] = [m for m in models if m]
-    out[0]["active"] = settings.get("activeModel") or ""
+    selected = ai_config.with_model(settings)
+    out[0]["active"] = selected.get("_askEntry") or ("" if routes_by_feature else selected.get("activeModel", ""))
     try:
         asr = _asr(settings, table)
     except Exception:  # noqa: BLE001

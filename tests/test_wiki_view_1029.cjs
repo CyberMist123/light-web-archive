@@ -97,7 +97,7 @@ function fakePlugin() {
   let n = 0;
   const counts = {};
   const plugin = {
-    calls, opened, delay: 1, failAt: null, V: null,
+    calls, opened, settings: {features:{personalWiki:true}}, delay: 1, failAt: null, V: null,
     pathOf(id) {
       for (const k of plugin.V.disk.keys()) {
         if (!/^PersonalWiki\/[^/]+\.md$/.test(k)) continue;
@@ -184,6 +184,12 @@ const tocPage = (A, title) => A.qa('.lbw-tpage').find(b => b.textContent === tit
 (async () => {
   const plugin = fakePlugin();
   const { A, dom, V, app } = await open({ plugin, expand: false });
+  plugin.settings.features.personalWiki = false;
+  app.workspace.trigger('link-brain:settings');
+  assert.equal(A.q('.lbw-host').style.display, 'none');
+  plugin.settings.features.personalWiki = true;
+  app.workspace.trigger('link-brain:settings');
+  assert.equal(A.q('.lbw-host').style.display, '');
 
   // ── 挂 host、样式进 head、首页 ──
   assert.equal(A.container.children.length, 0, '页面挂在 host 上，不进 dv.container');

@@ -576,9 +576,9 @@ def test_index_data_reports_text_ai_and_drafting_only_while_alive(vault, monkeyp
     seen = []
     real_draft = it._draft
 
-    def spy(v, items, *, use_ai):
+    def spy(v, items, *, use_ai, auto):
         seen.append(json.loads((vault / "_archive" / "index-data.json").read_text(encoding="utf-8")).get("drafting"))
-        return real_draft(v, items, use_ai=use_ai)
+        return real_draft(v, items, use_ai=use_ai, auto=auto)
     monkeypatch.setattr(it, "_draft", spy)
     it.draft(vault, use_ai=False)
     assert seen and seen[0] and seen[0]["auto"] is False                    # 起草中：页面能看到「正在起草」

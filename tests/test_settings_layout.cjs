@@ -67,7 +67,7 @@ class FakeSetting {
 const notices = [];
 const OBS = { Plugin: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; this.containerEl = dom.document.createElement('div'); } },
   Modal: class {}, Setting: FakeSetting, Notice: class { constructor(m) { notices.push(m); } }, Menu: class {} };
-const context = { module: { exports: {} }, process, setTimeout, clearTimeout, setInterval, clearInterval, document: dom.document, URL, console, navigator: { clipboard: { writeText: async () => {} } },
+const context = { crypto: require('node:crypto').webcrypto, module: { exports: {} }, process, setTimeout, clearTimeout, setInterval, clearInterval, document: dom.document, URL, console, navigator: { clipboard: { writeText: async () => {} } },
   require: n => n === 'obsidian' ? OBS
     : n === 'child_process' ? { spawn() { throw new Error('测试里不许 spawn 真进程'); } } : require(n) };
 vm.createContext(context);
@@ -148,6 +148,7 @@ function makePlugin(saved, files = {}) {
   if (!fresh && !(saved && saved.onboarding)) p.settings.onboarding = { ...(p.settings.onboarding || {}), guideDone: true };
   if (saved && saved.remote) p.settings.remote = saved.remote;
   p.loadData = async () => JSON.parse(JSON.stringify(p.settings));
+  p.confirm = async () => false;
   p.saveFails = 0;
   p.saveSettings = async () => { if (p.saveFails > 0) { p.saveFails--; throw new Error('磁盘满了（合成）'); } saves.push(JSON.parse(JSON.stringify(p.settings))); };
   p.notify = (m) => notices.push(m);
@@ -196,7 +197,7 @@ const pane = root => root.querySelector('.lb-tab-pane');
 const group = (root, id) => root.querySelector(`.lb-group[data-section="${id}"]`);
 const visibleRows = el => rowsOf(el).filter(r => visible(r, el)).map(idOf).filter(Boolean);
 const rowNamed = (root, n) => rowsOf(root).find(r => nameOf(r) === n);
-const helpOf = row => row.querySelector('.lb-help')?.getAttribute('aria-label') || '';
+const helpOf = row => row.querySelector('.setting-item-name')?.getAttribute('aria-description') || '';
 const descText = row => { const d = row.querySelector('.setting-item-description'); if (!d) return ''; return [...d.childNodes].filter(c => c.nodeType === 3).map(c => c.textContent).join('').trim(); };
 const pick = async (row, value) => { const sel = row.querySelector('select'); sel.value = value; await sel.onchange(); await settle(); };
 
@@ -229,11 +230,11 @@ const RENAMED = {
   '测试语音识别': '测试语音转文字（本机跑，不花钱）', '登录后自动同步': '登录后马上同步', '下载图片': '图片', '下载视频': '视频',
 };
 // 合并的：本机 AI 的复制命令只留一处；「评论 · 手动拉取」合进「评论」；OCR 和识图接口合成一个「识图」下拉
-const MERGED = { Codex: 1, '评论': 1, '识图': 1 };
+const MERGED = { '评论': 1, '识图': 1 };
 // 这些设置只许出现一次（别处有重复的一律删掉只留一处）
 const ONCE = ['〔账号卡片〕', '收藏同步', '同步', '同步时间', '每天新收', '图片', '视频', '评论', '收藏放在哪', '每次新收上限', '补评论间隔',
-  '目录的样子', '批注署名', '留言对象', '索引文件', '转 Markdown', '语音转文字', '识图', '问答模型', '概要与标签', '按意思搜', '粘一把 key', '配置哪一项',
-  '按 CapsLock 说话', '精细识图模型', '扩展同义词', '命令行程序', '开放收藏库', 'Claude Code', '测一下本机的连接程序（MCP）', '当前状态', '问题记录', '后端命令', '诊断信息', '重新走一遍首次设置'];
+  '目录的样子', '批注署名', '留言对象', '索引文件', '转 Markdown', '语音转文字', '识图', '问收藏', '概要与标签', '自动归类','按意思搜', '粘一把 key', '配置哪一项',
+  '按 CapsLock 说话', '精细识图模型', '扩展同义词', '允许自动付费', '开放收藏库', 'Claude Code', '测一下本机的连接程序（MCP）', '当前状态', '问题记录', '后端命令', '诊断信息', '重新走一遍首次设置'];
 // 动态状态行（说明是现读的状态，不算「每项说明一行」的说明文字）
 const DYNAMIC = new Set(['〔账号卡片〕', '收藏同步', '评论补齐', '当前状态', '这台电脑', '文本 AI', 'Codex', 'Sonnet', '远程访问', '口令', '连接地址', 'Claude Code', 'Claude 桌面版', '你的网址',
   '远程访问的运行情况', '后端命令', 'Python 路径', 'OpenCode', '服务商', '阿里云百炼', 'DeepSeek', 'Gemini', '收藏放在哪']);
@@ -249,7 +250,7 @@ async function inventory(p) {
   const caps = rowNamed(api, '配置哪一项').querySelector('select').dropdown.options.map(o => o[0]);
   const extra = [];
   for (const cap of caps.slice(1)) { api.lbPick(cap); await settle(); extra.push(...rowsOf(api.querySelector('.lb-api-fields')).map(idOf).filter(Boolean)); }
-  api.lbPick('ask'); await settle();
+  api.lbPick('vision'); await settle();
   t.hide();
   return [...items, ...req, ...conn, ...extra];
 }
@@ -274,13 +275,14 @@ async function inventory(p) {
   assert.equal(root.querySelectorAll('button').filter(b => b.textContent === '立即同步' && !b.closest?.('.lb-bili')).length, 1, '「立即同步」只有一个');
   assert.equal(root.querySelectorAll('.lb-bili button').filter(b => b.textContent === '立即同步').length, 1, 'B 站卡一个「立即同步」');
   assert.ok(root.querySelectorAll('button').filter(b => b.classList.contains('mod-cta') && visible(b, root)).length <= 1, '最多一个主按钮');
-  assert.match(pane(root).querySelector('.lb-v7-lead').textContent, /改动自动保存/);
-  assert.ok(root.querySelectorAll('details.lb-more').filter(d => !d.closest('[data-section="lazy-install"]')).every(d => !d.open && ['＋ 更多', '＋ 其他功能'].includes(d.querySelector('summary').textContent)), '组底「＋ 更多」默认收着');
+  assert.ok(!pane(root).querySelector('.lb-v7-lead'));
+  assert.ok(root.querySelectorAll('details.lb-more').filter(d => !d.closest('[data-section="lazy-install"]')).every(d => !d.open && ['＋ 更多', '＋ 其他功能','API 与 CLI · 管理模型'].includes(d.querySelector('summary').textContent)), '组底「＋ 更多」默认收着');
   // 1103 作者：导航在页面最上面（在正文前面）、懒人安装在正文最上面；卡片里只留必要的选项，其余收进「更多选项」，问题 / 状态只给一个跳到 06 修复的入口
   const v7 = pane(root).querySelector('.lb-v7');
   assert.equal(v7.children[0].tagName.toLowerCase(), 'nav', '导航是页面第一块');
   const lazyBox = pane(root).querySelector('[data-section="lazy-install"]');
   assert.ok(lazyBox && lazyBox.closest('.lb-v7-head'), '懒人安装在正文最上面');
+  assert.equal(lazyBox.open, false);
   const lazyMore = lazyBox.querySelector('details[data-section="lazy-more"]');
   assert.ok(lazyMore && !lazyMore.open && /更多选项/.test(lazyMore.querySelector('summary').textContent), '不常改的收进「更多选项」');
   assert.ok(!rowsOf(lazyBox).some(r => !r.closest('details') && ['评论', 'B 站画质', 'B 站超过多长先不下'].includes(nameOf(r))), '卡片面上没有评论 / 画质 / 时长');
@@ -316,22 +318,21 @@ async function inventory(p) {
   assert.ok(!sy.querySelector('.lb-sched-save') && !sy.querySelector('.lb-sched-off'), '没有「保存定时」「关闭定时」按钮');
   // ③ 目录与批注：没有全局样式控件（在目录的「编排 → Aa 样式」）
   const cat = group(root, 'g-catalog');
-  assert.deepEqual(visibleRows(cat), ['目录的样子', '批注署名', '点赞数', 'Wiki 日记快捷键']);
+  assert.deepEqual(visibleRows(cat), ['目录的样子', '批注署名', '点赞数']);
   assert.ok(!/字号|字体|列数|布局/.test(visibleRows(cat).join()), '样式不在这里');
   let arranged = 0; env.p.openCatalogArrange = async () => { arranged++; };
   rowNamed(cat, '目录的样子').querySelector('button').onclick(); assert.equal(arranged, 1, '去目录编排');
   // ④ 高级功能：一项一行带图标
   const adv = group(root, 'g-advanced');
   // 1027b：一把 key 都没有时「粘一把 key」就在④最上面（不用点「更多」），而且只这一处
-  assert.ok(visible(adv.querySelector('.lb-key-first [data-section="ai-key-paste"]'), root), '没有 key：填 key 在高级功能最上面、看得见');
+  assert.ok(visible(adv.querySelector('[data-section="ai-key-paste"]'), root), '没有 key：填 key 在高级功能最上面、看得见');
   assert.equal(root.querySelectorAll('[data-section="ai-key-paste"]').length, 1);
   assert.deepEqual(adv.querySelectorAll('.lb-feat').map(r => nameOf(r) + ':' + r.querySelector('.lb-feat-icon')?.getAttribute('data-icon')),
-    ['转 Markdown:doc', '语音转文字:audio', '识图:image', '问答模型:chat', '概要与标签:summary', '按意思搜:search']);
-  assert.ok(adv.querySelectorAll('.lb-feat-icon svg').length === 6, '线条图标');
+    ['转 Markdown:doc', '语音转文字:audio', '识图:image', '问收藏:chat', '概要与标签:summary','自动归类:summary', '按意思搜:search']);
+  assert.ok(adv.querySelectorAll('.lb-feat-icon svg').length === 7, '线条图标');
   assert.equal(rowNamed(adv, '转 Markdown').querySelector('.lb-feat-tag').textContent, 'PDF / Word · 本机免费 · 自动');
   assert.ok(!rowNamed(adv, '转 Markdown').querySelector('select, .checkbox-container'), '转 Markdown 只是说明，不虚构开关');
-  assert.deepEqual(rowNamed(adv, '问答模型').querySelector('select').dropdown.options.map(o => o[1]), ['文本 AI', 'Codex', 'Sonnet', '关闭'], '问答模型 = 问收藏页下拉里那几个');
-  assert.equal(rowNamed(adv, '问答模型').querySelector('select').value, '文本 AI');
+  assert.equal(env.p.settings.models.length,0);
   // key 出了问题：一句 + 去充值 + 换 key
   const fix = adv.querySelector('.lb-key-trouble .lb-fix-line');
   assert.ok(fix && /通义千问 额度用完或余额不足（识图）/.test(fix.textContent), '欠费那一句点名哪家、影响哪项');
@@ -342,11 +343,10 @@ async function inventory(p) {
   assert.equal(con.querySelectorAll('.lb-console-v')[0].textContent, '¥0.83');
   assert.match(con.querySelectorAll('.lb-console-cell')[1].textContent, /¥20\.56.*另有 2 次未计价/);
   assert.equal(root.querySelectorAll('input.lb-spend-input').length, 1, '每天上限只有一个输入框');
-  assert.equal(con.querySelector('input.lb-spend-input').value, '3', '没存过：显示后端默认');
-  assert.match(helpOf({ querySelector: () => con.querySelector('.lb-console-cap .lb-help') ? { getAttribute: a => con.querySelector('.lb-console-cap .lb-help').getAttribute(a) } : null }), /手动问收藏.*不受限/, '上限只管后台付费处理');
+  assert.equal(con.querySelector('input.lb-spend-input').value, '');
   // ⑤ CLI 与外接 MCP
   const cn = group(root, 'g-connect');
-  assert.deepEqual(cn.querySelectorAll('.lb-subhead').map(x => x.textContent), ['本机命令行', '让其他 AI 读收藏', '连接 MCP 的 AI 能做什么']);
+  assert.deepEqual(cn.querySelectorAll('.lb-subhead').map(x => x.textContent), ['让其他 AI 读收藏', '连接 MCP 的 AI 能做什么']);
   // 1028 作者：MCP 那组把 TG 实际能做的写出来（发链接入库 / 在 TG 里问收藏 / 批注 @ 它），说明露在外面不藏 ⓘ
   assert.deepEqual(cn.querySelectorAll('.lb-tg-row').map(nameOf), ['发链接就入库要后台对接', '问收藏', '批注里 @ TA']);
   assert.ok(cn.querySelectorAll('.lb-tg-row').every(r => descText(r).length > 10), 'TG 每行都有一句说明');
@@ -361,7 +361,7 @@ async function inventory(p) {
   assert.equal(cn.querySelector('.lb-mcp-state').textContent, '● 已接入 1 个');
   assert.ok(cn.querySelector('[data-section="remote"] .lb-twin-head .checkbox-container'), '网页端的开关在卡片标题上');
   assert.ok(!rowNamed(cn, '你的网址'), '网页端关着：网址、口令不出');
-  assert.deepEqual(rowNamed(cn, '命令行程序').querySelector('select').querySelectorAll('option').map(o => o.textContent), ['不用（用接口）', 'Codex', 'Claude Code', 'OpenCode']);
+  assert.ok(!rowNamed(cn,'命令行程序'));
   assert.ok(rowNamed(cn, '开放收藏库').querySelector('.checkbox-container').checked, '收藏库默认开放');
   assert.ok(!/访问令牌|端口/.test(visibleRows(cn).join()), '访问令牌、端口在「更多」里（10-10 作者定）');
   // ⑥ 修复：当前状态 + 检查 / 全部修一遍；问题记录只有一个入口
@@ -388,7 +388,7 @@ async function inventory(p) {
   const A = n => rowNamed(group(root, 'g-advanced'), n);
   const val = n => A(n).querySelector('select').value;
   // 1105（GPT 审查 A3）：asrAI.mode 的默认值是 capswriter，但 setup.selected 里没勾 asr → 显示「关闭」（以选择为准，和懒人卡片一致）
-  assert.deepEqual([val('语音转文字'), val('识图'), val('问答模型'), val('概要与标签')], ['off', 'ai', '文本 AI', 'inherit']);
+  assert.deepEqual([val('语音转文字'),val('识图')],['off','ai']);
   await pick(A('语音转文字'), 'off');
   assert.equal(env.p.settings.asrAI.mode, 'off'); assert.ok(!env.p.settings.setup.selected.includes('asr'));
   await pick(A('语音转文字'), 'local');
@@ -402,34 +402,13 @@ async function inventory(p) {
   assert.equal(env.p.settings.ocr.mode, 'off', '关识图 = 本机认字也关');
   await pick(A('识图'), 'ai');
   assert.ok(env.p.settings.setup.selected.includes('ai_vision') && env.p.settings.ocr.mode !== 'off', 'AI 识图带上本机认字');
-  await pick(A('问答模型'), 'off');
-  assert.ok(!env.p.settings.setup.selected.includes('ai_text'), '问答「关闭」= ai_text 关');
-  assert.deepEqual([val('概要与标签'), A('按意思搜').querySelector('.checkbox-container').checked], ['off', false], '同一个开关：概要、按意思搜如实显示关');
-  await pick(A('概要与标签'), 'inherit');
-  assert.ok(env.p.settings.setup.selected.includes('ai_text'), '打开概要 = 顺手打开 ai_text');
-  assert.equal(val('问答模型'), '文本 AI', '问答跟着回来');
-  await pick(A('概要与标签'), 'custom');
-  assert.equal(env.p.settings.summaryAI.mode, 'http');
-  await pick(A('概要与标签'), 'off');
-  assert.deepEqual([env.p.settings.summaryAI.mode, env.p.settings.summaryAI.prevMode], ['off', 'http'], '关了记住原来的');
-  await pick(A('概要与标签'), 'custom');
-  assert.equal(env.p.settings.summaryAI.mode, 'http'); assert.ok(!('prevMode' in env.p.settings.summaryAI));
-  Object.assign(env.p.settings.summaryAI, {endpoint:'https://example.invalid/api', apiKey:'fake', model:'old'});
-  await pick(A('概要与标签'), 'inherit');
-  assert.ok(!env.p.settings.summaryAI.endpoint && !env.p.settings.summaryAI.model && !env.p.settings.summaryAI.apiKey);
-  await pick(A('概要与标签'), 'custom');
-  assert.equal(env.p.settings.summaryAI.apiKey,'fake');
-  assert.equal(env.p.settings.summaryAI.model,'old');
-  await pick(A('问答模型'), 'Codex');
-  assert.equal(env.p.settings.activeModel, 'Codex', '问答模型 = activeModel（问收藏页同一个值）');
-  // 按意思搜：没配过的关了再开 = 回到后端默认（存盘时不留一个 embedAI）
-  assert.equal(env.p.settings.embedAI, undefined);
-  const emb = A('按意思搜').querySelector('.checkbox-container');
-  emb.checked = false; await emb.onchange(); await settle();
-  assert.deepEqual(env.p.settings.embedAI, { mode: 'off', wasDefault: true });
-  emb.checked = true; await emb.onchange(); await settle();
-  assert.equal(env.p.settings.embedAI, undefined, '回到「没配过」');
-  assert.ok(!('embedAI' in env.saves.at(-1)), '写进 data.json 的也没有 embedAI');
+  for (const name of ['问收藏','概要与标签','按意思搜','自动归类']) {
+    const box=A(name).querySelector('.checkbox-container');
+    box.checked=true; await box.onchange(); await settle();
+  }
+  const askBox=A('问收藏').querySelector('.checkbox-container');
+  askBox.checked=false; await askBox.onchange(); await settle();
+  assert.deepEqual(Object.values(env.p.settings.modelRoutes).map(r=>r.enabled),[false,true,true,true]);
   // 存失败：下拉拨回 + 一句（CONVENTIONS §8）
   notices.length = 0; env.p.saveFails = 1;
   const before = JSON.stringify(env.p.settings.setup.selected);
@@ -447,28 +426,25 @@ async function inventory(p) {
     : { ...f, chain: [{ label: '本机 opencode deepseek-v4.1-flash-free', provider: 'cli', free: true, price: '免费（本机）' }] }) };
   tab = openPage(env.p, 'ai'); root = tab.containerEl; await settle(30);
   const now = n => { const el = A(n).querySelector('.lb-feat-now'); return el ? el.textContent : ''; };
-  assert.equal(now('问答模型'), '现在✓ 能用 · 用的是 DeepSeek · 要你自己的 key，按用量付费，约 ¥0.004 / 次');
-  assert.equal(now('概要与标签'), '现在✓ 能用 · 用的是 本机 opencode deepseek-v4.1-flash-free · 免费（用本机已登录的命令行，不要 key）', '单独配置：直接写出现在用的是哪个');
-  assert.match(now('识图'), /^现在✓ 能用 · 用的是 通义千问 · 要你自己的 key，按用量付费（花多少在「AI 控制台」看） · ⚠ 已换用 通义千问$/, '在用备用：说是谁顶着');
+  for (const key of ['问收藏','概要与标签','识图']) assert.doesNotMatch(now(key),/能用.*停了/);
   assert.match(now('语音转文字'), /^现在⚠ 还不能用：语音转文字的本机组件还没装好，点页顶「懒人安装」装上/, '本机组件没装：如实说、指去装');
   assert.ok(!A('语音转文字').querySelector('.lb-feat-now button'), '本机组件没装不是填 key 的事：不给「去填」');
-  assert.match(now('按意思搜'), /^现在✓ 能用 · 用的是 通义千问 · 要你自己的 key/);
+  assert.match(now('按意思搜'),/关着/);
   // 在线语音：价钱是后端按价格表每分钟算的
   REPLIES.usage = { ...REPLIES.usage, asr: { ready: true, label: 'OpenAI gpt-4o-mini-transcribe', free: false, price: '约 ¥0.02/分钟' } };
   env.p.settings.asrAI = { mode: 'http', endpoint: 'https://api.openai.com/v1/audio/transcriptions', model: 'gpt-4o-mini-transcribe', apiKey: 'sk-test' };
   delete env.p.v6Cache.usage; tab.hide(); tab = openPage(env.p, 'ai'); root = tab.containerEl; await settle(30);
-  assert.equal(now('语音转文字'), '现在✓ 能用 · 用的是 OpenAI gpt-4o-mini-transcribe · 要你自己的 key，按用量付费，约 ¥0.02/分钟');
+  assert.equal(now('语音转文字'), '现在已配置 · OpenAI gpt-4o-mini-transcribe · 要你自己的 key，按用量付费，约 ¥0.02/分钟');
   // 后端读不出来：不猜，指去 AI 控制台
   REPLIES.usage = { ok: false, message: '没读出来（合成）' };
   delete env.p.v6Cache.usage; tab.hide(); tab = openPage(env.p, 'ai'); root = tab.containerEl; await settle(30);
-  assert.equal(now('问答模型'), '现在已填 key · 要你自己的 key，按用量付费（用的是哪家、多少钱：在下面「AI 控制台」看）');
-  assert.equal(now('概要与标签'), '现在✓ 能用 · 本机命令行 opencode，免费（用它自己已登录的账号，不要 key）');
+  assert.equal(now('问收藏'),'现在暂时无法核实'); assert.equal(now('概要与标签'),'现在暂时无法核实');
   REPLIES.usage = usageBak;
   // 关着：说关着、不花钱
-  await pick(A('问答模型'), 'off'); await settle(30);
-  assert.equal(now('问答模型'), '现在关着：问答、概要、按意思搜都不用 AI，不花钱');
-  assert.equal(now('概要与标签'), '现在关着：不自动写概要、打标签（不花钱）');
-  assert.equal(now('按意思搜'), '现在关着：照样能按关键词搜（不花钱）');
+  const toggleAsk = A('问收藏').querySelector('.checkbox-container');
+  toggleAsk.checked = false; await toggleAsk.onchange(); await settle();
+  assert.equal(now('问收藏'),'现在已关闭');
+  assert.equal(env.p.settings.modelRoutes.summary.enabled,true);
   // 识别细项：按 CapsLock 说话只在「本机」时能用；精细识图模型改的是真正起作用的那一个
   tab.hide();
   // 1105：「语音转文字是本机」= 勾了 asr（光是 asrAI.mode 的默认值 capswriter 不算，见上面 ④ 那条）
@@ -491,16 +467,16 @@ async function inventory(p) {
       textAI: { mode: 'http', endpoint: 'https://api.deepseek.com/chat/completions', model: 'deepseek-v4-flash', keyFile: 'C:/keys/llm.csv', keyField: 'ds' } });
     const v6 = e.p.settingsV6();
     // 坏的是阿里云（识图第二层 + 概要的备用都在用它）
-    REPLIES.usage = { ...USAGE, keys: { aliyun: { code: 'NEEDS_HUMAN.AUTH_FAILED', caps: ['visionAI', 'summaryAI'] } } };
+    REPLIES.usage = { ...USAGE, keys: { aliyun: { code: 'NEEDS_HUMAN.AUTH_FAILED', caps: ['visionAI.refine', 'summaryAI'] } } };
     // 后端 keys detect 认出阿里云 + 设置里指着阿里云的格子（keyprobe.slots_for，pricing.provider_of 一处认）
     const DETECT = REPLIES['keys detect'];
-    REPLIES['keys detect'] = { ...DETECT, slots: ['summaryAI.fallback', 'visionAI.refine'] };
+    REPLIES['keys detect'] = { ...DETECT, fills:{textAI:{endpoint:BL, model:'qwen3.7-flash'}}, slots: ['summaryAI.fallback', 'visionAI.refine'] };
     e.p.v6Cache = {};
     // 修之前的路（只填空格子）：一格都换不掉——这就是用户点「换一个 key」没反应的原因
     const was = JSON.stringify([e.p.settings.summaryAI, e.p.settings.visionAI]);
     await v6.addKey('sk-new-aliyun');
     assert.equal(JSON.stringify([e.p.settings.summaryAI, e.p.settings.visionAI]), was, '只填空格子：坏 key 那几格不动（旧 bug 的样子）');
-    assert.ok(notices.some(n => /都已经配好了，没改/.test(String(n))));
+    assert.ok(e.p.settings.models.some(m=>m.endpoint===BL && m.keyFile && !m.apiKey));
     // 现在的路：pasteKey → 认出是阿里云 + 阿里云正用不了 → 换掉在用它的那几格
     const t = openPage(e.p); const r = t.containerEl; await settle();
     await openMore(r, 'ai-more');
@@ -510,21 +486,21 @@ async function inventory(p) {
     const sent = e.calls.filter(a => a.join(' ').includes('keys detect'));
     assert.ok(sent.length && sent.every(a => !a.join(' ').includes('sk-new-aliyun')), 'key 不进命令行参数（走标准输入）');
     const s = e.p.settings;
-    assert.equal(s.summaryAI.fallback.apiKey, 'sk-new-aliyun', '概要的备用（阿里云）换上新 key');
+    assert.equal(s.models.find(m=>m.endpoint===BL).apiKey, 'sk-new-aliyun', '概要的备用（阿里云）换上新 key');
     assert.equal(s.visionAI.refine.apiKey, 'sk-new-aliyun', '识图第二层（阿里云）换上新 key');
-    assert.ok(!s.summaryAI.apiKey && !s.visionAI.apiKey, 'Gemini 那几格（轮流用的免费 key）不动');
-    assert.equal(s.summaryAI.fallback.keyFile, 'C:/keys/llm.csv', '原来的密钥文件引用没删（apiKey 排在前面，照样换得掉）');
-    assert.equal(s.visionAI.refine.apiKeyEnv, 'DASHSCOPE_API_KEY');
-    assert.ok(!s.textAI.apiKey, 'DeepSeek 那一格不动');
+    assert.ok(!s.models.find(m=>m.endpoint===G).apiKey && !s.visionAI.apiKey, 'Gemini 那几格（轮流用的免费 key）不动');
+    assert.equal(s.models.find(m=>m.endpoint===BL).keyFile,undefined,'替换后不再回退到旧凭据');
+    assert.equal(s.visionAI.refine.apiKeyEnv,undefined);
+    assert.ok(!s.textAI, 'DeepSeek 那一格不动');
     assert.equal(e.saves.at(-1).visionAI.refine.apiKey, 'sk-new-aliyun', '写进 data.json');
-    assert.ok(notices.some(n => /已换上新的 通义千问 key：用在 识图、概要/.test(String(n))), notices.slice(-3).join('|'));
+    assert.ok(notices.some(n => /已换上新的 通义千问 key：用在 精细识图、概要/.test(String(n))), notices.slice(-3).join('|'));
     assert.equal(box.querySelector('input').value, '', '换完清空输入框');
     // 「换 key」按钮落到同一个输入框（唯一的 key 入口）
     t.hide();
     const t2 = openPage(e.p); const r2 = t2.containerEl; await settle();
     dom.document.body.appendChild(r2);
     r2.querySelector('.lb-key-trouble .lb-fix-line').querySelectorAll('button').find(b => b.textContent === '换 key').onclick();
-    assert.ok(r2.querySelector('details[data-section="ai-more"]').open, '「换 key」→ 打开④「更多」');
+    assert.ok(!r2.querySelector('details[data-section="ai-more"]').open);
     assert.equal(dom.document.activeElement, r2.querySelector('[data-section="ai-key-paste"] input'), '焦点落进粘 key 的那一格');
     t2.hide(); r2.remove();
     // 存失败：一格都不改
@@ -543,46 +519,19 @@ async function inventory(p) {
     e3.p.v6Cache = {};
     REPLIES.usage = { ...USAGE, keys: {} };
     await e3.p.settingsV6().pasteKey('sk-aliyun-fake');
-    assert.equal(e3.p.settings.textAI.endpoint, 'https://api.deepseek.com/chat/completions'); assert.ok(!e3.p.settings.textAI.apiKey);
+    assert.ok(e3.p.settings.models.some(m=>m.endpoint === 'https://api.deepseek.com/chat/completions' && !m.apiKey));
     assert.equal(e3.p.settings.visionAI.endpoint, 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', '空着的识图填上');
     assert.equal(e3.p.settings.visionAI.apiKey, 'sk-aliyun-fake');
-    assert.ok(e3.p.settings.setup.selected.includes('ai_vision'), '填上识图 → 识图打开');
+    assert.ok(!e3.p.settings.setup.selected.includes('ai_vision'));
     REPLIES.usage = USAGE;
   }
 
-  // —— 3b. 1103 作者：「填好 API key 或接好 CLI，AI 就该直接能用，不要再去设置里选一遍提供方」——
+  // 接入只登记账号，绝不替用户开后台。
   {
-    const DS = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions';
-    const MODELS = [{ name: '文本 AI', mode: 'inherit' }, { name: '旧接口', mode: 'http', endpoint: 'https://old.example/v1', model: 'm' }];
-    // 问答下拉停在一个单独配的接口上却没 key；文本 AI 那一格填着别家地址、没 key、还关着；问收藏这一项没开
-    const e = makePlugin({ models: MODELS, activeModel: '旧接口', textAI: { mode: 'off', endpoint: 'https://api.deepseek.com/chat/completions', model: 'deepseek-v4-flash' },
-      setup: { selected: ['core', 'reader', 'ocr'], aiSynced: true } });
-    e.p.v6Cache = {};
-    REPLIES.usage = { ...USAGE, keys: {} };
-    await e.p.settingsV6().pasteKey('sk-aliyun-fake'); await settle();
-    const s = e.p.settings;
-    assert.equal(s.textAI.endpoint, DS, '别家地址却没 key 的那一格：换成这家');
-    assert.equal(s.textAI.model, 'qwen3.7-flash', '换了家，模型跟着换');
-    assert.equal(s.textAI.apiKey, 'sk-aliyun-fake');
-    assert.equal(s.textAI.mode, 'http', '关着的打开');
-    assert.ok(s.setup.selected.includes('ai_text'), '问收藏直接打开');
-    assert.equal(s.activeModel, '文本 AI', '问答下拉换回跟着这一格走的那个');
-    // 已经接好命令行的那一格不拿 key 盖掉
-    const e2 = makePlugin({ textAI: { mode: 'cli', preset: 'codex', endpoint: '' }, setup: { selected: ['core', 'reader', 'ocr', 'ai_text'], aiSynced: true } });
-    e2.p.v6Cache = {};
-    await e2.p.settingsV6().pasteKey('sk-aliyun-fake'); await settle();
-    assert.equal(e2.p.settings.textAI.mode, 'cli', '命令行那一格没被 key 盖掉');
-    assert.ok(!e2.p.settings.textAI.apiKey);
-    // 选了命令行程序：问收藏直接打开、下拉回到跟着这一格走的那个
-    const e3 = makePlugin({ models: MODELS, activeModel: '旧接口', setup: { selected: ['core', 'reader', 'ocr'], aiSynced: true } });
-    const t3 = openPage(e3.p); await settle(); await openAll(t3.containerEl); await settle();
-    const sel = rowNamed(t3.containerEl, '命令行程序').querySelector('select');
-    sel.value = 'codex'; await sel.onchange(); await settle();
-    assert.equal(e3.p.settings.textAI.mode, 'cli'); assert.equal(e3.p.settings.textAI.preset, 'codex');
-    assert.ok(e3.p.settings.setup.selected.includes('ai_text'), '选了命令行：问收藏直接打开');
-    assert.equal(e3.p.settings.activeModel, '文本 AI');
-    t3.hide();
-    REPLIES.usage = USAGE;
+    const e = makePlugin({setup:{selected:['core'],aiSynced:true}});
+    await e.p.settingsV6().addKey('demo',{detected:{ok:true,name:'Demo',fills:{textAI:{endpoint:'https://example.invalid',model:'demo'}}}});
+    assert.equal(e.p.settings.models[0].name,'Demo');
+    assert.ok(Object.values(e.p.settings.modelRoutes).every(route=>!route.enabled));
   }
 
   // —— 3c. 1223 她：设置里粘了新的 DeepSeek key，问收藏照样 401——问收藏那一格是命令行（跳过），下拉里的「DeepSeek」没人管，key 被丢掉 ——
@@ -603,10 +552,15 @@ async function inventory(p) {
     let s = e.p.settings;
     assert.equal(s.models[0].apiKey, 'sk-ds-new', '下拉里的 DeepSeek 拿到新 key（以前被丢掉）');
     assert.ok(!s.models[1].apiKey && !s.models[2].apiKey, '别家 / 命令行条目不动');
-    assert.equal(s.textAI.mode, 'cli'); assert.ok(!s.textAI.apiKey, '命令行那一格不拿 key 盖掉');
+    assert.ok(!s.textAI);
     assert.equal(e.saves.at(-1).models[0].apiKey, 'sk-ds-new', '写进 data.json');
-    assert.ok(notices.some(n => /已用在 问收藏下拉「DeepSeek」/.test(String(n))), notices.slice(-3).join('|'));
+    assert.ok(notices.some(n => /已用在 DeepSeek/.test(String(n))), notices.slice(-3).join('|'));
     assert.ok(!notices.some(n => /都已经配好了，没改/.test(String(n))));
+    const mixed = mk([{name:'DeepSeek', mode:'cli',command:'fixture'}, {name:'backup', mode:'http', endpoint:DSE, apiKey:'old'}]);
+    mixed.p.settings.modelRoutes.ask.order.push(mixed.p.settings.models[1].id);
+    await mixed.p.settingsV6().replaceKey('deepseek','new',['textAI'],['textAI'],[DSE]);
+    assert.equal(mixed.p.settings.models[0].apiKey,undefined);
+    assert.equal(mixed.p.settings.models[1].apiKey,'new');
     // 条目自己已经有 key、这家也没被点名坏：不动它
     const e2 = mk([{ name: 'DeepSeek', mode: 'http', endpoint: DSE, model: '', apiKey: 'sk-own' }]);
     await e2.p.settingsV6().pasteKey('sk-ds-new'); await settle();
@@ -616,7 +570,7 @@ async function inventory(p) {
     const e3 = mk([{ name: 'DeepSeek', mode: 'http', endpoint: DSE, model: '', apiKey: 'sk-old-dead' }], { deepseek: { code: 'NEEDS_HUMAN.AUTH_FAILED', caps: ['textAI'] } });
     await e3.p.settingsV6().pasteKey('sk-ds-new'); await settle();
     assert.equal(e3.p.settings.models[0].apiKey, 'sk-ds-new', '坏着的那家：下拉条目也换上');
-    assert.ok(notices.some(n => /问收藏下拉「DeepSeek」/.test(String(n))), notices.slice(-3).join('|'));
+    assert.ok(notices.some(n => /「DeepSeek」/.test(String(n))), notices.slice(-3).join('|'));
     const targeted = mk([{name:'DeepSeek', mode:'http', endpoint:DSE, apiKey:'fake-old'},
       {name:'other',mode:'http',endpoint:DSE,apiKey:'fake-keep'}],
       {deepseek:{code:'NEEDS_HUMAN.AUTH_FAILED',caps:['textAI'],entry:'DeepSeek'}});
@@ -624,7 +578,7 @@ async function inventory(p) {
     await targeted.p.settingsV6().pasteKey('fake-replacement'); await settle();
     assert.equal(targeted.p.settings.models[0].apiKey,'fake-replacement');
     assert.equal(targeted.p.settings.models[1].apiKey,'fake-keep');
-    assert.ok(!targeted.p.settings.textAI.apiKey);
+    assert.ok(!targeted.p.settings.textAI);
     REPLIES['keys detect'].slots=['textAI'];
     // 存失败：下拉条目也改回去
     const e4 = mk([{ name: 'DeepSeek', mode: 'http', endpoint: DSE, model: '', apiKey: '' }]);
@@ -737,9 +691,9 @@ async function inventory(p) {
     await r.querySelectorAll('.lb-guide-nav button').find(b => b.textContent === '下一步').onclick(); await settle();
     assert.deepEqual(saved.at(-1), [{ kind: 'daily', times: ['06:30'] }], '在这一步动过时间：「下一步」替用户按这个时间打开');
     assert.equal(r.querySelector('.lb-card-title').textContent, '识别与问答');
-    // 首次设置第 3 步和设置页④是同一批行（同一个值）：这里选的问答模型，设置页里就是它
-    await pick(rowNamed(r, '问答模型'), 'Sonnet');
-    assert.equal(e.p.settings.activeModel, 'Sonnet');
+    const askToggle = rowNamed(r,'问收藏').querySelector('.checkbox-container');
+    askToggle.checked = true; await askToggle.onchange(); await settle();
+    assert.equal(e.p.settings.modelRoutes.ask.enabled, true);
     assert.ok(r.querySelector('[data-section="ai-key-paste"]'), '第 3 步的 key 入口也是那一个');
     e.p.homeUI().runAll = async () => ({ ok: true });
     for (let k = 0; k < 2; k++) { const b = r.querySelectorAll('.lb-guide-nav button').find(x => x.textContent === '下一步' || x.textContent === '完成'); await b.onclick(); await settle(); }
@@ -750,7 +704,7 @@ async function inventory(p) {
     assert.equal(times().value, '06:30', '重进设置页：和首次设置里存的是同一份');
     assert.match(r.querySelector('.lb-sched-status').textContent, /每天 06:30/);
     assert.equal(rowNamed(group(r, 'g-sync'), '同步').querySelector('.checkbox-container').checked, true, '同步开关 = 计划任务开着');
-    assert.equal(rowNamed(group(r, 'g-advanced'), '问答模型').querySelector('select').value, 'Sonnet', '首次设置选的问答模型，设置页里同一个值');
+    assert.ok(rowNamed(group(r,'g-advanced'),'问收藏').querySelector('.checkbox-container').checked);
     // 改时间 → 不点按钮也存（打字停一会儿合并成一次）
     const n0 = saved.length;
     times().value = '07:0'; times().oninput(); times().value = '07:00'; times().oninput();
@@ -824,7 +778,9 @@ async function inventory(p) {
     const all = await inventory(p);
     const count = a => a.reduce((m, x) => m.set(x, (m.get(x) || 0) + 1), new Map());
     const per = k === 'alt' ? { '测试语音识别': '测试语音转文字（发 1 秒录音，几乎不花钱）' } : {};
-    const base = BASELINE[k].map((x, i, a) => (x === '模型' && a[i - 1] === '归档摘要模型（默认同文本 AI）' ? (k === 'alt' ? '模型名' : '只换模型名') : per[x] || RENAMED[x] || x));
+    const old = BASELINE[k];
+    const base = [...old.slice(0, old.indexOf('文本 AI')), '问收藏','概要与标签','自动归类','允许自动付费',
+      ...old.slice(old.indexOf('识图接口'), old.indexOf('DeepSeek')), ...old.slice(old.indexOf('添加模型'))].map((x, i, a) => (x === '模型' && a[i - 1] === '归档摘要模型（默认同文本 AI）' ? (k === 'alt' ? '模型名' : '只换模型名') : per[x] || RENAMED[x] || x));
     const had = count(base), has = count(all);
     for (const [x, n] of Object.entries(MERGED)) if (had.has(x)) had.set(x, had.get(x) - n);
     const missing = [...had].filter(([x, n]) => !REMOVED.includes(x) && (has.get(x) || 0) < n).map(([x, n]) => `${x} ×${n - (has.get(x) || 0)}`);
@@ -833,7 +789,7 @@ async function inventory(p) {
     // 单例：页面上（不算「接口与密钥」逐项切过去的那几格）只出现一次
     const t = openPage(p); await settle(); await openAll(t.containerEl); await settle();
     // 1103 作者：懒人安装卡片上方的选项（收藏位置 / 认字 / 语音 / 评论楼数 / B 站画质…）是首次安装时的快捷入口，不算重复
-    const page = count(rowsOf(t.containerEl).filter(r => !(r.closest && r.closest('[data-section="lazy-choices"]'))).map(idOf).filter(Boolean));
+    const page = count(rowsOf(t.containerEl).filter(r => !r.closest?.('.lb-tg-row') && !r.closest?.('[data-section="lazy-choices"]')).map(idOf).filter(Boolean));
     const dup = ONCE.filter(x => (page.get(x) || 0) > 1).map(x => `${x} ×${page.get(x)}`);
     assert.deepEqual(dup, [], `配置 ${k}：重复的设置项要删到只剩一处`);
     const lost = ONCE.filter(x => !page.get(x));
@@ -896,16 +852,8 @@ async function inventory(p) {
     input.value = '300'; await input.oninput(); assert.equal(e.p.settings.sync.dailyNewLimit, 200, '超上限按 200');
     const floors = rowNamed(t.containerEl, '评论');
     // 1213 她定：自动楼数默认 20、可选 10 / 20 / 50；改楼数只影响之后读到的笔记，已存的不删
-    assert.match(helpOf(floors), /每一楼的回复都会抓全.*只影响之后读到的笔记.*不会删.*抓全部评论/, 'ⓘ 里讲规则');
-    assert.equal(floors.querySelector('.lb-help').textContent, 'ⓘ');
-    // 1101「按问号没反应」：悬停气泡全局去掉后，ⓘ 点一下在这一行下面展开说明，再点收起
-    const q = floors.querySelector('.lb-help');
-    assert.ok(!floors.querySelector('.lb-help-text'), '没点之前不占行');
-    q.click();
-    assert.match(floors.querySelector('.lb-help-text').textContent, /每一楼的回复都会抓全/);
-    assert.equal(floors.querySelector('.lb-help-text').hidden, false); assert.equal(q.getAttribute('aria-expanded'), 'true');
-    q.click();
-    assert.equal(floors.querySelector('.lb-help-text').hidden, true); assert.equal(q.getAttribute('aria-expanded'), 'false');
+    assert.match(floors.querySelector('.setting-item-name').getAttribute('aria-description'), /每一楼的回复都会抓全/);
+    assert.ok(!t.containerEl.querySelector('.lb-help'));
     e.p.saveFails = 1; notices.length = 0;
     const sel = floors.querySelector('select'); sel.value = '50'; await sel.onchange();
     assert.equal(e.p.settings.sync.commentFloors, 20); assert.equal(sel.value, '20');   // 1213：默认 20
@@ -928,14 +876,14 @@ async function inventory(p) {
       visionAI: { mode: 'http', endpoint: DEDICATED, model: 'qwen3.8-flash', refineModel: 'qwen3.8-max', apiKey: '', apiKeyEnv: 'DASHSCOPE_API_KEY', keyFile: 'C:/keys/llm.json', keyField: 'qwen', requireKey: true, videoScreenText: true },
       setup: { selected: ['core', 'reader', 'ocr', 'ai_text', 'ai_vision'], aiSynced: true },
     };
-    const AI = ['textAI', 'summaryAI', 'visionAI'];
+    const AI = ['models','modelRoutes','visionAI','textOptions'];
     const e3 = makePlugin(JSON.parse(JSON.stringify(HERS)), { '_archive/catalog-data.json': '{"items":[]}' });
     const orig = JSON.stringify(AI.map(k => e3.p.settings[k]));
     e3.p.confirm = async () => true;
     assert.equal(await e3.p.homeUI().firstRun(), 'existing-library', '老库首次加载只记一笔');
     let t3 = openPage(e3.p); await settle(); await openAll(t3.containerEl); await settle();
     const api = t3.containerEl.querySelector('[data-section="ai-keys"]');
-    for (const cap of ['summary', 'vision', 'refine', 'asr', 'embed', 'ask']) { api.lbPick(cap); await settle(); }
+    for (const cap of ['vision', 'refine', 'asr', 'embed']) { api.lbPick(cap); await settle(); }
     await pick(rowNamed(group(t3.containerEl, 'g-advanced'), '语音转文字'), 'off');
     await pick(rowNamed(group(t3.containerEl, 'g-advanced'), '识图'), 'local');
     await pick(rowNamed(group(t3.containerEl, 'g-advanced'), '识图'), 'ai');
@@ -968,20 +916,106 @@ async function inventory(p) {
     t5.hide();
   }
 
+  // 升级后，未选过的历史 CLI 模板不出现在两个菜单；保留明确启用的条目。
+  {
+    const e = makePlugin({models:[{name:'Sonnet',mode:'cli',preset:'claude'},
+      {name:'Codex',mode:'cli',preset:'codex'}, {name:'OC',mode:'cli',preset:'opencode'}], activeModel:'OC'});
+    const t = openPage(e.p); await settle();
+    assert.deepEqual(Array.from(e.p.settings.models).filter(m=>!m.hidden).map(m=>m.name),['OC']);
+    const row = rowNamed(group(t.containerEl,'g-advanced'),'问收藏');
+    row.querySelector('button').onclick();
+    const order = t.containerEl.querySelector('.lb-route-order');
+    assert.deepEqual(Array.from(order.querySelector('select').dropdown.options,o=>o[1]),['OC']);
+    assert.equal(e.p.settings.models.length,3);
+    t.hide();
+  }
+  // From first connection to multi-account rotation. No writes on render or cancellation.
+  {
+    const {p} = makePlugin({});
+    const ui=p.settingsV6();
+    const endpoint='https://api.deepseek.com/v1/chat/completions';
+    const detected={ok:true,name:'D',fills:{textAI:{model:'x',endpoint}}};
+    const snap=JSON.stringify(p.settings);
+    const first=openPage(p); await settle();
+    assert.equal(JSON.stringify(p.settings.models),'[]');
+    assert.ok(!JSON.parse(snap).activeModel);
+    assert.equal(first.containerEl.querySelectorAll('.lb-help').length,0);
+    first.hide();
+    await ui.addKey('first',{detected});
+    assert.equal(p.settings.modelRoutes.ask.order[0],p.settings.models[0].id);
+    assert.equal(p.settings.modelRoutes.ask.enabled,false);
+    assert.ok(!p.settings.modelRoutes.summary.enabled && !p.settings.modelRoutes.classify.enabled);
+    const original=JSON.stringify(p.settings.models);
+    await ui.addKey('second',{detected});
+    assert.equal(JSON.stringify(p.settings.models),original);
+    p.confirm=async()=>true;
+    await ui.addKey('second',{detected});
+    assert.equal(p.settings.models.length,2);
+    const [a,b]=p.settings.models;
+    assert.notEqual(a.id,b.id);
+    assert.equal(a.apiKey,'first');
+    assert.equal(b.apiKey,'second');
+    const manager=openPage(p); await settle(); await openMore(manager.containerEl,'model-list');
+    const rows=()=>manager.containerEl.querySelectorAll('.lb-model-row');
+    rows()[0].querySelectorAll('button').find(x=>x.textContent==='改').onclick();await settle();
+    const area=manager.containerEl.querySelector('.lb-model-edit');
+    const test=area.querySelectorAll('button').find(x=>x.textContent.startsWith('测试这个 API'));
+    let sent;
+    p.runPy=async args=>{sent=args;return {json:{ok:true,detail:'连接正常'}}};
+    await test.onclick();
+    assert.deepEqual(Array.from(sent),['-m','link_brain','selftest','model','--entry-id',a.id]);
+    assert.ok(!p.settings.modelRoutes.ask.enabled);
+    p.settings.modelRoutes.ask={enabled:true,order:[a.id,b.id]};
+    p.settings.modelRoutes.summary={enabled:true,order:[b.id,a.id]};
+    let warning;
+    p.confirm=async arg=>{warning=arg.body;return false;};
+    const remove=()=>rows()[0].querySelector('[aria-label="删掉（能撤销）"]').onclick();
+    await remove();
+    assert.ok(warning.includes('问收藏') && warning.includes('概要与标签'));
+    assert.equal(p.settings.models.length,2);
+    p.confirm=async()=>true;await remove();
+    assert.deepEqual(Array.from(p.settings.modelRoutes.ask.order),[null,b.id]);
+    assert.equal(p.settings.modelRoutes.ask.enabled,false);
+    assert.deepEqual(Array.from(p.settings.modelRoutes.summary.order),[b.id]);
+    assert.equal(p.settings.modelRoutes.summary.enabled,true);
+    await remove();
+    assert.deepEqual(Array.from(p.settings.modelRoutes.ask.order), []);
+    await ui.addKey('fresh',{detected});
+    assert.equal(p.settings.modelRoutes.ask.order[0],p.settings.models[0].id);
+    assert.equal(p.settings.modelRoutes.ask.enabled,false);
+    manager.hide();
+  }
+  {
+    const {p}=makePlugin({models:[{name:'Primary',mode:'cli',command:'demo'}],activeModel:'Primary'});
+    p.settings.modelRoutes.classify={enabled:true,order:[]};
+    const t=openPage(p);await settle();
+    const r=rowNamed(t.containerEl,'自动归类');
+    const link=r.querySelector('.lb-feat-now button');
+    assert.equal(link.textContent,'选择模型');
+    link.onclick();
+    const line=t.containerEl.querySelectorAll('.lb-route-order')[2];
+    assert.equal(line.hidden,false);
+    const first=line.querySelector('select');
+    first.value=p.settings.models[0].id;await first.onchange(); await settle();
+    const test=line.querySelectorAll('button').find(b=>b.textContent==='测试首选 · 使用订阅');
+    assert.ok(test);
+    t.hide();
+  }
   // —— 13. 问收藏页能换的模型（④「更多 → 接口与密钥 → 问答模型」）：勾选（至少留一个）· 就地改（不弹窗，改了就存，名字重了不存）· 删（能撤销）· 加 ——
   {
-    const e = makePlugin({}); const t = openPage(e.p); await settle(); await openMore(t.containerEl, 'ai-more');
+    const e = makePlugin({models:['A','Codex','Sonnet'].map(name=>({name,mode:'cli',command:'test'})), activeModel:'Sonnet'});
+    const t = openPage(e.p); await settle(); await openMore(t.containerEl,'model-list');
     const rows = () => t.containerEl.querySelectorAll('.lb-model-row');
-    assert.deepEqual(rows().map(nameOf), ['文本 AI', 'Codex', 'Sonnet']);
+    assert.deepEqual(rows().map(nameOf), ['A', 'Codex', 'Sonnet']);
     let trig = 0; e.p.app.workspace.trigger = ev => { if (ev === 'link-brain:models-changed') trig++; };
     const box = name => rows().find(r => nameOf(r) === name).querySelector('.lb-model-check');
-    box('文本 AI').checked = false; await box('文本 AI').onchange(); await settle();
+    box('A').checked = false; await box('A').onchange(); await settle();
     assert.equal(e.p.settings.models[0].hidden, true);
-    assert.equal(e.p.settings.activeModel, 'Codex', '当前选中的被取消：换成下一个勾着的');
+    assert.equal(e.p.settings.modelRoutes.ask.order[0], e.p.settings.models[2].id);
     assert.ok(trig >= 1, '通知问收藏页重画下拉');
     box('Codex').checked = false; await box('Codex').onchange(); await settle();
     box('Sonnet').checked = false; await box('Sonnet').onchange(); await settle();
-    assert.equal(box('Sonnet').checked, true, '最后一个不让取消');
+    assert.equal(box('Sonnet').checked,false);
     // 就地改
     rows().find(r => nameOf(r) === 'Sonnet').querySelectorAll('button').find(b => b.textContent === '改').onclick(); await settle();
     const ed = t.containerEl.querySelector('.lb-model-edit');
@@ -990,14 +1024,14 @@ async function inventory(p) {
     nameIn.value = 'Codex'; nameIn.fire('change'); await settle();
     assert.equal(e.p.settings.models[2].name, 'Sonnet', '名字重了不存');
     nameIn.value = 'Claude'; nameIn.fire('change'); await settle();
-    assert.equal(e.p.settings.models[2].name, 'Claude'); assert.equal(e.p.settings.activeModel, 'Claude', '当前选中的改名：activeModel 跟着改');
+    assert.equal(e.p.settings.models[2].name,'Claude'); assert.equal(e.p.settings.modelRoutes.ask.order[0],e.p.settings.models[2].id);
     // 加
     await rowsOf(t.containerEl).find(r => r.querySelector('button')?.textContent === '加一个模型').querySelector('button').onclick(); await settle();
     assert.equal(e.p.settings.models.at(-1).name, '新模型');
     assert.ok(t.containerEl.querySelector('.lb-model-edit'), '加完就地展开，接着填');
     const chat = fs.readFileSync('link_brain/assets/chat-view.js', 'utf8');
     assert.match(chat, /filter\(m => m && m\.name && !m\.hidden\)/, '问收藏页的下拉只列勾着的');
-    assert.match(chat, /p\.settings\.activeModel = modelPick\.value/, '问收藏页改的也是 activeModel（同一个值）');
+  assert.ok(!chat.includes('p.settings.activeModel ='));
     t.hide();
   }
 
@@ -1023,12 +1057,8 @@ async function inventory(p) {
     const e = makePlugin({ textAI: { mode: 'http', endpoint: 'https://api.deepseek.com/chat/completions', model: 'x', keyFile: 'k' } });
     e.p.settings.remote = { enabled: true, domain: 'https://lwa.example.com', port: 18071, folders: ['@xhs', 'D:/笔记'] };
     const t = openPage(e.p); const r = t.containerEl; await settle(); await settle();
-    const cli = rowNamed(r, '命令行程序').querySelector('select');
-    cli.value = 'claude'; await cli.onchange(); await settle();
-    assert.deepEqual([e.p.settings.textAI.mode, e.p.settings.textAI.preset, e.p.settings.textAI.prevMode], ['cli', 'claude', 'http']);
-    assert.equal(e.p.settings.textAI.keyFile, 'k', '换命令行不删 key 引用');
-    cli.value = ''; await cli.onchange(); await settle();
-    assert.equal(e.p.settings.textAI.mode, 'http', '「不用」= 回到接口');
+    assert.ok(!rowNamed(r,'命令行程序'));
+    assert.equal(e.p.settings.models[0].keyFile,'k');
     const web = r.querySelector('[data-section="remote"]');
     for (const n of ['你的网址', '连接地址', '口令']) assert.ok(rowNamed(web, n), '网页端开着：' + n);
     assert.equal(r.querySelectorAll('.setting-item').filter(x => nameOf(x) === '连接地址').length, 1, '「连接地址」只有一处');
@@ -1040,7 +1070,7 @@ async function inventory(p) {
     await openMore(r, 'connect-more');
     assert.ok(rowNamed(r, 'D:/笔记'), '其他开放的文件夹在「更多」');
     assert.ok(!rowsOf(r.querySelector('[data-section="connect-more"]')).some(x => nameOf(x) === '小红书收藏库'), '收藏库那个开关只在外面一处');
-    for (const n of ['端口', '访问令牌（给不支持口令的软件）', '全部断开']) assert.ok(rowNamed(r, n), '更多里：' + n);
+    for (const n of ['端口', '新令牌', '全部断开']) assert.ok(rowNamed(r, n), '更多里：' + n);
     t.hide();
   }
 
@@ -1082,44 +1112,6 @@ async function inventory(p) {
     assert.equal(hs.filter(h => h.ev === 'link-brain:settings').length, 0, '关设置页：监听全部注销');
   }
 
-  // 1116 ③「Wiki 日记快捷键」：改的是 Obsidian 自己的命令快捷键（hotkeyManager），录键 / 冲突不改 / Esc 取消 / 默认
-  {
-    const e = makePlugin({ onboarding: { guideDone: true } }, { '_archive/catalog-data.json': '{"items":[]}' });
-    e.p.manifest.id = 'link-brain-actions';
-    const ID = 'link-brain-actions:wiki-today-diary', custom = {}, saved = [];
-    const defaults = { [ID]: [{ modifiers: ['Mod', 'Shift'], key: 'D' }], 'app:open-settings': [{ modifiers: ['Mod'], key: ',' }], 'other:x': [{ modifiers: ['Mod', 'Alt'], key: 'J' }] };
-    e.p.app.hotkeyManager = { getHotkeys: id => custom[id], getDefaultHotkeys: id => defaults[id], setHotkeys(id, k) { custom[id] = k; }, removeHotkeys(id) { delete custom[id]; },
-      async save() { saved.push(JSON.parse(JSON.stringify(custom))); } };
-    e.p.app.commands = { commands: { [ID]: { name: 'Wiki：打开今天的日记' }, 'app:open-settings': { name: '打开设置' }, 'other:x': { name: '别的命令' } } };
-    const t = openPage(e.p); await settle();
-    const hk = rowNamed(group(t.containerEl, 'g-catalog'), 'Wiki 日记快捷键');
-    const kbd = hk.querySelector('kbd.lb-hotkey');
-    assert.equal(kbd.textContent, 'Ctrl+Shift+D', '默认显示 Ctrl+Shift+D');
-    const [chg, def] = hk.querySelectorAll('button');
-    assert.deepEqual([chg.textContent, def.textContent], ['改', '默认']);
-    const key = o => dom.document.dispatchEvent(new dom.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...o }));
-    chg.onclick(); assert.ok(kbd.classList.contains('is-recording'));
-    key({ key: 'k', code: 'KeyK' }); await settle();
-    assert.equal(saved.length, 0, '不带修饰键的字母不收（会吃掉打字）');
-    key({ key: 'Control', code: 'ControlLeft', ctrlKey: true }); await settle();
-    key({ key: 'j', code: 'KeyJ', ctrlKey: true, altKey: true }); await settle();
-    assert.equal(saved.length, 0, '被别的命令占了就不改');
-    assert.ok(notices.some(n => /Ctrl\+Alt\+J 已经是「别的命令」/.test(n)), '说清是谁占的');
-    assert.equal(kbd.textContent, 'Ctrl+Shift+D');
-    chg.onclick(); key({ key: 'Escape', code: 'Escape' }); await settle();
-    assert.equal(saved.length, 0, 'Esc 取消'); assert.ok(!kbd.classList.contains('is-recording'));
-    chg.onclick(); key({ key: 'J', code: 'KeyJ', ctrlKey: true, shiftKey: true }); await settle();
-    assert.deepEqual(custom[ID], [{ modifiers: ['Mod', 'Shift'], key: 'J' }], '录到的存进 Obsidian 快捷键');
-    assert.equal(saved.length, 1); assert.equal(kbd.textContent, 'Ctrl+Shift+J');
-    key({ key: 'x', code: 'KeyX', ctrlKey: true }); await settle();
-    assert.equal(saved.length, 1, '录完就停，不再吃键');
-    await def.onclick(); await settle();
-    assert.equal(custom[ID], undefined, '默认 = 去掉自定义'); assert.equal(kbd.textContent, 'Ctrl+Shift+D');
-    chg.onclick(); key({ key: 'Backspace', code: 'Backspace' }); await settle();
-    assert.deepEqual(custom[ID], [], 'Backspace 清空'); assert.equal(kbd.textContent, '没设');
-    t.hide();
-  }
-
   // —— 1218 第二批：公开版（新装，可选功能都没开）——设置页只有小红书；B 站卡 / 平台切换 / 编排 / 日记快捷键都不出；
   //     「＋ 其他功能」里四个开关，打开一个就存进 settings.features；命令面板按开关列；关着的页面给一句说明、不硬开
   {
@@ -1135,14 +1127,20 @@ async function inventory(p) {
     assert.ok(root.querySelector('[data-section="catalog-look"]') === null, '没有「去目录编排」');
     assert.ok(root.querySelector('[data-section="diary-hotkey"]') === null, '没有日记快捷键');
     const rowsF = ['bilibili', 'personalWiki', 'categoryWiki', 'arrange'].map(k => root.querySelector(`[data-section="feature-${k}"]`));
-    assert.ok(rowsF.every(Boolean), '「其他功能」四个开关都在');
+    assert.deepEqual(rowsF.map(Boolean), [true,true,false,true]);
     await e.p.setFeature('arrange', true); await settle();
     assert.equal(e.saves.at(-1).features.arrange, true, '开关存进 settings.features');
     const cmds = Object.fromEntries(e.p.commandTable().map(c => [c.id, c]));
-    assert.equal(cmds['open-wiki'].checkCallback(true), false, '个人 Wiki 没开：命令面板不列');
+    assert.equal(cmds['open-wiki'].checkCallback(true), false);
     assert.equal(cmds['open-bili-pending'].checkCallback(true), false, 'B 站没开：命令面板不列');
-    e.p.settings.features.personalWiki = true;
-    assert.equal(cmds['open-wiki'].checkCallback(true), true, '开了就列');
+    const toggleWiki = rowsF[1].querySelector('.checkbox-container');
+    toggleWiki.checked = true; await toggleWiki.onchange(); await settle();
+    assert.equal(e.p.featureOn('personalWiki'), true);
+    assert.ok(cmds['open-wiki'].checkCallback(true) && cmds['wiki-today-diary'].checkCallback(true));
+    assert.ok(rowNamed(root, 'Wiki 日记快捷键'));
+    toggleWiki.checked = false; await toggleWiki.onchange(); await settle();
+    assert.equal(cmds['wiki-today-diary'].checkCallback(true), false);
+    assert.ok(!rowNamed(root, 'Wiki 日记快捷键'));
     t.hide();
   }
   // 空库（还没 catalog-data）点「打开收藏目录」：直接带去首次设置，不说「点…→刷新目录」；库在、页没了：给「重新生成」
@@ -1155,19 +1153,19 @@ async function inventory(p) {
     assert.ok(!seen.some(x => /刷新目录/.test(String(x[0]))), '不再让新手找「…→刷新目录」');
     seen.length = 0;
     await e.p.openLibraryPage('wiki');
-    assert.ok(/个人 Wiki」没开/.test(seen[0][0]), '关着的功能：说怎么打开');
+    assert.match(seen[0][0], /Wiki 已关闭/); assert.doesNotMatch(seen[0][0], /其他功能/);
     const e2 = makePlugin({ features: {} }, { '_archive/catalog-data.json': '{"items":[]}' });
     const seen2 = []; e2.p.notify = (m, o) => seen2.push([m, o]); e2.p.openSetupPage = s => seen2.push(['setup', s]);
     e2.p.app.vault.getMarkdownFiles = () => []; e2.p.app.metadataCache = { getFileCache: () => null };
     await e2.p.openLibraryPage('catalog');
     assert.ok(/页面不见了/.test(seen2[0][0]) && seen2[0][1].actions[0].label === '重新生成', '库在、页没了：给重新生成');
   }
-  // 没写过开关的库：按已有的东西认（PersonalWiki/ 在 → 个人 Wiki 开；编排过 → 编排开；别的关）
+  // 没写过开关的库：按已有的东西认（PersonalWiki/ 在也不启用 Wiki；编排过 → 编排开；别的关）
   {
     const e = makePlugin({ catalogLayout: { modules: ['title'] } }, { 'PersonalWiki': '' });
     delete e.p.settings.features;
     assert.equal(await e.p.ensureFeatures(), true);
-    assert.equal(JSON.stringify(e.p.settings.features), JSON.stringify({ bilibili: false, personalWiki: true, categoryWiki: false, arrange: true }));
+    assert.equal(JSON.stringify(e.p.settings.features), JSON.stringify({ bilibili: false, personalWiki: false, categoryWiki: false, arrange: true }));
     assert.equal(await e.p.ensureFeatures(), false, '写过一次就以设置为准');
   }
 

@@ -328,6 +328,8 @@ def _ctx(tmp_path, local=False):
 
 def test_mcp_ask_with_thread_id_locks_first_source(monkeypatch, tmp_path):
     monkeypatch.setenv("LINK_BRAIN_ASK_TURNS", str(tmp_path / "t.json"))
+    # Old turns have no source types. Their two public notes still exist in this library.
+    monkeypatch.setattr(ask, "load_items", lambda: PARENT["ordered_sources"])
     ask_turns.record("tA", {k: v for k, v in PARENT.items() if k != "turn_id"})
     seen = {}
 
@@ -349,6 +351,8 @@ def test_mcp_ask_with_thread_id_locks_first_source(monkeypatch, tmp_path):
 
 def test_mcp_ask_expand_excludes_previous_and_fallback_binding_marks_lead(monkeypatch, tmp_path):
     monkeypatch.setenv("LINK_BRAIN_ASK_TURNS", str(tmp_path / "t.json"))
+    # Old turns have no source types. Their two public notes still exist in this library.
+    monkeypatch.setattr(ask, "load_items", lambda: PARENT["ordered_sources"])
     ask_turns.record("tA", {k: v for k, v in PARENT.items() if k != "turn_id"})
     seen = {}
     monkeypatch.setattr(ask, "answer", lambda q, **kw: seen.update(kw, question=q) or {"status": "ok", "markdown": "新地方[来源1]", "sources": [], "related": []})

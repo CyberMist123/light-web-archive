@@ -153,7 +153,7 @@ C:\link-brain\vault\
     "body": "第一段正文。\n第二段正文 #摄影 #相机",
     "hashtags": ["摄影", "相机"],
     "links": [
-      {"url": "https://github.com/CyberMist123/link-brain", "text": "仓库在这", "where": "body"}
+      {"url": "https://github.com/CyberMist123/light-web-archive", "text": "仓库在这", "where": "body"}
     ],
     "author": {
       "user_id": "5f00000000000000000000a0",

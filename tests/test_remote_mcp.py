@@ -178,7 +178,7 @@ def test_oauth_full_flow_with_sdk_client_then_three_tools(remote):
         async with remote_probe.oauth_session(remote.base, PASS) as s:
             names = sorted(t.name for t in (await s.list_tools()).tools)
             assert names == sorted(["search", "read", "image", "files", "topics", "selections", "recent", "history",
-                                    "index", "wiki", "guide", "skills"])   # 1218：个人 Wiki 开关没开就不列 pwiki
+                                    "index", "guide", "skills"])
             ro = {t.name: t.annotations.readOnlyHint for t in (await s.list_tools()).tools}
             assert ro["read"] and ro["files"] and ro["topics"] and ro["selections"]
             err, roots = await remote_probe.call(s, "files", {})

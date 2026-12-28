@@ -2,7 +2,7 @@
 
 作者的规则（10-09 晚）：
 - 楼数 = 至少抓到这么多。调小不删已抓的（续读一律并集合并，删掉的评论也留着）；调大 = 旧笔记自动排进后台续读，补到新楼数。
-- 同步读不完的自动续读直到补齐，不靠用户手点；缺口 > 0 的每晚都续；连着几次补不上才进问题面板，照实说原因。
+- 同步读不完的自动续读直到补齐，不靠用户手点；缺口 > 0 的每晚都续；连着几次补不上就放慢重试，记录原因。
 - 碰号照旧：读取服务的熔断 / 开页间隔 / 账号锁一样不少。撞验证就停，这一趟结束（不再停下干等）。
 
 缺口按**存下来的评论**现算（不靠读取组件当时报的 comment_load）：前 N 楼里「原站显示的回复数 > 存下的回复数」就是缺口。
@@ -51,7 +51,7 @@ WORK_MIN = int(os.environ.get("LWA_WORK_MIN") or 60)
 REST_MIN = int(os.environ.get("LWA_REST_MIN") or 30)
 # 1206：篇间默认休息与 comments-fill.cmd 对齐为 180–420 秒（3–7 分钟），防止插件 --detach 漏传环境变量退回 60–180 秒
 DEFAULT_FETCH_REST = "180,420"
-NO_PROGRESS_LIMIT = 3       # 连着这么多次续读都没多拿到 → 不再自动续，进问题面板（照实说原因）
+NO_PROGRESS_LIMIT = 3       # 连着这么多次续读都没多拿到 → 改为间隔几天再试
 # 1126：只展开某几楼（expand）时，连着这么多次开了页、缺口一条没少（不管停因是不是「预算到 / 被取消」）也算补不上。
 # 11-25 那篇 1916 条评论的热帖：要补的 3 楼早排到很深，每次滚 7 分钟、翻 700 多楼、预算到点 cancelled——停因在 NOT_A_REAL_TRY 里，
 # no_progress 永远不涨，一小时一趟开了一整天。只有读取组件自己没点（楼中楼闸 / 限频 / 风控）的不算。
@@ -768,7 +768,7 @@ def fill_one(item_id: str, *, floors: int | None = None, verbose: bool = False, 
     if not manual and is_skipped(state):
         return {**base, "filled": False, "missing_after": sc["missing"], "reason": "这篇你说不补了"}
     if not manual and is_stuck(state, floors):
-        return {**base, "filled": False, "missing_after": sc["missing"], "reason": "连着几次补不上，已记进问题面板"}
+        return {**base, "filled": False, "missing_after": sc["missing"], "reason": "连着几次补不上，后台会间隔几天再试"}
 
     before_missing, before_floors = sc["missing"], sc["stored"]
     from . import restricted
@@ -1720,9 +1720,11 @@ def run(args, *, sleep: Callable[[float], None] = time.sleep, clock: Callable[[]
                     nap(max(8.0, random.uniform(lo, hi)) if hi > 0 else 0, state="running", current=None,
                         message=status.text("补评论") + " · 这篇网页版要验证，歇一会儿再看下一篇")
                     continue
-                problems.report(STEP, "TRANSIENT.STEP_CRASHED", errtext(exc)[:200], item_id=item_id, title=entry["title"])
+                unavailable = isinstance(exc, xhs.AdapterError) and "暂时无法浏览" in str(exc)
+                if not unavailable:  # note_failure 已记录原帖暂不可读，仍计入下方连续失败保护
+                    problems.report(STEP, "TRANSIENT.STEP_CRASHED", errtext(exc)[:200], item_id=item_id, title=entry["title"])
                 synclog.note("comments", item_id, False, title=entry["title"], reason=errtext(exc)[:200],
-                             code="TRANSIENT.STEP_CRASHED", retry=["comments", item_id, "--fill"])
+                             code=CODE_INCOMPLETE if unavailable else "TRANSIENT.STEP_CRASHED", retry=["comments", item_id, "--fill"])
                 failed.append({"item_id": item_id, "error": str(exc)[:200]})
                 if isinstance(exc, xhs.AdapterError) and str(getattr(exc, "code", "") or "") != "DISCONNECTED":
                     fail_streak.append(item_id)
@@ -1748,7 +1750,7 @@ def run(args, *, sleep: Callable[[float], None] = time.sleep, clock: Callable[[]
                          "mode": out.get("mode")})
             print(f"[comments] {datetime.now():%H:%M:%S} {item_id}《{entry['title'][:30]}》{out.get('mode')}："
                   f"缺 {out.get('missing_before')} → {out.get('missing_after')}"
-                  + ("，补齐了" if out.get("done") else "，连着补不上，进问题面板" if out.get("stuck") else
+                  + ("，补齐了" if out.get("done") else "，暂未补齐，后台会间隔几天再试" if out.get("stuck") else
                      "，网页版要验证才能看：记进问题面板，等你点「打开验证」" if out.get("restricted") else "，下次接着补"),
                   file=sys.stderr)
             if out.get("done"):

@@ -26,10 +26,6 @@ from . import ai_config, providers
 RERANK_PATH = "/api/v1/services/rerank/text-rerank/text-rerank"
 DEFAULT_HOST = "https://dashscope.aliyuncs.com"
 BODY_CHARS = 500
-# key / 主机没单独填时依次借这几个能力的配置（千问 key 通常在归档摘要的 keyFile 里）
-_BORROW_FROM = ("summaryAI", "textAI", "visionAI", "embedAI")
-
-
 class RerankError(RuntimeError):
     """精排失败；调用方据此回退 RRF。"""
 
@@ -46,35 +42,33 @@ def enabled(settings: dict[str, Any] | None = None) -> bool:
 def _aliyun_base(url: Any) -> str:
     """千问系接口（*.aliyuncs.com，含 MaaS 网关）的 scheme://host；别家返回空。"""
     parts = urlsplit(str(url or "").strip())
-    if parts.scheme in ("http", "https") and (parts.hostname or "").endswith("aliyuncs.com"):
+    if parts.scheme in ("https", "http") and (parts.hostname or "").endswith(".aliyuncs.com"):
         return f"{parts.scheme}://{parts.netloc}"
     return ""
 
 
-def endpoint(settings: dict[str, Any]) -> str:
-    url = str(_cfg(settings).get("endpoint") or "").strip()
-    if url:
-        return url
-    for cap in _BORROW_FROM:
-        cfg = settings.get(cap)
-        base = _aliyun_base(cfg.get("endpoint")) if isinstance(cfg, dict) else ""
-        if base:
-            return base + RERANK_PATH
-    return DEFAULT_HOST + RERANK_PATH
+def _connection(settings):
+    own = _cfg(settings)
+    address = str(own.get("endpoint") or "").strip()
+    if any(own.get(k) for k in ai_config.CREDENTIALS):
+        return address or DEFAULT_HOST + RERANK_PATH, own
+    source = ai_config.dashscope_source(settings, endpoint=address, rerank=True)
+    if source is None:
+        source = settings.get("embedAI") or {}
+    base = _aliyun_base(source.get("endpoint"))
+    if base.startswith("https://") and (not address or _aliyun_base(address) == base):
+        return address or base + RERANK_PATH, source
+    if address and _aliyun_base(address) != DEFAULT_HOST:
+        return address, {}
+    return address or DEFAULT_HOST + RERANK_PATH, {"apiKeyEnv": "DASHSCOPE_API_KEY"}
 
 
-def _key(settings: dict[str, Any]) -> str:
-    key, _ = providers.resolve_key(_cfg(settings))
-    if key:
-        return key
-    for cap in _BORROW_FROM:
-        cfg = settings.get(cap)
-        if isinstance(cfg, dict) and _aliyun_base(cfg.get("endpoint")):
-            key, _ = providers.resolve_key(cfg)
-            if key:
-                return key
-    key, _ = providers.resolve_key({"apiKeyEnv": "DASHSCOPE_API_KEY"})
-    return key
+def endpoint(settings):
+    return _connection(settings)[0]
+
+
+def _key(settings):
+    return providers.resolve_key(_connection(settings)[1])[0]
 
 
 def compact_doc(item: dict[str, Any]) -> str:

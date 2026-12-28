@@ -8,7 +8,7 @@
 
 另有可选的 **B 站收藏**、**个人 Wiki**、**分类 wiki** 和 **目录编排**，默认关闭，在设置「03 目录与批注 → ＋ 其他功能」里打开。归档保存在本机，不配任何 AI key 也能归档、浏览、搜索。
 
-> **Windows x64 桌面预览版 · 0.2.6**　[下载插件 ZIP](https://github.com/CyberMist123/link-brain/releases/download/0.2.6/link-brain-actions-0.2.6.zip) · [版本说明和已知问题](https://github.com/CyberMist123/link-brain/releases/tag/0.2.6)
+> **Windows x64 桌面预览版 · 0.2.6**　[下载插件 ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.6/link-brain-actions-0.2.6.zip) · [版本说明和已知问题](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.6)
 
 ## 安装插件
 
@@ -24,7 +24,7 @@
 
 ```text
 请帮我在 Windows 上安装 Link Brain。
-仓库 https://github.com/CyberMist123/link-brain
+仓库 https://github.com/CyberMist123/light-web-archive
 先读 main 分支的 docs/WINDOWS-BETA-CHECKLIST.md 和 scripts/install-windows.ps1。
 请检查 Obsidian、Git、uv、Go 1.24+。缺系统工具时先告诉我，别自行改安全设置。
 克隆 main，在一个新的独立收藏库里运行安装脚本，安装 Python 依赖、读取组件和 Obsidian 插件。
@@ -36,7 +36,7 @@
 自己运行也可以。准备好 **Git、uv、Go 1.24+ 和 Obsidian**，在准备存放项目的目录里打开 PowerShell：
 
 ```powershell
-git clone --depth 1 --branch main https://github.com/CyberMist123/link-brain.git LinkBrain
+git clone --depth 1 --branch main https://github.com/CyberMist123/light-web-archive.git LinkBrain
 if ($LASTEXITCODE -eq 0) { .\LinkBrain\scripts\install-windows.ps1 }
 ```
 

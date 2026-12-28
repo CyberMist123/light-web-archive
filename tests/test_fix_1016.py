@@ -121,11 +121,11 @@ def test_summary_403_switches_to_text_model(monkeypatch):
 
 
 def _seed_object():
-    sk, sid = "web", "fix1016"
+    sk, sid = "xiaohongshu", "fix1016"
     od = storage.object_dir(sk, sid)
     raw = storage.raw_dir(sk, sid, 1)
     raw.mkdir(parents=True, exist_ok=True)
-    storage.write_json(od / "meta.json", {"current_version": 1, "item_id": f"{sk}-{sid}", "title": "t"})
+    storage.write_json(od / "meta.json", {"current_version": 1, "item_id": f"xhs-{sid}", "title": "t"})
     storage.write_json(raw / "source.json", {"note": {"title": "t", "desc": "正文"}, "comments": []})
     return sk, sid
 

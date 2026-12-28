@@ -191,6 +191,10 @@ function readerLeaf() { try { return provider()?.archiveLeaves?.(root)?.reader |
 let openGen = 0, openChain = Promise.resolve();
 function openNote(source, compare = false, context = '', fromCite = null, seg = null) {
   const src = typeof source === 'string' ? { note: source } : source;
+  if (src?.source_kind === 'wiki') {
+    if (LB.feature('personalWiki')) return LB.openNote(src.note);
+    return;
+  }
   if (src?.source_kind === 'saved') { openSavedInline(src, fromCite); return; }
   if (!src?.note) return;
   userAt = 0; dragging = false;   // 点来源这一下不是在滚（之前滚到一半的不算）
@@ -727,8 +731,8 @@ LB.style('lbchat-style', LB.brandFontCss() + `
 .lbchat-user .lbchat-qmark.is-follow{display:block;margin:0 0 2px;font-size:var(--lb-fs-micro);font-weight:400;line-height:1.5;}
 /* ⑤ 回答排版：标题别太大、段距行距舒服、列表缩进正常、引用块浅色左线；跟随主题变量（明暗都行） */
 .lbchat .lbchat-turn{margin-bottom:28px;}
-.lbchat .lbchat-user{font-size:14px;line-height:1.7;padding:9px 15px;border-radius:16px 16px 4px 16px;color:var(--lb-ink);}
-.lbchat .lbchat-answer{font-size:14.5px;line-height:1.85;color:var(--lb-ink);}
+.lbchat .lbchat-user{font-size:var(--font-text-size,16px);line-height:1.65;padding:9px 15px;border-radius:16px 16px 4px 16px;color:var(--lb-ink);}
+.lbchat .lbchat-answer{font-size:var(--font-text-size,16px);line-height:1.8;color:var(--lb-ink);}
 /* 1026 她：回答要像排好版的文档——小节标题比正文大、带一点暖色；列表每条之间留气口；「**关键词**——白话解释」的加粗词醒目 */
 .lbchat .lbchat-answer{--lb-ans-head:var(--lb-ink);}
 .lbchat .lbchat-answer p{margin:0 0 .9em;}
@@ -1204,7 +1208,8 @@ ${LB.siteHeaderCss()}
 .lbchat .lbchat-scopechip button.lbchat-scopechip-x:hover,.lbchat .lbchat-editchip button.lbchat-scopechip-x:hover{color:var(--lb-ink);background:var(--background-modifier-hover)!important;}
 .lbchat button.lbchat-scopetag{font:inherit;font-size:var(--lb-fs-micro);height:auto;padding:0;border:0!important;box-shadow:none!important;background:transparent!important;color:var(--lb-faint);cursor:pointer;display:block;margin:0 0 2px;}
 .lbchat button.lbchat-scopetag:hover{color:var(--link-color);}
-.lbchat-elapsed{color:var(--lb-faint);font-variant-numeric:tabular-nums;}
+.lbchat .lbchat-phase,.lbchat .lbchat-elapsed{font-size:max(13px,calc(var(--font-text-size,16px) - 2px));}
+.lbchat-elapsed{color:var(--lb-muted);font-variant-numeric:tabular-nums;}
 .lbchat-genstat{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:12.5px;color:var(--lb-muted);}
 .lbchat-bgbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;max-width:850px;width:100%;box-sizing:border-box;margin:0 auto 6px;padding:4px 14px;font-size:12.5px;color:var(--lb-muted);}
 .lbchat-bgbar[hidden]{display:none;}
@@ -1340,12 +1345,18 @@ function aiReady(name) {
   return null;
 }
 // A17：保留当前选择（原来选中的还在列表里就不变）；没配好的模型标「（未配置）」
+let temporaryModel = "";
 const fillModels = () => {
-  const keep = modelPick.value;
+  const keep = (cfg().models || []).find(m => temporaryModel && (m.id || m.name) === temporaryModel && !m.hidden);
+  const route = cfg().modelRoutes?.ask;
+  const preferred = route && (cfg().models || []).find(m => m.id === route.order?.[0]);
   modelPick.empty(); const list = (cfg().models || []).filter(m => m && m.name && !m.hidden);   // 1015：设置里没勾的模型不进下拉
-  if (!list.length || readOnly) { modelPick.hidden = true; return; } modelPick.hidden = false;
+  if (preferred && !list.includes(preferred)) list.unshift(preferred);
+  if (!list.length || readOnly || route?.enabled === false) { temporaryModel = ''; modelPick.hidden = true; paintModelBtn(); return; } modelPick.hidden = false;
   for (const m of list) modelPick.createEl('option', { text: m.name + (aiReady(m.name) === false ? '（未配置）' : '') }).value = m.name;
-  modelPick.value = list.some(m => m.name === keep) ? keep : list.some(m => m.name === cfg().activeModel) ? cfg().activeModel : list[0].name;
+  if (!keep) temporaryModel = '';
+  if (!preferred && route) modelPick.createEl('option', {text:'选择本次模型'}).value = '';
+  modelPick.value = keep?.name || preferred?.name || (route ? '' : list[0].name);
   try { paintModelBtn(); } catch {}   // 首次调用时按钮还没建（TDZ），之后每次重填都同步
 };
 // 1026 她：模型下拉换成上拉卡片（照 Codex 那种）：圆角浮层「选择模型」，每行一个模型、当前的打勾；原生 select 留着当状态（别处都读它）
@@ -1355,7 +1366,7 @@ const closeModelPop = () => { if (!modelPop) return; try { document.removeEventL
 const paintModelBtn = () => {
   modelBtn.hidden = modelPick.hidden;
   modelBtn.empty();
-  modelBtn.createSpan({ cls: 'lbchat-modelbtn-name', text: modelPick.value || '' });
+  modelBtn.createSpan({ cls: 'lbchat-modelbtn-name', text: modelPick.value || '选择本次模型' });
 };
 modelBtn.onclick = e => {
   e?.stopPropagation?.();
@@ -1363,10 +1374,14 @@ modelBtn.onclick = e => {
   const pop = document.body.createDiv({ cls: 'lbchat-modelpop', attr: { role: 'listbox' } });
   pop.createDiv({ cls: 'lbchat-modelpop-title', text: '选择模型' });
   for (const opt of [...modelPick.options]) {
+    if (!opt.value || cfg().models?.some(m => m.hidden && m.name === opt.value)) continue;
     const off = aiReady(opt.value) === false;
     const row = pop.createDiv({ cls: 'lbchat-modelpop-item' + (opt.value === modelPick.value ? ' is-on' : '') + (off ? ' is-off' : ''), attr: { role: 'option' } });
     const name = row.createSpan({ cls: 'lbchat-modelpop-name', text: opt.value });
-    if (off) name.createSpan({ cls: 'lbchat-modelpop-sub', text: '未配置' });
+    if (off) {
+      const missing = provider()?.modelState?.(opt.value)?.why === '未找到 CLI';
+      name.createSpan({ cls: 'lbchat-modelpop-sub', text: missing ? '未找到 CLI' : '未配置' });
+    }
     row.createSpan({ cls: 'lbchat-modelpop-check', text: opt.value === modelPick.value ? '✓' : '' });
     row.onclick = () => { modelPick.value = opt.value; modelPick.onchange?.(); paintModelBtn(); closeModelPop(); };
   }
@@ -1379,9 +1394,19 @@ modelBtn.onclick = e => {
   modelPop = pop;
 };
 LB.onUnload(() => closeModelPop());
-fillModels();
+function refreshModels() {
+  fillModels();
+  const read = provider()?.readModelStatus?.();
+  if (read) read.then(() => { if (modelPick.isConnected) { fillModels(); paintCfgHint(); } }).catch(() => {});
+}
+refreshModels();
 paintModelBtn();
-modelPick.onchange = async () => { const p = provider(); paintCfgHint(); if (!p) return; p.settings.activeModel = modelPick.value; await p.saveSettings?.(); };
+modelPick.onchange = () => {
+  const picked = cfg().models?.find(m => m.name === modelPick.value);
+  const preferred = cfg().modelRoutes?.ask?.order?.[0];
+  temporaryModel = preferred && picked?.id === preferred ? '' : picked?.id || modelPick.value;
+  paintCfgHint();
+};
 // 语音：点一下开始录，再点一下结束；识别结果直接填进输入框（不加 /）。全局按住 CapsLock 也行。
 const mic = composer.createEl('button', { cls: 'lbchat-mic', attr: { title: '语音提问（再点一次结束）' } }); mic.type = 'button';
 mic.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
@@ -1934,7 +1959,7 @@ function drawActions(acts, el, t) {
     if (!readOnly) mk('编辑', 'lbchat-edit', 'edit').onclick = () => editAnswer(el, t, true);
   }
   const copy = mk('复制', 'lbchat-copy', 'copy');
-  copy.onclick = async () => { try { await navigator.clipboard.writeText(t.content + '\n\n' + (t.sources || []).map(sourceText).join('\n\n')); copy.setText('已复制'); } catch { copy.setText('复制失败'); } };
+  copy.onclick = async () => { try { await navigator.clipboard.writeText(t.content + '\n\n' + (t.sources || []).filter(sourceVisible).map(sourceText).join('\n\n')); copy.setText('已复制'); } catch { copy.setText('复制失败'); } };
   if (readOnly) return;
   // A3：双击不再进编辑（留给选词复制）；操作行的「编辑」原地替换正文
   if (!report) mk('编辑', 'lbchat-edit', 'edit').onclick = () => editAnswer(el, t, true);
@@ -1946,7 +1971,7 @@ function drawActions(acts, el, t) {
     exportBtn.onclick = async () => {
       const used = new Set([...t.content.matchAll(CITE_IN_TEXT())].map(m => Number(m[1])));
       const gone = new Set(t.removed || []);
-      const currentSources = (t.sources || []).filter(s => !gone.has(srcKey(s))).map(s => ({ ...s, cited: used.has(Number(s.citation)) }));
+      const currentSources = (t.sources || []).filter(s => sourceVisible(s) && !gone.has(srcKey(s))).map(s => ({ ...s, cited: used.has(Number(s.citation)) }));
       const keptRelated = (t.related || []).filter(s => !gone.has(srcKey(s)));
       const dropped = [...(t.sources || []), ...(t.related || [])].filter(s => gone.has(srcKey(s)));
       exportBtn.disabled = true; exportBtn.setText(copyMode ? '复制中…' : '导出中…');
@@ -2005,7 +2030,8 @@ function drawActions(acts, el, t) {
 }
 // 目录卡（1015 先目录后展开）：「1 · 标题 · 作者 · 命中点 · [来源类型]」每条可单独展开，顶上「全部展开」；标题点开来源（右侧）
 function drawTocCard(box, el, t) {
-  const toc = t.answerMode === 'toc' && !t.failed ? (t.toc || []) : [];
+  const toc = t.answerMode === 'toc' && !t.failed
+    ? (t.toc || []).filter(it => !t.sources?.some(s => s.id === it.id && !sourceVisible(s))) : [];
   if (!toc.length) return;
   const card = box.createEl('div', { cls: 'lbchat-tocard' });
   const head = card.createEl('div', { cls: 'lbchat-tocard-head' });
@@ -2271,8 +2297,9 @@ function fmtTs(ts) { try { const d = new Date(ts); return `${String(d.getMonth()
 // ── 回答下面的来源（第 10 批）：「主要依据」= 送进模型的那些（带 [来源N]），「其他相关」= 候选池其余（默认收起）。
 // A1：× 之后那行留在原位划掉（本页内），只剩「恢复」；summary 计数按留下的算。重开页面后被删的照旧不显示
 const srcKey = s => s.id || s.note || s.title;
+function sourceVisible(src) { return src.source_kind !== 'wiki' || LB.feature('personalWiki'); }
 function drawSources(box, el, t) {
-  const primary = t.sources || [], related = t.related || [];
+  const primary = (t.sources || []).filter(sourceVisible), related = (t.related || []).filter(sourceVisible);
   if (!primary.length && !related.length) return;
   const removed = new Set(t.removed || []);
   const canEdit = !readOnly && !isBusy();
@@ -2336,6 +2363,7 @@ function drawSources(box, el, t) {
       pick.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
       pick.onclick = e => { e?.stopPropagation?.(); const now = !selected.has(key); if (now) selected.set(key, src); else selected.delete(key); pick.classList.toggle('is-on', now); pick.setAttribute('aria-checked', String(now)); line.classList.toggle('is-picked', now); paintBulk(); };
     }
+    if (src.source_kind === 'wiki') line.createEl('span', { cls: 'lbchat-src-kind', text: 'Wiki' });
     if (src.source_kind === 'saved') line.createEl('span', { cls: 'lbchat-src-kind', text: '我保存的' });
     const a = line.createEl('a', { text: label });
     const where = evidenceWhere(src);
@@ -2597,7 +2625,9 @@ async function submit(raw, opts = {}) {
   const sc = Array.isArray(opts.sourceIds) || ex ? null : (opts.scope || scope);
   const ids = ex ? ex.ids : Array.isArray(opts.sourceIds) ? opts.sourceIds : sc ? sc.ids : null;
   const reask = Array.isArray(ids);
-  const bound = !reask && !fresh ? boundIds() : [];
+  const wikiOn = LB.feature('personalWiki');
+  const canUse = t => wikiOn || !Array.isArray(t?.sources) || !t.sources.some(s => s.source_kind === 'wiki');
+  const bound = !reask && !fresh && canUse(lastAnswer()) ? boundIds() : [];
   // 1026 她：「追问」= 接着这段聊——不再在上一答的来源里重新检索（检索一轮就够），带对话直接问模型，模型可以用自己的知识；
   // 新回答沿用上一答未划掉的来源，里面的 [来源N] 照样能点；若中途手动「加入来源」加了上一答正文没出现过的新笔记，切回 sourceIds 读新笔记正文
   const prevAns = lastAnswer();
@@ -2651,15 +2681,19 @@ async function submit(raw, opts = {}) {
     await drawn; follow();
     // 展开只带被展开那一答（问题 + 回答）当上下文：省 token，也不会被当成新话题
     const exTurn = ex ? session.turns.find(x => x.id === ex.of) : null;
-    const history = ex ? (exTurn ? [{ role: 'user', content: exTurn.q || ex.q || '' }, { role: 'assistant', content: exTurn.content }] : [])
-      : session.turns.filter(t => t.role === 'user' || t.role === 'assistant').filter(t => !t.failed)
+    const history = ex ? (exTurn && canUse(exTurn) ? [{ role: 'user', content: exTurn.q || ex.q || '' }, { role: 'assistant', content: exTurn.content }] : [])
+      : session.turns.filter(t => t.role === 'user' || t.role === 'assistant').filter(t => !t.failed && canUse(t))
         .map(t => ({ role: t.role === 'assistant' ? 'assistant' : 'user', content: t.content })).slice(0, -1);
     // 会话级约束显式传给后端：没排除 / 没保留时请求和以前一模一样
     const constraints = { ...(session.excluded.length ? { excludeIds: [...session.excluded] } : {}), ...(session.pinned.length ? { pinIds: [...session.pinned] } : {}) };
     // 1018 v2.1 §5：接着这段问时带上一答的 turn_id / 会话线 id（后端按它继承来源、解析「第 N 篇」）；新话题 / 展开不带
-    const prevAnswer = (ex || fresh || newThread) ? null : [...session.turns].reverse().find(t => t.role === 'assistant' && !t.failed && typeof t.turnId === 'string' && t.turnId && t.id !== answerId);
+    const prevAnswer = (ex || fresh || newThread) ? null : [...session.turns].reverse().find(t => t.role === 'assistant' && !t.failed && canUse(t) && typeof t.turnId === 'string' && t.turnId && t.id !== answerId);
     const link = prevAnswer ? { parentTurnId: prevAnswer.turnId, ...(prevAnswer.threadId ? { threadId: prevAnswer.threadId } : {}) } : {};
-    const r = await p.answerArchive({ question: backendQ, model: modelPick.hidden ? '' : modelPick.value, history, ...(pinned ? { sourceIds: pinned } : {}), ...constraints, ...link, tag: 'chat',
+    const once = modelPick.hidden ? '' : temporaryModel;
+    temporaryModel = '';
+    fillModels();
+    paintModelBtn();
+    const r = await p.answerArchive({ question: backendQ, model: once, history, ...(pinned ? { sourceIds: pinned } : {}), ...constraints, ...link, tag: 'chat',
       ...(ex ? { turnId: ex.turnId, expandIds: [...ex.ids] } : {}),
       ...(chatFollow ? { mode: 'chat', ...(chatAvoid.length ? { avoid: chatAvoid } : {}) } : {}),
       onPhase: showPhase,
@@ -2731,7 +2765,7 @@ function answerShape(r) {
   } else if (m) out.answerMode = 'direct';
   return out;
 }
-const KIND_LABEL = { body: '正文', post: '正文', title: '标题', tags: '标签', comments: '评论', comment: '评论', ocr: '图片文字', image: '图片', images: '图片', vision: '图片', video: '视频', transcript: '视频文字稿', frames: '视频画面文字', attachments: '附件', attachment: '附件', file: '附件', notes: '批注', annotation: '批注', annotations: '批注', highlights: '高亮', highlight: '高亮', saved: '我保存的', author: '作者' };
+const KIND_LABEL = { wiki: 'Wiki', body: '正文', post: '正文', title: '标题', tags: '标签', comments: '评论', comment: '评论', ocr: '图片文字', image: '图片', images: '图片', vision: '图片', video: '视频', transcript: '视频文字稿', frames: '视频画面文字', attachments: '附件', attachment: '附件', file: '附件', notes: '批注', annotation: '批注', annotations: '批注', highlights: '高亮', highlight: '高亮', saved: '我保存的', author: '作者' };
 const kindLabels = k => [...new Set(String(k || '').split(/[,，、|/\s]+/).filter(Boolean).map(x => KIND_LABEL[x.toLowerCase()] || x))];
 // 展开过的条目：记在被展开那一答上（id → 展开那一问的轮次 id），按钮变「已展开 ↓」点了跳过去
 function markExpanded(ex, userTurnId) {
@@ -3217,10 +3251,16 @@ if (app.workspace.on && dv.component?.registerEvent) {
   }));
   lbEvent(app.workspace.on('link-brain:chat-queue', from => { if (from !== pageId) drawQueue(); }));
   // A17：设置改了（模型增删改名、输入框提示文字）——rAF 合并后重填下拉、提示、配置提示
-  let settingsQueued = false;
+  let settingsQueued = false, wikiVisible = LB.feature('personalWiki');
   lbEvent(app.workspace.on('link-brain:settings', () => {
     if (settingsQueued) return; settingsQueued = true;
-    requestAnimationFrame(() => { settingsQueued = false; fillModels(); paintFollow(); paintCfgHint(); });
+    requestAnimationFrame(() => {
+      settingsQueued = false; refreshModels(); paintFollow(); paintCfgHint();
+      if (wikiVisible !== LB.feature('personalWiki')) {
+        wikiVisible = !wikiVisible;
+        resetViews(); drawChat();
+      }
+    });
   }));
 }
 // 登记这一版 DOM（连 host 一起，§5.9）：catalog-data 变了只换数据、改篇数，不重建对话
@@ -3886,13 +3926,14 @@ function bindSources(el, sources, { pending = false } = {}) {
     for (const m of matches) {
       frag.append(document.createTextNode(node.textContent.slice(last, m.index)));
       const src = pending ? null : sources.find(x => Number(x.citation) === Number(m[1]));
+      if (src && !sourceVisible(src)) { last = m.index + m[0].length; continue; }
       // 段号 / 图号不显示（噪音），记在 data-seg / data-img；胶囊上的数字由 mergeCites 按出处顺序编
       const seg = m[2] ? Number(m[2]) : 0, img = m[3] ? Number(m[3]) : 0;
       const tag = (c, title) => { c.dataset.cite = m[1]; if (seg) c.dataset.seg = String(seg); if (img) c.dataset.img = String(img); c.setAttribute('aria-label', '出处：' + (title || '来源' + m[1]) + (img ? ' 图' + img : '')); return c; };
       if (pending) { const s = tag(document.createElement('span')); s.className = 'lbchat-cite is-pending'; s.textContent = m[1]; frag.append(s); }
       else if (src) {
         const b = tag(document.createElement('button'), src.title); b.className = 'lbchat-cite'; b.textContent = m[1];
-        b.setAttribute('title', '打开原帖，跳到这句的出处（右侧）');
+        b.setAttribute('title', src.source_kind === 'wiki' ? '打开个人 Wiki 原文' : '打开原帖，跳到这句的出处（右侧）');
         const target = { seg, img };
         b._lbCite = { src, target };
         b.onclick = e => { e?.stopPropagation?.(); openCite(b); };

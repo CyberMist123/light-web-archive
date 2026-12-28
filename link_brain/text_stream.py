@@ -136,7 +136,7 @@ CLI_TIMEOUT_DEFAULT = 180  # 秒；cfg['timeoutSec'] 覆盖（CONVENTIONS §6.6�
 CLI_EXIT_GRACE = 2.0  # 秒：模型自己退出后，输出管道还没关就当是遗留子进程拿着它
 
 
-def _watch_cli(proc, limit, cancel, finished, timed_out, stopped, job=None):
+def _watch_cli(proc, limit, cancel, finished, timed_out, stopped, job=None, quota=None):
     """命令行模型的看门狗：到 limit 秒（timed_out）或用户点停止（stopped）就整棵杀，不碰读取服务。
 
     模型进程自己先退出、但它起的子进程还活着时（第 3 批验收②④），父链断了 kill_tree 找不到它们：
@@ -164,6 +164,8 @@ def _watch_cli(proc, limit, cancel, finished, timed_out, stopped, job=None):
             tree.update(procs.descendants(proc.pid))
             scanned = now
         hit = timed_out if now >= deadline else stopped if cancel is not None and cancel.is_set() else None
+        if quota is not None and quota.is_set():
+            hit = quota
         if hit is not None:
             hit.set()
             _merge_job()
@@ -203,6 +205,14 @@ def cli_call(instruction, text, cfg, on_delta=None):
     import tempfile
     # 1203 反重力 agy CLI 不支持纯文本 stdin，prompt 通过 `-p <text>` 传入
     is_agy = bool(cmd and _prog(cmd[0]) == 'agy')
+    # OpenCode 免费额度耗尽时会继续重试，普通输出直到超时都可能为空。
+    # 只看这个进程的错误流，不读全局日志，也不把诊断文字掺进回答。
+    oc = _prog(cmd[0]) == 'opencode' and 'run' in cmd
+    quota = threading.Event()
+    if oc:
+        if '--print-logs' not in cmd:
+            cmd.append('--print-logs')
+        _set_flag(cmd, ('--log-level',), 'ERROR', len(cmd))
     full_prompt = instruction + '\n\n' + text
     if is_agy:
         cmd = [t for t in cmd if t.strip('"\'') not in ('-p', '--print', '--prompt')]
@@ -212,7 +222,7 @@ def cli_call(instruction, text, cfg, on_delta=None):
     try:
         proc = subprocess.Popen(cmd, cwd=tempfile.gettempdir(),
                                 stdin=subprocess.DEVNULL if is_agy else subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=err_file,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE if oc else err_file,
                                 text=True, encoding='utf-8', errors='replace', env=cli_env(cmd),
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except OSError as exc:
@@ -229,7 +239,18 @@ def cli_call(instruction, text, cfg, on_delta=None):
     timed_out = threading.Event()
     stopped = threading.Event()
     finished = threading.Event()
-    watchdog = threading.Thread(target=_watch_cli, args=(proc, limit, CANCEL.get(), finished, timed_out, stopped, job),
+    def read_errors():
+        with proc.stderr:
+            for line in proc.stderr:
+                if 'free usage limit reached' in line.lower():
+                    quota.set()
+                if not line.startswith('timestamp='):
+                    err_file.write(line)
+
+    if oc:
+        reader = threading.Thread(target=read_errors, daemon=True)
+        reader.start()
+    watchdog = threading.Thread(target=_watch_cli, args=(proc, limit, CANCEL.get(), finished, timed_out, stopped, job, quota),
                                 daemon=True)
     watchdog.start()
     chunks = []
@@ -245,6 +266,8 @@ def cli_call(instruction, text, cfg, on_delta=None):
             if on_delta:
                 on_delta(line)
         code = proc.wait()
+        if oc:
+            reader.join()
     finally:
         finished.set()
         job.close()
@@ -254,6 +277,9 @@ def cli_call(instruction, text, cfg, on_delta=None):
     out = ''.join(chunks).strip()
     if stopped.is_set():
         return cancelled_result(out)
+    if quota.is_set():
+        return providers.result('failed', code='NEEDS_HUMAN.QUOTA_EXCEEDED',
+                                error='OpenCode 免费额度已用完，稍后再试或换用其他渠道。', api_error=True)
     if timed_out.is_set():
         return providers.result('failed', code='TRANSIENT.STEP_TIMEOUT',
                                 error=f'{cmd[0]} 超过 {limit:.0f} 秒没有答完，已停止', api_error=True)
@@ -289,6 +315,33 @@ def _fail_tail(text: str) -> str:
     return (lines[-1] if lines else text.splitlines()[-1].strip())[:200]
 
 
+_quota_until = {}
+
+
+def quota_cooling(name):
+    import time
+    from . import storage
+    try:
+        until = storage.read_json(storage.archive_root() / "cli-cooldown.json").get(name, 0)
+    except (OSError, ValueError):
+        return _quota_until.get(name, 0) > time.monotonic()
+    return until > time.time()
+
+
+def _cooldown(name, seconds):
+    import time
+    from . import storage
+    _quota_until[name] = time.monotonic() + seconds
+    def update(data):
+        if seconds:
+            data[name] = time.time() + seconds
+        else:
+            data.pop(name, None)
+    storage.update_json(storage.archive_root() / "cli-cooldown.json", update,
+                        lock_name="cli-cooldown", missing_ok=True)
+
+
+
 def call(instruction, text, cfg, on_delta=None, *, cap='textAI', feature=None):
     """按 cfg.mode 分流：cli → 本机命令行；http → OpenAI 兼容流式接口；off / 没配好 → skipped。
     1016：每次真调了接口 / 命令行都记一笔用量（usage.record）；feature 标这次算哪个功能，不给就按 cap 推。"""
@@ -300,20 +353,67 @@ def call(instruction, text, cfg, on_delta=None, *, cap='textAI', feature=None):
     resolved, why = providers.finalize(cap, cfg)
     if resolved is None:
         return providers.skipped(cap, why or '文本 AI 没配置', disabled=cfg.get('mode') == 'off')
+    from . import ai_config, usage
+    if cfg.get('_single') or (cfg.get('_automatic') and not cfg.get('_next')):
+        return _call_one(instruction, text, resolved, on_delta, cap)
+    backups = ai_config.text_backups(resolved)
+    if not backups:
+        result = _call_one(instruction, text, resolved, on_delta, cap)
+        if resolved.get("id"):
+            return {**result, "used_id": resolved["id"], "used_model": usage.model_name(resolved)}
+        return result
+    # 流已经发出后不能把第二份回答拼到第一份后面。
+    emitted = False
+    def emit(part):
+        nonlocal emitted
+        emitted = emitted or bool(part)
+        on_delta(part)
+
+    attempts = []
+    failed = None
+    for candidate in [resolved, *backups]:
+        model = usage.model_name(candidate)
+        if attempts:
+            candidate = {**candidate, **{k: resolved[k] for k in ('maxTokens', 'noThinking', 'thinking') if k in resolved}}
+        res = _call_one(instruction, text, candidate, emit if on_delta else None, cap)
+        attempts.append((model, res.get('code') or res.get('status')))
+        if res.get("status") == "failed" and candidate.get("id"):
+            if not failed or res.get("code") == "NEEDS_HUMAN.AUTH_FAILED":
+                failed = {"id": candidate["id"], "code": res.get("code"), "http_status": res.get("http_status")}
+        if emitted or res.get('status') in ('ok', 'cancelled'):
+            break
+    if failed and res.get("status") == "ok":
+        res = {**res, "replaced": failed}
+    return {**res, 'used_model': model, 'used_id': candidate.get('id', ''), 'model_attempts': attempts}
+
+
+def _call_one(instruction, text, resolved, on_delta, cap):
+    import time
     cancel = CANCEL.get()
     if cancel is not None and cancel.is_set():
         return cancelled_result()
     from . import budget, usage
-    stop = budget.blocked(resolved)  # 1018：今天花到上限了，后台概要 / 整理不再调要钱的模型（问收藏不拦）
-    if stop:
-        return stop
-    if resolved.get('mode') == 'cli':
-        res = cli_call(instruction, text, resolved, on_delta)
-    else:
-        res = http_call(instruction, text, resolved, on_delta)
-    if res.get('status') != 'skipped' and (res.get('status') == 'ok' or res.get('api_error') or res.get('usage')):
-        usage.record(cap, resolved, res.get('usage'), ok=res.get('status') == 'ok')
-    return res
+    with budget.payment_lock(resolved):
+        if cancel is not None and cancel.is_set():
+            return cancelled_result()
+        stop = budget.blocked(resolved)  # 1018：今天花到上限了，后台概要 / 整理不再调要钱的模型（问收藏不拦）
+        if stop:
+            return stop
+        if resolved.get('mode') == 'cli':
+            name = usage.model_name(resolved)
+            if not resolved.get('_probe') and quota_cooling(name):
+                return providers.result('failed', code='NEEDS_HUMAN.QUOTA_EXCEEDED',
+                                        error=f'{name} 刚刚用完额度，本轮暂缓重试。', api_error=True)
+            res = cli_call(instruction, text, resolved, on_delta)
+            if res.get('code') == 'NEEDS_HUMAN.QUOTA_EXCEEDED':
+                _cooldown(name, 300)
+            elif res.get('status') == 'ok' and resolved.get('_probe') and quota_cooling(name):
+                _cooldown(name, 0)
+        else:
+            res = http_call(instruction, text, resolved, on_delta)
+        if res.get('status') != 'skipped' and (res.get('status') == 'ok' or res.get('api_error') or res.get('usage')):
+            usage.record(cap, resolved, res.get('usage'), ok=res.get('status') == 'ok')
+        return res
 
 
 def http_call(instruction, text, cfg, on_delta=None):

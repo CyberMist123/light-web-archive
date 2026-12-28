@@ -21,7 +21,7 @@ const REMOTE_DEFAULTS = {"enabled": false, "domain": "", "port": 18071, "folders
 const XHS = '@xhs';
 const XHS_LABEL = '收藏库（小红书 · B 站）';   // 1101 作者：B 站也在里面，不要只叫小红书收藏库
 const DOMAIN_RE = /^https:\/\/([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
-const DOCS_URL = 'https://github.com/CyberMist123/link-brain/blob/main/docs/remote-access.md';
+const DOCS_URL = 'https://github.com/CyberMist123/light-web-archive/blob/main/docs/remote-access.md';
 // 「连接其他 AI」的软件（id → 名字 / 本机还是网页）
 const CLIENTS = [['claude-code', 'Claude Code', 'local'], ['claude-desktop', 'Claude Desktop', 'local'], ['claude-ai', 'claude.ai', 'web'],
   ['chatgpt', 'ChatGPT', 'web'], ['other', '其他 AI 软件', 'other']];
@@ -277,9 +277,18 @@ module.exports = function remoteUI(obsidian, plugin) {
     const redraw = async () => { await syncFromDisk(); box.empty(); draw(); };
     const draw = () => {
       const r = s();
-      const st = new Setting(box).setName('远程访问的运行情况').setDesc('读取中…');
+      const st = new Setting(box).setName('连接状态').setDesc('读取中…');
       st.addExtraButton(b => b.setIcon('refresh-cw').setTooltip('刷新').onClick(() => redraw()));
-      const portRow = new Setting(box).setName('端口').setDesc('这台电脑上远程访问服务用的端口（1024–65535）。');
+      const section = title => {
+        const fold = box.createEl('details', {cls:'lb-subfold'});
+        fold.createEl('summary', {text:title});
+        return fold.createDiv();
+      };
+      const token = section('访问令牌');
+      const logs = section('访问记录');
+      const service = section('端口与诊断');
+      const access = section('断开所有连接');
+      const portRow = new Setting(service).setName('端口');
       help(portRow, '你的隧道（Cloudflare / Tailscale）那头要指到同一个端口。');
       portRow.addText(t => {
         t.setValue(String(r.port));
@@ -293,12 +302,12 @@ module.exports = function remoteUI(obsidian, plugin) {
           redraw();
         });
       });
-      const tokSet = new Setting(box).setName('访问令牌（给不支持口令的软件）').setDesc('默认只读。下方开关仅影响本次生成的令牌，不改变已有连接。');
+      const tokSet = new Setting(token).setName('新令牌').setDesc('默认只读，仅本次生效');
       help(tokSet, '放进那个软件的「访问令牌」一格（有的软件叫 Authorization 请求头：Bearer <令牌>）。');
       let label = '', edit = false, model = false;
-      new Setting(box).setName('新令牌可编辑主题和选集').setDesc('可新建、修改或删除主题，保存或覆盖选集。不能删除收藏原文。')
+      new Setting(token).setName('可编辑主题和选集')
         .addToggle(t => t.setValue(false).onChange(v => { edit = v; }));
-      new Setting(box).setName('新令牌可调用模型').setDesc('问收藏、语义检索和主题扩词可能产生费用。两个开关都关闭时只读。')
+      new Setting(token).setName('可调用模型').setDesc('可能产生费用')
         .addToggle(t => t.setValue(false).onChange(v => { model = v; }));
       tokSet.addText(t => t.setPlaceholder('备注（可选）').onChange(v => label = v));
       tokSet.addButton(b => b.setButtonText('生成（只显示一次）').onClick(async () => {
@@ -311,25 +320,24 @@ module.exports = function remoteUI(obsidian, plugin) {
         if (res.ok && res.token) showToken(res.token);
         redraw();
       }));
-      const tokBox = box.createDiv();
-      const revoke = new Setting(box).setName('全部断开').setDesc('所有连上的软件和访问令牌都会立刻失效；口令不变。');
+      const tokBox = token.createDiv();
+      const revoke = new Setting(access).setName('全部断开').setDesc('所有连上的软件和访问令牌都会立刻失效；口令不变。');
       revoke.addButton(b => b.setButtonText('全部断开（都要重新授权）').setWarning().onClick(() => confirmModal('全部断开？',
         'claude.ai / ChatGPT 等所有连上的软件、所有访问令牌马上失效，要重新授权才能再连。口令不变。', '全部断开', async () => {
           const res = await act(['revoke-all'], '没断开');
           if (res.ok) new Notice(res.message || '已全部断开');
           redraw();
         })));
-      const taskLine = box.createEl('p', { cls: 'setting-item-description' });
-      box.createDiv({ cls: 'setting-item-name', text: '访问记录' }).style.marginTop = '12px';
-      const recent = box.createDiv({ cls: 'setting-item-description lb-remote-recent' });
+      const taskLine = service.createEl('p', {cls:'setting-item-description'});
+      const recent = logs.createDiv({cls:'setting-item-description lb-remote-recent'});
       recent.setText('读取中…');
-      if (tab && typeof tab.addTestButton === 'function') tab.addTestButton(box, '测一下本机的连接程序（MCP）', ['-m', 'link_brain', 'selftest', 'mcp']);
+      tab?.addTestButton?.(service, '测一下本机的连接程序（MCP）', ['-m', 'link_brain', 'selftest', 'mcp']);
       (async () => {
         let j = null;
         try { ({ json: j } = await run(['status', ...settingsArgs()], { timeoutMs: 30000, fallback: '读不到状态' })); }
         catch (e) { st.setDesc(''); if (typeof plugin.failBox === 'function') plugin.failBox(st.descEl, '', e, () => redraw()); recent.setText(''); return; }
         if (!j) { st.setDesc(''); if (typeof plugin.failBox === 'function') plugin.failBox(st.descEl, '', new Error('后台没有返回'), () => redraw()); recent.setText(''); return; }
-        st.setDesc((j.state === 'running' ? '● 开着：' : j.state === 'error' ? '✗ 出了问题：' : '○ 没开：') + (j.message || j.state));
+        st.setDesc(j.state === 'running' ? '运行中' : j.state === 'error' ? j.message || '连接异常' : '未开启');
         const t = j.task || {};
         taskLine.setText('后台服务：计划任务 ' + (t.name || 'LwaMcp') + (t.registered ? '（' + (t.state || '已注册') + (t.last_run ? '，上次启动 ' + fmtTime(t.last_run) : '') + '）' : t.supported === false ? '（不是 Windows：要手动启动）' : '（还没注册）')
           + ' · 设置文件 ' + (j.settings_path || ''));
@@ -514,7 +522,7 @@ module.exports = function remoteUI(obsidian, plugin) {
             new Notice('已不再开放「' + f + '」'); redraw();
           }));
         }
-        const pick = new Setting(box).setName('再开放一个文件夹').setDesc('库里的点「从库内选…」；库外的点「选本机文件夹…」。');
+        const pick = new Setting(box).setName('添加文件夹');
         help(pick, '对话框弹不出来时，把文件夹路径粘到右边的框里点「添加」。');
         pick.settingEl.addClass('lb-connect-pick');
         let manual = null;
@@ -525,7 +533,7 @@ module.exports = function remoteUI(obsidian, plugin) {
           finally { b.setDisabled(false); }
         }));
         pick.addText(t => {
-          manual = t; t.setPlaceholder('或粘贴路径：D:\\笔记\\读书'); if (typed.manual) t.setValue(typed.manual); t.inputEl.style.width = '13em';
+          manual = t; t.setPlaceholder('或粘贴路径'); if (typed.manual) t.setValue(typed.manual); t.inputEl.style.width = '13em';
           if (t.inputEl.setAttribute) t.inputEl.setAttribute('data-lb-key', 'manual');
           if (t.inputEl.addEventListener) t.inputEl.addEventListener('input', () => { typed.manual = t.inputEl.value; });
         });

@@ -205,20 +205,20 @@ const LOCAL = { ok: true, clients: { 'claude-code': { installed: true, connected
   settings.length = 0;
   r.renderConnect(new FakeEl(), () => {}, null, { part: 'folders', skipXhs: true }); await tick(8);
   assert.ok(!byName('收藏库（小红书 · B 站）'), 'skipXhs：收藏库那个开关设置页自己常露，这里不画');
-  const pick = byName('再开放一个文件夹');
+  const pick = byName('添加文件夹');
   assert.deepEqual(pick.buttons.map(b => b.label), ['从库内选…', '选本机文件夹…', '添加']);
   fuzzyPick = 'Web/Xiaohongshu';
   await pick.buttons[0].cb(); await tick(4);
   assert.deepEqual(modals.at(-1).items.map(i => i.rel), ['Web', 'Web/Xiaohongshu', '其他资料'], '不列 .obsidian / _archive');
   assert.deepEqual(env.plugin.settings.remote.folders, ['@xhs', 'Web/Xiaohongshu']);
-  await byName('再开放一个文件夹').buttons[1].cb(); await tick(4);
+  await byName('添加文件夹').buttons[1].cb(); await tick(4);
   assert.ok(env.calls.some(c => c.args.join(' ').startsWith('-m link_brain pick-folder')), '弹系统选文件夹对话框（Python 端）');
   assert.deepEqual(env.calls.find(c => c.args[3] === 'folders').args.slice(3), ['folders', '--check', 'E:\\资料\\读书']);
   assert.deepEqual(env.plugin.settings.remote.folders, ['@xhs', 'Web/Xiaohongshu', 'E:\\资料\\读书']);
   // 对话框弹不出来：如实说，焦点给手输框
   env.plugin.runPy = async (args) => ({ code: 1, json: args.includes('pick-folder') ? { ok: false, message: '选文件夹的对话框弹不出来（tkinter：x）：请直接粘贴路径' } : null });
   notices.length = 0;
-  await byName('再开放一个文件夹').buttons[1].cb(); await tick(4);
+  await byName('添加文件夹').buttons[1].cb(); await tick(4);
   assert.ok(notices.some(n => /请直接粘贴路径/.test(n)));
 
   // —— 高级 → 远程服务：端口 / 令牌（只在弹窗里出现）/ 撤销全部要确认 / 最近访问 ——
@@ -227,18 +227,18 @@ const LOCAL = { ok: true, clients: { 'claude-code': { installed: true, connected
   r = factory(obsidian, env.plugin); await r.attach(); settings.length = 0; modals.length = 0; notices.length = 0;
   root = new FakeEl();
   r.renderAdvanced(root); await tick(8);
-  for (const n of ['远程访问的运行情况', '端口', '访问令牌（给不支持口令的软件）', '全部断开']) assert.ok(byName(n), '缺「' + n + '」');
+  for (const n of ['连接状态', '端口', '新令牌', '全部断开']) assert.ok(byName(n), '缺「' + n + '」');
   assert.match(root.allText(), /ChatGPT · 读 · Web\/Xiaohongshu\/a\.md · 成功/);
   assert.ok(settings.some(s => /Claude 桌面/.test(s.name)), '访问令牌列表');
-  assert.equal(byName('新令牌可编辑主题和选集').toggle.value, false);
-  assert.equal(byName('新令牌可调用模型').toggle.value, false);
-  const tok = byName('访问令牌（给不支持口令的软件）');
+  assert.equal(byName('可编辑主题和选集').toggle.value, false);
+  assert.equal(byName('可调用模型').toggle.value, false);
+  const tok = byName('新令牌');
   tok.texts[0].cb('桌面');
   await tok.buttons[0].cb();
   assert.deepEqual(env.calls.find(c => c.args[3] === 'token').args.slice(3), ['token', 'new', '--label', '桌面']);
   assert.match(modals.at(-1).contentEl.allText(), /lbr_p_SECRET/);
-  byName('新令牌可调用模型').toggle.cb(true);
-  await byName('访问令牌（给不支持口令的软件）').buttons[0].cb();
+  byName('可调用模型').toggle.cb(true);
+  await byName('新令牌').buttons[0].cb();
   assert.deepEqual(env.calls.filter(c => c.args[3] === 'token').at(-1).args.slice(-1), ['--allow-model']);
   assert.ok(!JSON.stringify(env.plugin.settings).includes('lbr_p_SECRET'));
   await byName('全部断开').buttons[0].cb();

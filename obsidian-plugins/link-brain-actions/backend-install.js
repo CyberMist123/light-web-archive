@@ -35,9 +35,9 @@ const PYTHON_VERSION = '3.12';
 //    TODO：Release v0.2.0 发出来后回填 wheelSha256 / lockSha256（SHA256SUMS 里的值）。两个哈希为空时 ensureBackend 如实说「后端发布包还没发布」，不装。
 const BACKEND_RELEASE = {
   version: '0.2.6',
-  wheelUrl: 'https://github.com/CyberMist123/link-brain/releases/download/v0.2.6/link_brain-0.2.6-py3-none-any.whl',
+  wheelUrl: 'https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.6/link_brain-0.2.6-py3-none-any.whl',
   wheelSha256: 'f50b4f675e498e4c11ad1396056d1092adce26bb49c3bdfe28995485942d6497',
-  lockUrl: 'https://github.com/CyberMist123/link-brain/releases/download/v0.2.6/requirements.lock',
+  lockUrl: 'https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.6/requirements.lock',
   lockSha256: '6d6fab4f5b286e08f910bcce3736c213e51463b298a816c7ef90c45a077e77d4',
 };
 // 1103 作者：OCR / B 站 / 附件转文字默认一起装（Release 的 lock 带这三个 extra，见 python-release.yml），用户不开的功能只是不显示

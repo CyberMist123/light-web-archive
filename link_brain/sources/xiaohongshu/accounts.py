@@ -1714,6 +1714,12 @@ def status_report(*, deep=True, launch=True) -> tuple[dict, str]:
     deep=True 且 launch=True（用户点「重新检查」/ doctor）：没有拦截时真开一页 /login/status 看（拿账号锁；号被占 / 服务忙如实说查不清）。
     """
     if not ever_logged_in():
+        # 主动退出也会移除本机账号配置。保留读取组件的明确退出证据，不能把它当作首次安装。
+        last = auth_file() or {}
+        if last.get('state') == 'logged_out' and last.get('evidence') == 'logout':
+            out = row('xhs', '小红书账号', 'not_logged_in', '未登录', '点击「登录」扫码。', action='login')
+            out.update(configured=False, code='NOT_LOGGED_IN')
+            return _decorate(out, {'auth': last, 'restrictions': [h for h in hold_file_entries() if _restriction_active(h)]}), 'guest'
         out = row('xhs', '小红书账号', 'idle', '未配置', '请先扫码登录。', action='login')
         out['configured'] = False
         return _decorate(out, {'auth': {'state': 'unknown'}, 'restrictions': []}), 'unknown'
@@ -1917,6 +1923,7 @@ def login(*, timeout=420) -> dict:  # 服务端最长：等锁 60 秒 + 扫码 3
     with operation('login_window', priority='manual') as op, active_turn(op):
         api('POST', '/api/v1/login/window', timeout=20)
         deadline = time.monotonic() + timeout
+        s = {}
         while time.monotonic() < deadline:
             time.sleep(1.5)
             s = api('GET', '/api/v1/login/session', timeout=10)
@@ -1924,15 +1931,15 @@ def login(*, timeout=420) -> dict:  # 服务端最长：等锁 60 秒 + 扫码 3
             if state == 'success':
                 return _after_login(s)
             if state == 'cancelled':
-                return row('xhs', '小红书账号', 'not_logged_in', '已取消登录', '需要时再点「扫码登录」。', action='login')
+                return _decorate(row('xhs', '小红书账号', 'not_logged_in', '已取消登录', '需要时再点「扫码登录」。', action='login'), session_facts(s))
             if state == 'failed':
                 hold = hold_from_session(s)
-                if hold:
-                    return hold_row(hold)
-                return row('xhs', '小红书账号', 'error', '登录没有完成', '登录未确认，已停止；没有自动重新扫码。', action='login')
+                out = hold_row(hold) if hold else row('xhs', '小红书账号', 'error', '登录没有完成',
+                                                       '登录未确认，已停止；没有自动重新扫码。', action='login')
+                return _decorate(out, session_facts(s))
             if state == 'timeout':
                 break
-        return row('xhs', '小红书账号', 'not_logged_in', '登录窗口已超时', '点「扫码登录」重新打开。', action='login')
+        return _decorate(row('xhs', '小红书账号', 'not_logged_in', '登录窗口已超时', '点「扫码登录」重新打开。', action='login'), session_facts(s))
 
 
 def logout() -> dict:
@@ -1943,7 +1950,7 @@ def logout() -> dict:
         data.pop(key, None)
     home().mkdir(parents=True, exist_ok=True)
     _atomic_write_text(home() / 'accounts.json', json.dumps(data, ensure_ascii=False, indent=2))
-    return row('xhs', '小红书账号', 'not_logged_in', '已退出登录', '点「扫码登录」登录新的账号。', action='login')
+    return dict(row('xhs', '小红书账号', 'not_logged_in', '已退出登录', '点「扫码登录」登录新的账号。', action='login'), auth_state='logged_out')
 
 
 def login_qr(*, timeout=270, open_browser=True) -> dict:

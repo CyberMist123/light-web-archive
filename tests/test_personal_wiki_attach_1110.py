@@ -39,7 +39,7 @@ def test_attachments_are_not_pages():
     assert [p["title"] for p in pw.list_pages()] == ["页"]
 
 
-def test_refuses_executables_bad_base64_empty_and_traversal(monkeypatch, capsys):
+def test_refuses_executables_bad_base64_empty_and_traversal(monkeypatch, capsys, personal_wiki_enabled):
     for name, data in (("run.exe", B(b"MZ")), ("x.pdf", "not base64!!"), ("x.pdf", "")):
         code, j = run_cli(["attach"], monkeypatch, capsys, json.dumps({"name": name, "data": data}))
         assert code == 2 and not j["ok"] and j["code"] == "BAD_ARGS", j
@@ -47,6 +47,6 @@ def test_refuses_executables_bad_base64_empty_and_traversal(monkeypatch, capsys)
     assert a["path"].count("/") == 2 and (pw.wiki_dir() / a["path"]).exists()
 
 
-def test_cli_attach_roundtrip(monkeypatch, capsys):
+def test_cli_attach_roundtrip(monkeypatch, capsys, personal_wiki_enabled):
     code, j = run_cli(["attach"], monkeypatch, capsys, json.dumps({"name": "a.docx", "data": B(b"PK")}))
     assert code == 0 and j["ok"] and j["path"].endswith("/a.docx"), j

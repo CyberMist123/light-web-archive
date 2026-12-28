@@ -88,7 +88,15 @@ def slots_for(provider: str, settings: dict[str, Any] | None = None) -> list[str
         except Exception:  # noqa: BLE001 - 设置读不动就当没有，前端如实说「没找到哪一项在用它」
             settings = {}
     out: list[str] = []
+    routed = "modelRoutes" in settings
+    if routed:
+        for m in settings.get("models", []):
+            if (m.get("id") and m.get("mode") == "http" and m.get("endpoint")
+                    and pricing.provider_of(m["endpoint"], m.get("model") or "") == provider):
+                out.append("models." + m["id"])
     for cap in SLOT_CAPS:
+        if routed and cap in ("textAI", "summaryAI"):
+            continue
         cfg = settings.get(cap)
         if not isinstance(cfg, dict):
             continue

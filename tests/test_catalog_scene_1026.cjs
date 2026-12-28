@@ -24,6 +24,21 @@ const notify = (message, o = {}) => { notes.push({ message, ...o }); return { hi
 const pickMenu = (P, re) => { const b = P.menuItems().find(x => re.test(x.textContent)); assert.ok(b, '菜单里有 ' + re + '：' + P.menuItems().map(x => x.textContent)); b.onclick(ev()); };
 
 (async () => {
+  // Personal Wiki search remains separate from the archive count and obeys the live switch.
+  {
+    const plugin = {settings:{hiddenCats:[], features:{personalWiki:true}},
+      async wikiCall(op, {args}) {
+        assert.equal(op,'search'); assert.deepEqual(Array.from(args), ['--','榛子']);
+        return {results:[{file:'口味.md',title:'烘焙口味'}]};
+      }};
+    const P = await openCatalog({data:dataOf(base()),plugin});
+    P.enter('榛子');
+    await tick(300);
+    assert.equal(P.$('.lbc-wiki-results button').textContent, '烘焙口味');
+    plugin.settings.features.personalWiki=false;
+    P.app.workspace.trigger('link-brain:settings');
+    assert.equal(P.$('.lbc-wiki-results').hidden,true);
+  }
   // ── ① 维度叠加 ──
   {
     const P = await openCatalog({ data: dataOf(base()), plugin: { settings: { hiddenCats: [] } } });

@@ -513,3 +513,24 @@ def test_absent_core_answers_without_model(lib):
     res = ask.answer("猫砂 鱼露牌子")
     assert res["model_called"] is False and calls == [] and res["markdown"].startswith("收藏里没找到「猫砂」")
     assert "可补" in res["markdown"] and res["mode_reason"] == "absent"
+
+def test_wiki_and_archive_share_toc_citations_and_expand(lib, monkeypatch):
+    from link_brain import ai_config, storage
+    from test_personal_wiki_search_1031 import write_pages
+    items, calls = lib
+    monkeypatch.setattr(ai_config, "features", lambda raw=None: {"personalWiki":True})
+    from link_brain import personal_wiki_search as pws
+    write_pages(storage.vault_root(), [("tr-sauce", "鱼露用法", ["鱼露"], "鱼露拌米粉")])
+    query = "鱼露有哪些用法 给我清单"
+    assert pws.search(query, storage.vault_root(), min_score=pws.ASK_MIN_SCORE)
+    r = ask.answer(query)
+    assert r["mode"] == "toc" and not calls and r["toc_total"] == 10
+    assert r["source_ids"] == [s["id"] for s in r["sources"]] == [e["id"] for e in r["toc"]]
+    wiki = next(s for s in r["sources"] if s.get("source_kind") == "wiki")
+    assert r["toc"][wiki["citation"]-1]["id"] == "tr-sauce"
+    assert ask_turns.get(r["turn_id"])["wiki_ids"] == ["tr-sauce"]
+    detail = ask.answer("展开", expand={"turn_id": r["turn_id"], "ids":["tr-sauce"]})
+    assert detail["source_ids"] == ["tr-sauce"] and "鱼露拌米粉" in calls[-1][1]
+    calls.clear()
+    refused = ask.answer("展开", expand={"turn_id": r["turn_id"], "ids": ["tr-sauce"]}, allow_wiki=False)
+    assert refused["status"] == "error" and not calls and "鱼露" not in str(refused)

@@ -27,6 +27,7 @@ from .errtext import errtext
 # 功能词表（顺序 = 设置页表格顺序）
 FEATURES = {
     "vision": "识图", "refine": "精细识图", "summary": "概要", "ask": "问收藏", "expand": "扩词",
+    "index_manual": "手动整理", "test": "模型测试", "classify": "自动归类", "topics": "主题扩词",
     "embed": "向量（embedding）", "asr": "语音转写", "rerank": "精排（rerank）", "other": "索引 / wiki 整理",
 }
 FEATURE_OF_CAP = {"summaryAI": "summary", "visionAI": "vision", "visionAI.refine": "refine", "textAI": "ask",
@@ -79,6 +80,8 @@ def record(cap: str, cfg: dict[str, Any] | None, usage: dict[str, Any] | None = 
                                "p": "cli" if cli else provider_of(cfg.get("endpoint"), cfg.get("model")),
                                "m": str(model_name(cfg))[:80],
                                "in": int(tin), "out": int(tout), "ok": bool(ok)}
+        if cfg.get("id"):
+            row["entry"] = cfg["id"]
         if not cli and pricing.is_free(cfg):
             row["free"] = True   # 免费 key 池等显式免费：按 0 元算（不在价格表里 ≠ 免费）
         if seconds:
@@ -93,7 +96,7 @@ def record(cap: str, cfg: dict[str, Any] | None, usage: dict[str, Any] | None = 
         print(f"[usage] 没记上（{errtext(exc)}）", file=sys.stderr)
 
 
-def load(days: int = 31, *, now: datetime | None = None) -> list[dict[str, Any]]:
+def load(days: int = 31, *, now: datetime | None = None, strict: bool = False) -> list[dict[str, Any]]:
     now = now or _now()
     since = now - timedelta(days=days)
     months = {f"{now:%Y-%m}", f"{since:%Y-%m}"}
@@ -103,11 +106,17 @@ def load(days: int = 31, *, now: datetime | None = None) -> list[dict[str, Any]]
         try:
             lines, _bad = storage.read_jsonl(p)  # 半行（含截在汉字中间）跳过
         except OSError:
+            if strict:
+                raise
             continue
+        if strict and _bad:
+            raise ValueError("用量记录不完整")
         for r in lines:
             try:
                 ts = datetime.fromisoformat(r["ts"])
             except (ValueError, KeyError, TypeError):
+                if strict:
+                    raise
                 continue
             if ts.tzinfo is None:
                 ts = ts.astimezone()
@@ -331,17 +340,18 @@ def provider_key_of_name(name: str) -> str:
 
 
 def _deepseek_key(settings: dict[str, Any] | None) -> str:
-    from . import providers
-    for cap in ("textAI", "summaryAI"):
-        try:
-            cfg = providers.resolve(cap, settings)
-        except Exception:  # noqa: BLE001
-            cfg = None
-        if cfg and provider_of(cfg.get("endpoint"), cfg.get("model")) == "deepseek" and cfg.get("apiKey"):
-            return str(cfg["apiKey"]).strip()
-    for m in (settings or {}).get("models") or []:
-        if isinstance(m, dict) and "deepseek" in str(m.get("endpoint") or "") and m.get("apiKey"):
-            return str(m["apiKey"]).strip()
+    from . import providers, ai_config
+    s = settings if settings is not None else ai_config.load()
+    from urllib.parse import urlsplit
+    candidates = list(ai_config.provider_entries(s))
+    if "modelRoutes" not in s:
+        candidates.extend(s.get("models") or [])
+    for m in candidates:
+        host = urlsplit(providers.normalize_endpoint("chat", m.get("endpoint"))).hostname
+        if m.get("mode", "http") == "http" and host == "api.deepseek.com":
+            key, _ = providers.resolve_key(m)
+            if key:
+                return key
     return ""
 
 
@@ -384,12 +394,16 @@ def key_status() -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for cap, e in ai_health.status().items():
         code = str(e.get("code") or "")
-        if not code.startswith("NEEDS_HUMAN."):
+        if e.get("recovered") or not code.startswith("NEEDS_HUMAN."):
             continue
         p = e.get("provider_id") or provider_key_of_name(e.get("provider") or "") or "other"
         slot = out.setdefault(p, {"code": code, "caps": [], "since": e.get("since")})
         slot["caps"].append(cap)
-        if cap == "textAI" and e.get("entry"):
+        if e.get("entry_id"):
+            ids = slot.setdefault("entry_ids", [])
+            if e["entry_id"] not in ids:
+                ids.append(e["entry_id"])
+        if e.get("entry"):
             slot["entry"] = e["entry"]
     return out
 

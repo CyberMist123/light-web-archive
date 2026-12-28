@@ -57,10 +57,10 @@ def _layer1_problem(got: dict[str, Any], source_key: str, item_id: str | None, c
         problems.resolve("vision.layer1", item_id)
         first = got.get("switched_from") or {}
         if not first:
-            ai_health.clear("visionAI")
+            ai_health.clear("visionAI", item_id=item_id)
         elif ai_health.is_api_failure(first):
             # 1016：主接口还是坏的、这张是备用补上的：接口那一条留着，但照实写「已换用 X」
-            ai_health.record("visionAI", first, cfg=cfg, switched_to=got.get("switched_to") or "")
+            ai_health.record("visionAI", first, cfg=cfg, item_id=item_id, switched_to=got.get("switched_to") or "")
     elif ai_health.is_api_failure(got):
         ai_health.record("visionAI", got, item_id=item_id, cfg=cfg)
         problems.resolve("vision.layer1", item_id, "PERMANENT.MODEL_OUTPUT_INVALID")  # 1016：旧的 400 那条别一直挂着
@@ -124,7 +124,7 @@ def vision_backups(primary: dict[str, Any] | None) -> list[dict[str, Any]]:
     from . import ai_config, providers
     out: list[dict[str, Any]] = []
     p0 = primary or {}
-    keys = [] if p0.get("keyPool") == "gemini" else providers.pool_alive("gemini")
+    keys = [] if p0.get("keyPool") == "gemini" or not p0.get("freePoolFirst", True) else providers.pool_alive("gemini")
     for i, key in enumerate(keys):
         out.append({"endpoint": GEMINI_ENDPOINT, "apiKey": key, "model": GEMINI_MODEL, "free": True,
                     "label": f"Google {GEMINI_MODEL}（免费 key {i + 1}）"})
@@ -414,7 +414,11 @@ class RefineRouter:
 
     def __init__(self, fallback: dict[str, Any] | None):
         from . import providers
-        self.keys = providers.pool_alive("gemini")
+        from . import ai_config
+        settings = ai_config.load()
+        vis = settings.get("visionAI") or {}
+        enabled = not providers.setup_off_reason("visionAI.refine", settings) and vis.get("mode") != "off" and (vis.get("refine") or {}).get("mode") != "off"
+        self.keys = providers.pool_alive("gemini") if enabled and vis.get("freePoolFirst", "modelRoutes" not in settings or vis.get("keyPool") == "gemini") else []
         self.dead: set[int] = set()
         self.fallback = fallback
         self.used: dict[str, int] = {}

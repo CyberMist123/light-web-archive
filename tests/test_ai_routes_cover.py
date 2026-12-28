@@ -77,7 +77,7 @@ def test_entry_cli_free_and_unpriced():
     table = pricing.table()
     out = ar._entry({"mode": "cli", "model": "codex"}, "问收藏", table, (100.0, 50.0), 1, "次")
     assert out["provider"] == "cli" and out["free"] is True
-    assert out["price"] == "免费（本机）" and out["key"] == "本机已登录的账号"
+    assert out["price"] == "CLI 订阅" and out["key"] == "CLI 账号"
     out = ar._entry({"endpoint": "https://example.com/v1/chat/completions", "model": "查无此模型", "apiKey": "k"},
                     "识图", table, None, 100, "张")
     assert out["free"] is False and out["unpriced"] is True and out["price"] == "—，未计价"

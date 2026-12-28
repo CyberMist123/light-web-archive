@@ -169,7 +169,7 @@ def _endpoint_and_key(cfg: dict) -> tuple[str, str]:
         emb = None
     if not emb:
         return "", ""
-    return (cfg.get("endpoint") or emb.get("endpoint") or ""), str(emb.get("apiKey") or "")
+    return (emb.get("endpoint") or cfg.get("endpoint") or ""), str(emb.get("apiKey") or "")
 
 
 _HTTP = None
@@ -192,9 +192,15 @@ def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
+class EmbedBudget(RuntimeError):
+    pass
+
+
 def embed_error_code(exc: Exception) -> str:
     """取向量失败 → 故障码。NO_KEY 是本模块内部标记（run() 再按「以前能不能用」翻成 SKIPPED / NEEDS_HUMAN）。"""
     from . import providers
+    if isinstance(exc, EmbedBudget):
+        return "TRANSIENT.BUDGET"
     if isinstance(exc, EmbedHTTPError):
         return providers.http_code(exc.status, exc.body)
     if str(exc) == "no-api-key":
@@ -222,11 +228,24 @@ def _embed_with_pool(texts: list[str], cfg: dict, timeout: float, wait: bool = F
         emb = providers.resolve("embedAI") or {}
     except Exception:  # noqa: BLE001
         emb = {}
+    from . import budget
+    feature = "embed" if wait or cfg.get("_background") else ""
+    with budget.payment_lock({**emb, "model": cfg.get("model")}, feature):
+        return _send_batch(texts, cfg, timeout, wait, emb)
+
+
+def _send_batch(texts, cfg, timeout, wait, emb):
+    from . import budget, providers
+    if wait or cfg.get("_background"):
+        stop = budget.blocked({**emb, "model": cfg.get("model")}, feature="embed")
+        if stop:
+            raise EmbedBudget(stop["error"])
+    cfg = {**cfg, "keyPool": emb.get("keyPool")}
     pool = str(emb.get("keyPool") or "")
     if not pool:
         endpoint, key = _endpoint_and_key(cfg)
         return _post_embeddings_once(texts, cfg, timeout, endpoint, key)
-    endpoint = cfg.get("endpoint") or emb.get("endpoint") or ""
+    endpoint = emb.get("endpoint") or cfg.get("endpoint") or ""
     last: Exception = RuntimeError("no-api-key")
     waited = 0.0
     while True:
@@ -260,10 +279,10 @@ def _post_embeddings_once(texts: list[str], cfg: dict, timeout: float, endpoint:
     resp = _HTTP.post(endpoint, headers=headers, json=body, timeout=timeout)
     from . import usage as ledger
     if resp.status_code >= 400:
-        ledger.record("embedAI", {"endpoint": endpoint, "model": cfg.get("model")}, None, ok=False)
+        ledger.record("embedAI", {"endpoint": endpoint, "model": cfg.get("model"), "keyPool": cfg.get("keyPool")}, None, ok=False)
         raise EmbedHTTPError(resp.status_code, resp.text[:500])
     doc = resp.json()
-    ledger.record("embedAI", {"endpoint": endpoint, "model": cfg.get("model")}, doc.get("usage"))
+    ledger.record("embedAI", {"endpoint": endpoint, "model": cfg.get("model"), "keyPool": cfg.get("keyPool")}, doc.get("usage"))
     data = doc.get("data") or []
     if len(data) != len(texts):
         raise RuntimeError("embeddings 返回数量不符")
@@ -307,7 +326,7 @@ def run_embed(re_embed: bool = False, batch_size: int = 10) -> dict:
                 except Exception as exc:  # noqa: BLE001 - 网络/配置错误一律如实收尾，不炸调用方
                     code = embed_error_code(exc)
                     error = type(exc).__name__ if not isinstance(exc, RuntimeError) else str(exc)
-                    if not code.startswith("TRANSIENT.") or attempt + 1 >= EMBED_TRIES:
+                    if code == "TRANSIENT.BUDGET" or not code.startswith("TRANSIENT.") or attempt + 1 >= EMBED_TRIES:
                         break
                     retried += 1
                     _sleep(EMBED_BACKOFF_SECONDS[min(attempt, len(EMBED_BACKOFF_SECONDS) - 1)])
@@ -370,13 +389,14 @@ def _load_matrix(model: str):
     return data
 
 
-def query_vector(question: str):
+def query_vector(question: str, *, background=False):
     """查询向量，LRU 缓存成功结果；任何失败返回 None（不缓存失败）。"""
     import numpy as np
     question = (question or "").strip()
     if not question:
         return None
     cfg = load_config()
+    cfg["_background"] = background
     cache_key = (question, cfg.get("endpoint"), cfg.get("model"), cfg.get("dimensions"))
     if cache_key in _QUERY_VEC_CACHE:
         _QUERY_VEC_CACHE.move_to_end(cache_key)

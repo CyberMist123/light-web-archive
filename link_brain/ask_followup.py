@@ -86,6 +86,7 @@ def parent_from_context(context: Any, items: list[dict[str, Any]] | None) -> dic
     if not ids and not prev:
         return None
     by_id = {it.get("id"): it for it in items or []}
+    wiki_ids = []
     ordered = []
     for i, sid in enumerate(ids, 1):
         it = by_id.get(sid)
@@ -93,8 +94,10 @@ def parent_from_context(context: Any, items: list[dict[str, Any]] | None) -> dic
             short = [k for k in by_id if k and (k.endswith(sid) or k.startswith(sid))]
             it = by_id.get(short[0]) if len(short) == 1 else None
         if it is not None:
+            if it.get("source_kind") == "wiki":
+                wiki_ids.append(it["id"])
             ordered.append({"n": i, "id": it.get("id"), "title": it.get("title") or "", "role": "A"})
-    return {"q": prev, "mode": "direct", "ordered_sources": ordered, "ids": [o["id"] for o in ordered],
+    return {"q": prev, "mode": "direct", "wiki_ids": wiki_ids, "ordered_sources": ordered, "ids": [o["id"] for o in ordered],
             "primary_ids": [o["id"] for o in ordered], "objects": [], "scope": {"topic": prev}, "from_context": True}
 
 

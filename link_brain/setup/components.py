@@ -58,7 +58,7 @@ COMPONENTS: list[dict[str, Any]] = [
      "required": False, "default": True, "needs_key": False, "local": True, "depends": ["core"], "settings_tab": "ai"},
     {"id": "capslock", "name": "CapsLock 语音输入", "desc": "CapsWriter 客户端：任何程序里按住 CapsLock 说话，松开出字。",
      "required": False, "default": True, "needs_key": False, "local": True, "depends": ["asr"], "settings_tab": "ai"},
-    {"id": "ai_text", "name": "AI 问答 · 概要 · 打标（要 API key）", "desc": "问收藏、每篇概要和标签；要自备文本模型的 key。",
+    {"id": "ai_text", "name": "文字模型", "desc": "问收藏、概要和自动归类，可使用 CLI 或 API。",
      "required": False, "default": False, "needs_key": True, "local": False, "depends": ["core"], "settings_tab": "ai"},
     {"id": "ai_vision", "name": "识图（要 API key）", "desc": "表格、流程图、截图按图转写纠错；要自备识图模型的 key。",
      "required": False, "default": False, "needs_key": True, "local": False, "depends": ["ocr"], "settings_tab": "ai"},
@@ -95,7 +95,7 @@ def normalize_selection(ids: list[str]) -> list[str]:
 
 PRESETS = {
     "light": ["core", "reader", "ocr"],
-    "recommended": ["core", "reader", "ocr", "asr", "capslock", "ai_text"],
+    "recommended": ["core", "reader", "ocr", "asr", "capslock"],
     "full": list(IDS),
 }
 TOTALS_BASIS = ("磁盘 / 内存是估计值：装了的按本机实际占用量（目录和 Python 包逐个文件算，CapsWriter 服务端在跑就量它的峰值内存）；"
@@ -283,23 +283,33 @@ def _reader() -> dict[str, Any]:
 
 def _ai(item: str) -> dict[str, Any]:
     from .. import ai_config, providers
-    cap = "textAI" if item == "ai_text" else "visionAI"
-    try:
-        settings = ai_config.load()
-        cfg = providers.resolve(cap, ai_config.with_model(settings) if cap == "textAI" else settings)
-    except Exception:  # noqa: BLE001
-        cfg = None
-    label = "文本 AI" if cap == "textAI" else "识图"
-    if cfg:
-        row = _row(item, "ready", f"{label}已配置（{cfg.get('model') or cfg.get('mode')}；没调用验证，⑤ 里「试问一句」验）")
-    elif providers.gate(cap, settings)['gated']:
-        row = _row(item, 'not_selected', f'已填好，但「开始」页没勾「{label}」，现在不会跑')
+    s = ai_config.load()
+    states = {}
+    if item == "ai_text" and "modelRoutes" in s:
+        for key, label in (("ask", "问收藏"), ("summary", "概要"), ("classify", "自动归类"), ("embed", "按意思搜")):
+            if not (s["modelRoutes"].get(key) or {}).get("enabled"):
+                continue
+            if key == "embed":
+                cfg = providers.resolve("embedAI", s)
+                state = providers.readiness(cfg, "需要向量接口")
+            else:
+                cfg = ai_config.route_config(s, key)
+                state = providers.readiness(*providers.finalize(ai_config.TEXT_CAP[key], cfg, settings=s))
+            states[label] = state
     else:
-        # 要 key 的项不算「没装好」：前端放在 ⑤ 填 key，② 一键检查不被它拖住（status 单列 needs_key）
-        row = _row(item, "needs_key", f"{label}没配 key（不填也能用归档、浏览、关键词搜索、本地 OCR、本地语音）", fix="manual",
-                   hint="在第 ⑤ 步填接口和 key")
-    return {"disk_mb": 0, "ram_mb": 0, "basis": "在云端跑，本机不占磁盘和内存（只有请求时的网络流量）",
-            "installed": bool(cfg), "row": row}
+        cap = "textAI" if item == "ai_text" else "visionAI"
+        if not providers.gate(cap, s)["gated"]:
+            cfg = providers.resolve(cap, ai_config.with_model(s) if cap == "textAI" else s)
+            states[providers.LABEL[cap]] = providers.readiness(cfg)
+    detail = "、".join(f"{label} · " + ("已配置" if st["usable"] else st["why"]) for label, st in states.items())
+    ready = bool(states) and all(st["usable"] for st in states.values())
+    if not states:
+        row = _row(item, "not_selected", "未开启")
+    elif ready:
+        row = _row(item, "ready", detail + "（未调用验证）")
+    else:
+        row = _row(item, "needs_key", detail, fix="manual", hint="在高级功能检查接入和模型顺序")
+    return {"disk_mb": 0, "ram_mb": 0, "basis": "可选模型", "installed": ready, "row": row}
 
 
 def _remote() -> dict[str, Any]:

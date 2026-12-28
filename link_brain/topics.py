@@ -153,9 +153,15 @@ def _call_model(instruction: str, text: str) -> dict[str, Any]:
     from .text_stream import call
 
     settings = ai_config.load()
-    cfg = dict(settings.get("textAI") or {})
+    if "modelRoutes" in settings:
+        cfg, why = ai_config.manual_text(settings)
+        if not cfg:
+            from . import providers
+            return providers.skipped("textAI", why)
+    else:
+        cfg = dict(ai_config.with_model(settings).get("textAI") or {})
     cfg["maxTokens"] = 300
-    return call(instruction, text, cfg)
+    return call(instruction, text, cfg, feature="topics")
 
 
 def expand_keywords(name: str) -> list[str] | None:
@@ -312,7 +318,7 @@ def refresh_vectors(vault: Path | None = None) -> dict[str, Any]:
             text = _topic_text(t)
             if text in vectors:
                 continue
-            qvec = semantic.query_vector(text)
+            qvec = semantic.query_vector(text, background=True)
             if qvec is None:
                 failed.append(t["name"])
                 continue

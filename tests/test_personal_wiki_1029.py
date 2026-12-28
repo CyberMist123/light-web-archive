@@ -369,7 +369,7 @@ def test_import_from_prototype_local_js_skips_existing(tmp_path):
 
 
 # ── CLI（插件消费：stdout 最后一行 JSON，退出码对上） ──────────────────
-def test_cli_create_save_conflict_history(capsys, monkeypatch):
+def test_cli_create_save_conflict_history(capsys, monkeypatch, personal_wiki_enabled):
     assert cli.main(["pwiki", "create", "出境长线", "--folder", "travel"]) == 0
     made = last_json(capsys)
     assert made["ok"] and made["message"] == "已新建《出境长线》"
@@ -393,7 +393,7 @@ def test_cli_create_save_conflict_history(capsys, monkeypatch):
     assert last_json(capsys)["pages"] == 1
 
 
-def test_cli_bad_input_is_bad_args_exit_2(capsys, monkeypatch, tmp_path):
+def test_cli_bad_input_is_bad_args_exit_2(capsys, monkeypatch, tmp_path, personal_wiki_enabled):
     page = pw.create_page("坏输入")["page"]
     for raw in ("{不是 json", json.dumps({"id": page["id"], "tags": "travel"})):
         monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw.encode("utf-8")), encoding="utf-8"))
@@ -405,7 +405,7 @@ def test_cli_bad_input_is_bad_args_exit_2(capsys, monkeypatch, tmp_path):
     assert last_json(capsys)["code"] == "BAD_ARGS"
 
 
-def test_cli_index_reports_history_it_could_not_record(capsys, root, monkeypatch):
+def test_cli_index_reports_history_it_could_not_record(capsys, root, monkeypatch, personal_wiki_enabled):
     """Codex 二轮 #7：外部编辑的快照写不上，以前被吞掉、索引照报成功。"""
     page = pw.create_page("写不上")["page"]
     path = root / "写不上.md"

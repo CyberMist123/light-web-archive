@@ -102,6 +102,24 @@ const TOC = [
     assert.equal(P.calls.asks[4].turnId, C.saved().turns[1].id);
   }
 
+  // A mixed TOC retains the page type and uses the original Wiki path.
+  {
+    const P = makePlugin({settings:{models:[],features:{personalWiki:true}}});
+    const note = 'PersonalWiki/私有住宿.md';
+    P.plugin.reply = () => ({status:'ok', mode:'toc', turn_id:'mixed', markdown:'目录',
+      toc:[{id:'tr-stay', title:'私有住宿', source_type:'wiki'},TOC[0]],
+      sources:[src('tr-stay',1,{source_kind:'wiki',note}),src('a',2)],related:[]});
+    const C = await openChat({plugin:P,prefs:null});
+    let opened;
+    C.app.workspace.openLinkText = path => {opened=path;};
+    await C.ask('给我清单');
+    assert.equal(C.q('.lbchat-tocard-kind').textContent,'Wiki');
+    C.q('.lbchat-tocard-name').onclick(); await tick(10);
+    assert.equal(opened,note);
+    P.plugin.settings.features.personalWiki=false;
+    C.app.workspace.trigger('link-brain:settings'); await tick(50);
+    assert.deepEqual(C.qa('.lbchat-tocard-name').map(el=>el.textContent), ['辣味鱼片']);
+  }
   // ── ③ 先目录后展开 + ④ 目录 ──
   {
     const P = makePlugin();

@@ -91,6 +91,13 @@ async function panelTests() {
   assert.deepEqual(btns(rowOf('attachments.recheck|xhs-p|PROBE_FAILED')), ['查看'], '正在自动处理的不能隐藏');
   assert.deepEqual(btns(rowOf('vision.refine|xhs-a|MODEL_OUTPUT_INVALID')), ['再试一次', '隐藏', '查看'], '已放弃：「再试一次」+「隐藏」');
   assert.ok(rowOf('attachments.recheck|xhs-p|PROBE_FAILED').textContent.includes('预计 10-09'), '状态句照 Python 写的');
+  assert.deepEqual(btns(rowOf('ai.summary||AUTH_FAILED')), ['打开设置']);
+  assert.ok(!rowOf('ai.summary||AUTH_FAILED').textContent.includes('现在修'));
+  const onlyKey = rows.filter(r => r.code === 'NEEDS_HUMAN.AUTH_FAILED');
+  m.paint(onlyKey);
+  assert.equal(c.querySelector('.lb-problems-repair-all').style.display, 'none');
+  m.paint(rows);
+  assert.notEqual(c.querySelector('.lb-problems-repair-all').style.display, 'none');
   // X8：打开设置直达 AI 分页
   await rowOf('ai.summary||AUTH_FAILED').querySelectorAll('button').find(b => b.textContent === '打开设置').onclick();
   assert.ok(fixes.includes('setup:ai'));

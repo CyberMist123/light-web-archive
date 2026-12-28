@@ -54,7 +54,7 @@ vm.runInContext(fs.readFileSync('obsidian-plugins/link-brain-actions/main.js', '
 const Plugin = context.module.exports;
 
 // 1027：设置页④「更多」——「接口与密钥」（先选一项：问答 → AI 识图 → 概要，一项一项画）+「识别细项」；画的就是设置页上那几个函数
-function render(saved, caps = ['ask', 'vision', 'summary']) {
+function render(saved, caps = ['vision']) {
   settings.length = 0;
   const calls = [];
   const OBS = context.require('obsidian');
@@ -70,7 +70,7 @@ function render(saved, caps = ['ask', 'vision', 'summary']) {
   const api = v6._parts.apiConfig(box, tab, Promise.resolve(null));
   let text = box.allText() + '\n';
   for (const cap of caps.slice(1)) { api.lbPick(cap); text += box.allText() + '\n'; }
-  if (caps[0] !== 'ask') api.lbPick(caps[0]);
+  if (caps[0] !== 'vision') api.lbPick(caps[0]);
   v6._parts.recogRows(box, tab);
   text += box.allText() + '\n';
   return { tab, plugin, calls, text, api };
@@ -83,32 +83,28 @@ const ALL_ON = { setup: { selected: ['core', 'reader', 'dataview', 'ocr', 'asr',
   const byName = n => settings.find(r => r.name === n);
   // 接口 · 密钥 · 模型名；「配置哪一项」先选一项（问答 / 概要 / AI 识图 / 精细识图 / 语音转文字（在线）/ 按意思搜）
   for (const n of ['接口地址', '密钥（API Key）', '模型名']) assert.ok(byName(n), `缺「${n}」`);
-  assert.deepEqual(byName('配置哪一项').dropdown.options.map(o => o[0]), ['ask', 'summary', 'vision', 'refine', 'asr', 'embed']);
+  assert.deepEqual(byName('配置哪一项').dropdown.options.map(o => o[0]), ['vision', 'refine', 'asr', 'embed']);
   assert.ok(!byName('识图接口') && !byName('语音识别') && !byName('视频转文字改用在线接口') && !byName('写概要用的模型'), '旧的方式下拉 / 开关没了（④ 主界面每项一个下拉）');
-  assert.ok(byName('只换模型名'), '概要跟随问答：只换模型名');
+  assert.ok(!byName('只换模型名'));
   assert.ok(!byName('用哪个命令行'), '没选命令行时不出命令行下拉');
   assert.ok(!/旧版「本机千问配置」/.test(text), '新装不显示旧配置说明');
-  // 概要「单独配置」：接口 / 本机命令行两样（没有 media、没有「不写」——关在④主界面的下拉里）
-  render({ ...ALL_ON, summaryAI: { mode: 'http' } }, ['summary']);
-  const sum = settings.find(r => r.name === '单独配置用什么');
-  assert.deepEqual(sum.dropdown.options.map(o => o[0]), ['http', 'cli']);
-  ({ plugin, calls, text } = render(ALL_ON));
+  assert.ok(!byName('单独配置用什么'));
 
   // 每个能力块下一个测试按钮，调 selftest <能力>；后果写在按钮字上
   const tests = settings.flatMap(r => r.buttons).filter(b => /^测试/.test(b.label));
-  assert.deepEqual(tests.map(b => b.label), ['测试（发一句话，几乎不花钱）', '测试识图（发一张小图，几乎不花钱）', '测试概要模型（发一段短文，几乎不花钱）',
+  assert.deepEqual(tests.map(b => b.label), ['测试识图（发一张小图，几乎不花钱）',
     '测试认字（本机跑，不花钱）', '测试语音转文字（本机跑，不花钱）'], '「接口与密钥」逐项的在前，「识别细项」两个在后');
   for (const b of tests) await b.onClickCb();
-  assert.deepEqual(calls.map(a => a.at(-1)), ['text', 'vision', 'summary', 'ocr', 'asr']);
+  assert.deepEqual(calls.map(a => a.at(-1)), ['vision','ocr','asr']);
   assert.ok(calls.every(a => a[2] === 'selftest'));
 
   // 没配 = 「还没打开：原因」，不是「没通过」
   notices.length = 0;
-  plugin.reply = { kind: 'summary', ok: false, skipped: true, detail: '问收藏那一格没填接口地址' };
-  await tests[2].onClickCb();
-  assert.match(plugin.settingsView.tests.summary.text, /^还没打开/);
+  plugin.reply = { kind: 'vision', ok: false, skipped: true, detail: '还没填识图接口地址' };
+  await tests[0].onClickCb();
+  assert.match(plugin.settingsView.tests.vision.text, /^还没打开/);
   plugin.reply = { kind: 'vision', ok: false, skipped: false, code: 'NEEDS_HUMAN.AUTH_FAILED', detail: '接口拒绝了 key（HTTP 401）' };
-  await tests[1].onClickCb();
+  await tests[0].onClickCb();
   assert.match(plugin.settingsView.tests.vision.text, /^✗ 没通过.*401/);
 
   // CapsWriter 装在哪：提示里不带任何本机盘位
@@ -119,11 +115,12 @@ const ALL_ON = { setup: { selected: ['core', 'reader', 'dataview', 'ocr', 'asr',
   // —— 1023：概要选「本机命令行」→ 下拉列后端 AI 配置表里的命令行（含 OpenCode），选中只存 preset ——
   let tab;
   let api;
-  ({ plugin, calls, tab, api } = render({ ...ALL_ON, summaryAI: { mode: 'cli', preset: 'claude' } }, ['summary']));
+  ({ plugin, calls, tab, api } = render({ ...ALL_ON, summaryAI: { mode: 'cli', preset: 'claude' } }, ['vision']));
   plugin.reply = { ok: true, ai_table: { caps: {}, cli: [{ id: 'codex', name: 'Codex', preset: 'codex', command: 'codex exec -' },
     { id: 'claude', name: 'Claude Code', preset: 'claude', command: 'claude -p' }, { id: 'opencode', name: 'OpenCode', preset: 'opencode', command: 'opencode run --pure' }] } };
   plugin.aiTableCache = null;
-  api.lbPick('summary');   // 表到了再画一遍（render 时还没给替身回包）
+  const cfg = plugin.settings.models.find(m => m.preset === 'claude');
+  api.redraw = () => {}; tab.cliPicker(api, cfg);
   await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0));
   const pickRow = [...settings].reverse().find(r => r.name === '用哪个命令行' && r.dropdown);
   assert.ok(pickRow, '概要选了命令行：出命令行下拉');
@@ -131,14 +128,14 @@ const ALL_ON = { setup: { selected: ['core', 'reader', 'dataview', 'ocr', 'asr',
   assert.deepEqual(pickRow.dropdown.options.map(o => o[0]), ['', 'codex', 'claude', 'opencode']);
   assert.equal(pickRow.dropdown.value, 'claude');
   await pickRow.dropdown.onChangeCb('opencode');
-  assert.deepEqual([plugin.settings.summaryAI.preset, plugin.settings.summaryAI.command], ['opencode', undefined], '选中只存 preset，命令在后端');
+  assert.deepEqual([cfg.preset, cfg.command], ['opencode', undefined], '选中只存 preset，命令在后端');
 
   // —— 旧配置（作者以前那种 mode=media）：如实说一句；改了那一格才存成新格式 ——
   ({ text, plugin } = render({ ...ALL_ON, textAI: { mode: 'http', endpoint: 'https://api.deepseek.com/chat/completions', model: '', keyFile: 'x.csv', keyField: 'ds' },
     visionAI: { mode: 'media', model: 'qwen3.8-flash' }, asrAI: { mode: 'media' }, ocr: { mode: 'media', via: 'local' } }));
   assert.match(text, /旧版「本机千问配置」/);
   assert.equal(plugin.settings.visionAI.mode, 'media', '画页面不改写');
-  const visionModel = settings.filter(r => r.name === '模型名')[1];
+  const visionModel = settings.filter(r => r.name === '模型名')[0];
   await visionModel.texts[0].cb('qwen3.8-flash');
   assert.equal(plugin.settings.visionAI.mode, 'http', '改了识图那一格 → 存成新格式');
   console.log('PASS AI settings (1027 ④ 更多 → 接口与密钥 / 识别细项): one test button per capability → selftest <cap> (consequence in the label); one capability at a time; summary custom = 接口 / 命令行 (no media); skipped shows 还没打开; legacy media told once, converted on edit');

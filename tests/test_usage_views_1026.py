@@ -104,4 +104,4 @@ def test_route_entry_with_null_price_is_unpriced_not_by_usage():
     f = ai_routes._entry({"endpoint": GEM, "model": "gemini-3.5-flash", "keyPool": "gemini"}, "Gemini 免费", t, (1000.0, 100.0), 100, "篇")
     assert f["free"] is True and f["price"] == "免费"
     c = ai_routes._entry({"mode": "cli", "command": "opencode run"}, "OpenCode", t, None, 1, "次")
-    assert c["free"] is True and c["price"].startswith("免费")
+    assert c["free"] is True and c["price"] == "CLI 订阅"

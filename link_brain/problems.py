@@ -64,7 +64,7 @@ DEFAULT_ACTION = {"TRANSIENT": "retry_later", "PERMANENT": "gave_up", "NEEDS_HUM
 STEPS = ("sync.favorites", "ingest", "attachments.download", "attachments.convert", "attachments.recheck",
          "enrich.summary", "vision.layer1", "vision.refine", "videos.transcribe", "embed", "ask", "login", "config", "remote",
          # 1008：AI 接口故障归并到能力级（ai_health.py），一个原因一条
-         "ai.summary", "ai.vision", "ai.refine", "ai.embed", "ai.ask",
+         "ai.summary", "ai.vision", "ai.refine", "ai.embed", "ai.ask", "ai.classify",
          # 批次 D · F1-d：笔记页被手改坏了（restore --scan 只读检查）
          "render.check",
          # 1009：评论补齐（设置楼数内的楼中楼连着几次补不上）
@@ -99,7 +99,7 @@ STEP_LABELS = {
     "vision.refine": "精细识图", "videos.transcribe": "视频转写", "embed": "语义索引", "ask": "问收藏",
     "login": "小红书账号", "config": "设置", "remote": "远程阅读",
     "ai.summary": "AI 概要 / 打标接口", "ai.vision": "识图接口", "ai.refine": "精细识图接口", "ai.embed": "向量索引接口",
-    "ai.ask": "问答接口", "render.check": "笔记页检查", "comments.fill": "评论补齐",
+    "ai.ask": "问答接口", "ai.classify": "自动归类接口", "render.check": "笔记页检查", "comments.fill": "评论补齐",
     "note.restricted": "网页版要验证", "mcp": "MCP 工具", "setup": "一键装好", "bilibili.sync": "B 站收藏同步",
 }
 
@@ -150,7 +150,7 @@ STATE_REGISTRY: dict[str, dict[str, str]] = {
     "TRANSIENT.FAVORITES_SUSPICIOUS": dict(where="list", label="收藏只读到一截", hover="{reason}", group="auto"),
     # 1008：原因由 ai_health 写全（哪个接口 / 哪把 key / 为什么 / 怎么办 / 影响几篇 / 补齐花费），hover 直接显示它
     "NEEDS_HUMAN.AUTH_FAILED": dict(where="top+card", label="AI key 失效", hover="{reason}", group="needs_you"),
-    "NEEDS_HUMAN.QUOTA_EXCEEDED": dict(where="top+card", label="AI 余额不足", hover="{reason}", group="needs_you"),
+    "NEEDS_HUMAN.QUOTA_EXCEEDED": dict(where="top+card", label="AI 额度或余额不足", hover="{reason}", group="needs_you"),
     "NEEDS_HUMAN.BACKUP_DISK_MISSING": dict(where="top+card", label="备份盘没挂", hover="{reason}", group="needs_you"),
     "NEEDS_HUMAN.STUCK": dict(where="top+card", label="连续几天没修好", hover="{reason}", group="needs_you"),
     "NEEDS_HUMAN.PORT_IN_USE": dict(where="top+card", label="远程阅读端口被占用", hover="{reason}", group="needs_you"),
@@ -619,6 +619,24 @@ def is_minor(row: dict[str, Any]) -> bool:
         return True
     if row.get("step") == "sync.favorites" and row.get("code") == "TRANSIENT.INTERRUPTED":
         return True  # 1019 作者：关 Obsidian 打断一次同步，下次自己接着来，不占面板
+    step, code = row.get("step"), row.get("code")
+    reason = str(row.get("reason") or "")
+    if step == "comments.fill":
+        if code == "PERMANENT.COMMENTS_INCOMPLETE" and row.get("action") == "retry_later":
+            return True
+        if code in ("TRANSIENT.STEP_CRASHED", "PERMANENT.COMMENTS_INCOMPLETE") and "暂时无法浏览" in reason:
+            return True
+    if step == "ai.summary" and code == "NEEDS_HUMAN.QUOTA_EXCEEDED" and "已换用" in reason:
+        from . import ai_health
+        health = ai_health.status().get("summaryAI", {})
+        if health.get("provider_id") == "cli" and health.get("code") == code and health.get("switched_to") and not health["items"]:
+            return True
+    if step == "cli.videos" and code == "TRANSIENT.STEP_CRASHED" and "FileNotFoundError" in reason:
+        # 旧版处理回收站视频时曾整批退出。在库文件缺失仍然报错。
+        match = re.search(r"/(xiaohongshu|bilibili)/([\w-]+)/meta\.json", reason.replace("\\", "/").replace("//", "/"))
+        if match and (storage.trash_root() / match[1] / match[2] / "restore.json").is_file() and not (
+                storage.object_dir(match[1], match[2]) / "meta.json").exists():
+            return True
     limit = MINOR_CODES.get(str(row.get("code") or ""))
     if limit is None:
         return False
@@ -1259,7 +1277,7 @@ def _catalog_titles(ids: set[str]) -> dict[str, str]:
 # 1017（作者：评论没补全多条合并一条就行）：同一种「一篇一条」的毛病，面板里 ≥2 篇就并成一条「N 篇…」，展开是每一篇
 # （各自的查看 / 打开验证）；某一篇修好（resolve）就从这条里撤掉，全撤完整条消失。诊断导出照旧一篇一行。
 FOLD_CODES = {
-    "PERMANENT.COMMENTS_INCOMPLETE": ("篇评论没补全", "这几篇的楼中楼连着试了 3 次没展开完，后台不再自动重试；可点「再试一次」重抓，不想管就点「隐藏」"),
+    "PERMANENT.COMMENTS_INCOMPLETE": ("篇评论没补全", "这些笔记的评论尚未读全，可打开笔记查看已存内容。"),
     "PERMANENT.NOTE_RESTRICTED": ("篇网页版打不开", "隔天重开还是打不开（号是好的，只是这几篇）：点那篇的「打开验证」，"
                                                 "在弹出的窗口里过一下验证、看到笔记后关窗；过了会自动补抓"),
 }

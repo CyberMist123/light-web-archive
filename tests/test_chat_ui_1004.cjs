@@ -18,7 +18,8 @@ const CODE = asset('lb-page-lib.js') + '\n' + asset('catalog-search.js') + '\n' 
   const asks = [], menus = [];
   let reply = () => ({ status: 'ok', markdown: '第一轮 [来源1]', sources: [src('a', 1), src('b', 2)], related: [rel('c', 3)] });
   const plugin = {
-    settings: { models: [] },
+    settings: { models: [{id:'first', name:'默认账号'}, {id:'second', name:'临时账号'}],
+      modelRoutes: {ask: {enabled:true, order:['first']}} },
     renderMarkdownInto: async (md, el) => { el.createEl('p', { text: md }); },
     archiveSourceState: () => ({ reader: false, compare: false }),
     async openArchiveSource() {},
@@ -55,7 +56,14 @@ const CODE = asset('lb-page-lib.js') + '\n' + asset('catalog-search.js') + '\n' 
 
   // ② 新会话第一问：照常检索（不带 sourceIds），还没有绑定那一行
   assert.equal(one('.lbchat-followbar').hidden, true);
+  const pick = one('.lbchat-model');
+  assert.equal(pick.value, '默认账号');
+  pick.value = '临时账号';
+  pick.onchange();
   await ask('日本有什么好吃的');
+  assert.equal(asks[0].model, 'second');
+  assert.equal(pick.value, '默认账号');
+  assert.deepEqual(plugin.settings.modelRoutes.ask.order, ['first']);
   assert.equal(asks.length, 1);
   assert.equal(asks[0].sourceIds, undefined);
   assert.equal(clear.disabled, false);
@@ -145,6 +153,25 @@ const CODE = asset('lb-page-lib.js') + '\n' + asset('catalog-search.js') + '\n' 
   // 之后手打的追问按默认「接着聊」（1026：mode=chat，不重新检索）
   await ask('再说说');
   assert.equal(asks.at(-1).mode, 'chat');
+
+  plugin.settings.features = {personalWiki:true};
+  app.workspace.trigger('link-brain:settings'); await tick(40);
+  const note='PersonalWiki/机场交通.md';
+  let opened;
+  app.workspace.openLinkText = path => {opened=path;};
+  reply = () => ({status:'ok',markdown:'机场快线 [来源1]',sources:[
+    {id:'pw-airport',citation:1,source_kind:'wiki',title:'机场交通',note,tier:'primary'}]});
+  await ask('机场怎么走');
+  const badge=one('.lbchat-src-kind');
+  assert.equal(badge.textContent,'Wiki');
+  await badge.parentElement.querySelector('a').onclick();
+  assert.equal(opened,note);
+  plugin.settings.features.personalWiki=false;
+  app.workspace.trigger('link-brain:settings'); await tick(50);
+  assert.equal(all('.lbchat-src-kind').length,0);
+  await ask('再问一次');
+  assert.ok(!asks.at(-1).history.some(m=>m.content.includes('机场快线')));
+  assert.notEqual(asks.at(-1).mode,'chat');
 
   console.log('PASS chat 1004: title + removed, 清空 beside the source line above the composer (no confirm, new conversation, old one kept in history, resets follow), composer + removed (回答 · 报告 beside the model), 追问 · 新问题 switch, follow-up bound to kept sources by default (pinned first, removed dropped, stopped answers skipped), 新问题 persisted, fresh after clear / catalog jump, source rows show 保留 / × with hint, scrollbar + block frame CSS');
 })().catch(e => { console.error(e); process.exit(1); });

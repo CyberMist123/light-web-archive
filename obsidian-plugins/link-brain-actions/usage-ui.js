@@ -142,10 +142,10 @@ module.exports = function (obsidian, plugin) {
     // 每天最多花：唯一的上限输入框（目录页 Token 模块读同一个 budget.dailyYuan）；默认值只在后端（budget.DEFAULT_YUAN）
     const cap = line.createDiv({ cls: 'lb-console-cell lb-console-cap', attr: { 'data-section': 'ai-spend' } });
     const capK = cap.createSpan({ cls: 'lb-console-k', text: '每天最多花' });
-    tab?.help?.({ nameEl: capK }, '只管后台的付费处理（夜里补识图、补概要、整理）：今天（北京时间）花到这个数就先停，明天接着补；你手动问收藏、连上的 Claude / ChatGPT 不受限。填 0 不限。');
+    tab?.help?.({ nameEl: capK }, '按北京时间估算。后台处理与自动付费接替到限就停。空白或 0 不自动花钱。');
     const capRow = cap.createSpan({ cls: 'lb-console-v' });
     capRow.createSpan({ text: '¥' });
-    const input = capRow.createEl('input', { cls: 'lb-spend-input', attr: { type: 'number', min: '0', step: '0.5', 'aria-label': '后台每天最多花多少元（0 = 不限）' } });
+    const input = capRow.createEl('input', { cls: 'lb-spend-input', attr: { type: 'number', min: '0', step: '0.5', 'aria-label': '后台每天最多花多少元（0 暂停自动付费）' } });
     const capNote = cap.createSpan({ cls: 'lb-console-sub' });
     const over = box.createDiv({ cls: 'lb-console-over' });
     const body = box.createDiv({ cls: 'lb-console-body', attr: { id: 'lb-console-body' } });
@@ -182,14 +182,14 @@ module.exports = function (obsidian, plugin) {
     const savedCap = () => (s.budget && s.budget.dailyYuan !== undefined && s.budget.dailyYuan !== '' ? +s.budget.dailyYuan : null);
     const paintCap = () => {
       const b = (data && data.budget) || {};
-      const cur = savedCap() != null && Number.isFinite(savedCap()) ? savedCap() : Number.isFinite(+b.daily_yuan) ? +b.daily_yuan : '';
+      const cur = savedCap() ?? '';
       if (input.ownerDocument?.activeElement !== input) input.value = String(cur);
-      capNote.setText(cur === 0 ? '不限' : '');
+      capNote.setText(!+cur ? '自动付费暂停' : '0 不花钱');
     };
     input.addEventListener('change', async () => {
       const raw = String(input.value).trim();
       const n = Math.max(0, Math.round(+raw * 100) / 100);
-      if (raw === '' || !Number.isFinite(n)) { paintCap(); return; }
+      if (!Number.isFinite(n)) { paintCap(); return; }
       const prev = s.budget ? { ...s.budget } : undefined;
       s.budget = { ...(s.budget || {}), dailyYuan: n };
       try { await plugin.saveSettings(); paintCap(); }
@@ -198,10 +198,10 @@ module.exports = function (obsidian, plugin) {
 
     function paintHead() {
       const b = data.budget || {}, m = monthOf(data);
-      todayV.setText(yuan(b.spent_today));
+      todayV.setText(b.unavailable ? '—' : yuan(b.spent_today));
       monthV.setText(yuan(m.cost));
       monthSub.setText(m.unpriced ? `另有 ${m.unpriced} 次未计价` : '');
-      over.setText(b.over ? '今天到上限了：后台的付费处理先停，北京时间明天 0 点恢复；你手动问收藏不受影响。' : '');
+      over.setText(b.unavailable ? '无法核实账本，自动付费已暂停' : b.over ? '今天到上限了：后台的付费处理先停，北京时间明天 0 点恢复；你手动问收藏不受影响。' : '');
       paintCap();
     }
     function paintDims() {

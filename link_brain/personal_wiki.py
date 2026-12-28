@@ -620,6 +620,7 @@ def add_parser(sub) -> None:
     p = sub.add_parser("pwiki", help="个人 Wiki（PersonalWiki/）：列 / 读 / 新建 / 保存 / 历史 / 恢复 / 删除 / 建索引 / 导入（输出 JSON）")
     ws = p.add_subparsers(dest="pwiki_command")
     ws.add_parser("list", help="列出所有页（不带正文）")
+    ws.add_parser("search", help="检索个人 Wiki").add_argument("query")
     g = ws.add_parser("get", help="读一页（带正文和 hash）")
     g.add_argument("id")
     c = ws.add_parser("create", help="新建一页 / 文件夹")
@@ -709,9 +710,17 @@ def main_fast(argv: list[str]) -> int:
 
 
 def run(args) -> int:
+    from . import ai_config
+    if not ai_config.feature("personalWiki"):
+        dump_json(outcome({}, ok=False, code="DISABLED", message="个人 Wiki 已关闭"))
+        return 2
     cmd = getattr(args, "pwiki_command", None) or "list"
     try:
-        if cmd == "list":
+        if cmd == "search":
+            from . import personal_wiki_search
+            hits = personal_wiki_search.search(args.query, storage.vault_root())
+            dump_json(outcome({"results": hits}, ok=True, message=f"共 {len(hits)} 页"))
+        elif cmd == "list":
             pages = list_pages()
             dump_json(outcome({"pages": pages}, ok=True, message=f"共 {len(pages)} 页"))
         elif cmd == "get":

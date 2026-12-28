@@ -27,10 +27,8 @@ module.exports = function (obsidian, plugin) {
 
   // 现在是谁在干活：用备用时是状态里点名的那个，否则是第一个
   function workingIndex(f) {
-    if (f.state !== 'backup') return 0;
-    const t = String(f.state_text || '');
-    const i = (f.chain || []).findIndex((c, k) => k > 0 && ((c.model && t.includes(c.model)) || t.includes(c.label)));
-    return i > 0 ? i : 0;
+    if (Number.isInteger(f.working_index)) return f.working_index;
+    return -1;
   }
   // 「主用 → 备用」一句（后端 ai_routes 给的链）：现在在干活的那一格标出来；没开 / 没配如实说
   function routeText(data, featureId) {

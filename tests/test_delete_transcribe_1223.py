@@ -196,31 +196,36 @@ def _asr_stubs(monkeypatch, on_asr=None):
     return fake_ffmpeg
 
 
-# ---------------- lane2 F1：转写读着视频时删除 → 删除如实「待完成」、原样不动；转写丢结果不崩；占用解除后续删完成 ----------------
-def test_l2f1_delete_while_video_open(vault, monkeypatch):
+# Windows 上实际打开的文件会阻止移动。POSIX 上同时验证真实移动和拒绝移动两条路径。
+@pytest.mark.parametrize("blocked", [True] if os.name == "nt" else [True, False])
+def test_l2f1_delete_while_video_open(vault, monkeypatch, blocked):
     obj = _ingested(vault)
     video = _make_video(obj)
     seen = {}
     ff = _asr_stubs(monkeypatch)
 
     def ffmpeg_reading(args, **kw):
-        with open(args[args.index("-i") + 1], "rb"):
+        with open(args[args.index("-i") + 1], "rb"), monkeypatch.context() as locks:
+            if blocked and os.name != "nt":
+                rename, move = _busy_rename(lambda p: p == obj)
+                locks.setattr(os, "rename", rename)
+                locks.setattr(remove.shutil, "move", move)
             seen["delete"] = remove.delete_items([ITEM_ID])
         return ff(args, **kw)
     monkeypatch.setattr(videos.subprocess, "run", ffmpeg_reading)
-    out = {}
-    try:
-        out["rc"] = videos.run(SimpleNamespace(target=None, transcribe=True))
-    except Exception as exc:  # noqa: BLE001
-        out["exc"] = repr(exc)
-    print("\ndelete:", seen["delete"]["results"], "| transcribe:", out, "|", _tomb())
-    assert "exc" not in out, "转写批次不能因这篇被删而整批崩"
-    assert seen["delete"]["results"][0]["status"] == "pending", "被占用 = 待完成，不是 deleted 也不是笼统 failed"
-    assert (obj / "meta.json").exists() and video.exists(), "原位置原样不动（不再先删掉 meta.json）"
-    assert not (obj / "derived" / "transcript.json").exists(), "删除意图已接受：转写结果不写回"
-    assert not (storage.trash_root() / "xiaohongshu" / NOTE_ID / "object").exists(), "回收站不留半份"
-    fin = remove.delete_items([])                   # 占用解除后任一删除 / 回收站命令顺带收尾
-    print("finish:", fin.get("finished"), _tomb())
+    assert videos.run(SimpleNamespace(target=None, transcribe=True)) == 0
+    status = seen["delete"]["results"][0]["status"]
+    trash = storage.trash_root() / "xiaohongshu" / NOTE_ID / "object"
+    if blocked:
+        assert status == "pending" and _tomb()[0] == "pending"
+        assert (obj / "meta.json").exists() and video.exists()
+        assert not (obj / "derived" / "transcript.json").exists()
+        assert not trash.exists(), "回收站不留半份"
+        remove.delete_items([])  # 占用解除，继续完成原来的删除
+    else:
+        assert status == "deleted"
+    assert (trash / "meta.json").exists() and (trash / video.relative_to(obj)).exists()
+    assert not (trash / "derived" / "transcript.json").exists(), "转写结果不能写回已删除的对象"
     assert _tomb() == ("done", 0) and not obj.exists()
     r = _call(remove.restore_item, ITEM_ID)
     assert r["status"] == "restored" and video.exists() and (obj / "meta.json").exists()

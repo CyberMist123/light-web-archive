@@ -19,7 +19,7 @@ go version
 先关闭要安装到的 Obsidian 库。在有写权限的目录运行下面两行。**如果克隆失败，请先解决下载问题，不要接着运行后面的命令。**
 
 ```powershell
-git clone --depth 1 --branch main https://github.com/CyberMist123/link-brain.git LinkBrain
+git clone --depth 1 --branch main https://github.com/CyberMist123/light-web-archive.git LinkBrain
 if ($LASTEXITCODE -eq 0) { Set-Location -LiteralPath .\LinkBrain }
 ```
 
@@ -77,7 +77,7 @@ $python = ".\.venv\Scripts\python.exe"
 
 ### 发布包安装（仅在两个 Release 均可用后）
 
-先到 [Releases](https://github.com/CyberMist123/link-brain/releases) 确认主版本 `v*` 包含插件三件套、wheel 和 `requirements.lock`，并有该版本匹配的 `reader-v*`。已通过源码安装的用户跳过本节。下文的「代码」表示程序已有该逻辑，「待验」表示仍需实际环境验证。
+先到 [Releases](https://github.com/CyberMist123/light-web-archive/releases) 确认主版本 `v*` 包含插件三件套、wheel 和 `requirements.lock`，并有该版本匹配的 `reader-v*`。已通过源码安装的用户跳过本节。下文的「代码」表示程序已有该逻辑，「待验」表示仍需实际环境验证。
 
 1. 到 GitHub 的 **Releases** 页，从**同一个** `v<版本>` Release 下载三个文件：`main.js`、`manifest.json`、`styles.css`。［代码：发布工作流会把这三个插件文件一起挂在 `v*` 的 Release 上］
    - 三个文件必须来自同一个版本，不要混着放。

@@ -47,11 +47,11 @@ function makePlugin(saved) {
   }
   // —— 2. AI：先填问收藏的接口，再在早先拿到的 visionAI 上填密钥 ——
   {
-    const p = makePlugin({ textAI: { mode: 'http', endpoint: '' }, visionAI: { mode: 'http', endpoint: 'https://api.example.com/v1/chat/completions' } });
-    const t = p.settings.textAI, v = p.settings.visionAI;   // httpFields(c, s.textAI) / httpFields(c, s.visionAI)
+    const p = makePlugin({ models:[{name:'A',mode:'http',endpoint:''}], visionAI: { mode: 'http', endpoint: 'https://api.example.com/v1/chat/completions' } });
+    const t = p.settings.models[0], v = p.settings.visionAI;   // httpFields(c, s.textAI) / httpFields(c, s.visionAI)
     t.endpoint = 'https://api.example.com/v1/chat/completions'; await p.saveSettings();
     v.apiKey = 'k-test-only'; await p.saveSettings();
-    assert.equal(p.disk().textAI.endpoint, 'https://api.example.com/v1/chat/completions');
+    assert.equal(p.disk().models[0].endpoint, 'https://api.example.com/v1/chat/completions');
     assert.equal(p.disk().visionAI.apiKey, 'k-test-only', '识图的密钥没写进 data.json');
   }
   // —— 3. 别处改了磁盘上另一个键：并进内存原来的对象，本窗口改的照写 ——

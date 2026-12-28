@@ -8,7 +8,7 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_TARGET = path.join(ROOT, 'obsidian-plugins', 'link-brain-actions', 'backend-install.js');
-const DEFAULT_REPO = 'CyberMist123/link-brain';
+const DEFAULT_REPO = 'CyberMist123/light-web-archive';
 
 function parseSums(sumsText, version) {
   if (!/^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$/.test(String(version || ''))) {

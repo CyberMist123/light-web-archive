@@ -159,4 +159,4 @@ def rewrite(data: dict[str, Any], vault: Path | None = None) -> dict[str, Any]:
     if not out.strip():
         raise WikiError("AI_FAILED", "AI 回了空的，再试一次")
     lost = sorted({m.group(2) for m in CITE_RE.finditer(text)} - {m.group(2) for m in CITE_RE.finditer(out)})
-    return {"text": out, "model": str(cfg.get("model") or ""), "lost_cites": lost, "scope": scope}
+    return {"text": out, "model": res.get("used_model") or str(cfg.get("model") or ""), "lost_cites": lost, "scope": scope}

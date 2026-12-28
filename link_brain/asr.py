@@ -255,27 +255,32 @@ def _http(pcm: bytes, segments: list[tuple[int, int]], cfg: dict[str, Any], text
     for a, b in segments[len(texts):]:
         if _out_of_time(deadline):
             break
-        body = _wav_bytes(pcm[a * 2:b * 2])
-        wait = _wait_s(limit, deadline)   # S4：这一段最多等到整批截止
-        try:
-            response = httpx.post(cfg["endpoint"], headers=headers, timeout=wait,
-                                  data={"model": cfg.get("model") or "whisper-1"},
-                                  files={"file": ("audio.wav", body, "audio/wav")})
-        except httpx.TimeoutException as exc:
-            if wait < limit:   # 是整批预算截的、不是接口慢过单段上限：待续（已转的段已存断点）
-                return _partial(texts, segments, engine) or providers.network_failure(exc)
-            return providers.network_failure(exc)
-        except httpx.HTTPError as exc:
-            return providers.network_failure(exc)
-        from . import usage as ledger
-        if response.status_code >= 400:
-            ledger.record("asrAI", cfg, None, ok=False)
-            return providers.http_failure(response.status_code, response.text[:2000])
-        ledger.record("asrAI", {**cfg, "model": cfg.get("model") or "whisper-1"}, None, seconds=(b - a) / RATE)
-        try:
-            texts.append(str(response.json().get("text") or ""))
-        except (ValueError, AttributeError):
-            return providers.result("failed", code="TRANSIENT.HTTP_5XX", api_error=True, error="语音识别接口回包坏了")
+        from . import budget
+        with budget.payment_lock(cfg, "asr"):
+            stop = budget.blocked(cfg, feature="asr")
+            if stop:
+                return stop
+            body = _wav_bytes(pcm[a * 2:b * 2])
+            wait = _wait_s(limit, deadline)   # S4：这一段最多等到整批截止
+            try:
+                response = httpx.post(cfg["endpoint"], headers=headers, timeout=wait,
+                                      data={"model": cfg.get("model") or "whisper-1"},
+                                      files={"file": ("audio.wav", body, "audio/wav")})
+            except httpx.TimeoutException as exc:
+                if wait < limit:   # 是整批预算截的、不是接口慢过单段上限：待续（已转的段已存断点）
+                    return _partial(texts, segments, engine) or providers.network_failure(exc)
+                return providers.network_failure(exc)
+            except httpx.HTTPError as exc:
+                return providers.network_failure(exc)
+            from . import usage as ledger
+            if response.status_code >= 400:
+                ledger.record("asrAI", cfg, None, ok=False)
+                return providers.http_failure(response.status_code, response.text[:2000])
+            ledger.record("asrAI", {**cfg, "model": cfg.get("model") or "whisper-1"}, None, seconds=(b - a) / RATE)
+            try:
+                texts.append(str(response.json().get("text") or ""))
+            except (ValueError, AttributeError):
+                return providers.result("failed", code="TRANSIENT.HTTP_5XX", api_error=True, error="语音识别接口回包坏了")
         if on_segment:
             on_segment(texts)
     return _partial(texts, segments, engine) or providers.result("ok", _join(texts), engine=engine, segments=len(segments))

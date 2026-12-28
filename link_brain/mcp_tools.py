@@ -310,6 +310,11 @@ def _album_names() -> list[str]:
     return [n for n, _ in Counter(a for it in _items() for a in it.get("albums") or []).most_common()]
 
 
+def _wiki_allowed(ctx: Ctx) -> bool:
+    # Remote connections must be granted the personal folder explicitly.
+    return tool_enabled("pwiki") and ((ctx.local and ctx.policy.xhs) or "PersonalWiki" in ctx.policy.user_folders)
+
+
 def search(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     from .remote import tools as rtools
     from .ask_intent import item_kinds, item_tag_list
@@ -324,6 +329,11 @@ def search(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     library = rtools._library_candidates(pol, query, filters, semantic=ctx.model_enabled) if pol.xhs else []
     # 带过滤条件时只搜收藏库（文件夹没有作者 / 收藏时间）
     folders = [] if filters or not query else rtools._search_folders(pol, query, rtools.SCAN_FILES_MAX, ("Web/Xiaohongshu",) if pol.xhs else ())
+    if query and not filters and _wiki_allowed(ctx):
+        from . import personal_wiki_search as pws
+        pages = pws.search(query, pol.root, limit=None)
+        folders = [{"title": p["title"], "wiki_id": p["id"]} for p in pages] + [
+            f for f in folders if not f["path"].startswith("PersonalWiki/")]
     total = len(library) + len(folders)
     rows: list[dict[str, Any]] = []
     pos = offset
@@ -343,12 +353,15 @@ def search(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             rows.append(row)
         else:
             f = folders[pos - len(library)]
-            rows.append({"title": f["title"], "path": _abs(ctx, f["path"])})
+            if "wiki_id" in f:
+                rows.append({"title": f["title"], "id": f["wiki_id"], "source_kind": "wiki", "tool": "pwiki"})
+            else:
+                rows.append({"title": f["title"], "path": _abs(ctx, f["path"])})
         pos += 1
     if offset == 0 and pol.xhs:
         try:
             label = query or (("过滤：" + json.dumps(filters, ensure_ascii=False)) if filters else "浏览全部")
-            record_search(label, [r["title"] for r in rows], total, ctx.who)
+            record_search(label, [r["title"] for r in rows if r.get("source_kind") != "wiki"], total, ctx.who)
         except Exception as exc:  # noqa: BLE001 - 历史只是记录，写不上不影响搜索
             print(f"[mcp] 搜索历史没写上：{errtext(exc)}", file=sys.stderr)
     out = {"found": total, "offset": offset, "next_offset": pos if pos < total else None, "results": rows,
@@ -384,14 +397,20 @@ def ask(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     thread_id = _str(args, "thread_id", limit=64) or None
     context = args.get("context") if isinstance(args.get("context"), dict) else None
     parent, how = ask_followup.bind_parent(question, thread_id=thread_id, who=ctx.who)
+    allow_wiki = _wiki_allowed(ctx)
     if parent is None and context:
-        parent, how = ask_followup.parent_from_context(context, _items()), "context"
+        items = _items()
+        if allow_wiki:
+            items = items + ask_mod.personal_wiki_hits("", {}, ids=context.get("source_ids") or [], search=False)
+        parent, how = ask_followup.parent_from_context(context, items), "context"
+    if parent and not allow_wiki and ask_mod.turn_uses_wiki(parent):
+        parent = thread_id = None
     lead = ""
     if parent is None:
         if ask_followup.is_deictic(question) and not thread_id:
             return {"status": "ok", "kind": "answer", "mode": "direct", "markdown": NO_PARENT_TEXT, "sources": [], "related": [],
                     "model_called": False, "needs_context": True, **({"thread_id": thread_id} if thread_id else {})}
-        return _remote_shape(ctx, ask_mod.answer(question, thread_id=thread_id, who=ctx.who))
+        return _remote_shape(ctx, ask_mod.answer(question, thread_id=thread_id, who=ctx.who, allow_wiki=allow_wiki))
     plan = ask_followup.resolve(question, parent)
     if how == "fallback":
         lead = f"（接着上一问「{str(parent.get('q') or '')[:40]}」）"
@@ -408,7 +427,7 @@ def ask(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     elif plan["kind"] == "missing":
         return {"status": "ok", "kind": "answer", "mode": "direct", "markdown": plan["note"] + "。要看哪一篇？", "sources": [], "related": [],
                 "model_called": False, "needs_context": True, "thread_id": kwargs["thread_id"]}
-    result = ask_mod.answer(plan.get("question") or question, **kwargs)
+    result = ask_mod.answer(plan.get("question") or question, allow_wiki=allow_wiki, **kwargs)
     if lead and result.get("status", "ok") == "ok" and result.get("markdown"):
         result["markdown"] = lead + "\n\n" + result["markdown"]
     result["followup"] = {"bound": how, "kind": plan["kind"], "parent_turn_id": parent.get("turn_id"),
@@ -1039,6 +1058,8 @@ def index(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 def wiki(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     from . import wiki as wiki_mod
+    if not tool_enabled("wiki"):
+        raise Denied("DISABLED", "分类 Wiki 暂未开放")
     if not ctx.policy.xhs:
         raise Denied("NOT_OPEN", "收藏库没有开放给你")
     path = _str(args, "path", limit=300)
@@ -1075,11 +1096,11 @@ def _pwiki_file(ctx: Ctx, name: str) -> str:
 def pwiki(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     """个人 Wiki（10-31）：作者自己写的知识页 vault/PersonalWiki/。只读。
     无参数 = 列出页面；query = 搜（标题 / 标签 / 正文）；id = 读整页（id 或标题都认，长页分页）。
-    和 `wiki`（索引树的节点 wiki，vault/wiki/）不是一回事。开放条件：收藏库开放，或设置里开放了 PersonalWiki 文件夹。"""
-    from . import personal_wiki_search as pws, wiki_page as wp   # 不 import personal_wiki（写手连着 storage，会卷进大 import 环）
+    和 `wiki`（索引树的节点 wiki，vault/wiki/）不是一回事。本机沿用收藏库授权，远程须单独开放 PersonalWiki。"""
+    from . import personal_wiki_search as pws
     if not tool_enabled("pwiki"):   # 1218：功能关着——老客户端缓存了工具表照样调，回一句清楚的话，不报错栈
-        raise Denied("DISABLED", "个人 Wiki 这个功能没开（Obsidian 里 LWA 设置打开「个人 Wiki」后再用）")
-    if not (ctx.policy.xhs or wp.DIR_NAME in ctx.policy.user_folders):
+        raise Denied("DISABLED", "个人 Wiki 已关闭")
+    if not _wiki_allowed(ctx):
         raise Denied("NOT_OPEN", "个人 Wiki 没有开放给你")
     vault = ctx.policy.root
     ref = _str(args, "id", limit=200)
@@ -1303,7 +1324,7 @@ TOOLS: list[dict[str, Any]] = [
                      "不带参数 = 列出全部页面（id · 标题 · 标签 · 首句 · 更新时间；role=topic 是文件夹页）；"
                      "query = 按标题 / 标签 / 正文搜（每条带命中附近一段 snippet 和分数）；id = 读整页正文（id 或标题都行，长页分页）。"
                      "正文里 [标题](lwa:<id>) 是用户引用的收藏，用 read(id) 看原文。"
-                     "和 wiki 工具（索引树的节点 wiki）不是一回事。只读。"),
+                     "只读。"),
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
          "query": {"type": "string", "maxLength": 500, "description": "要找什么：关键词或一句话"},
          "id": {"type": "string", "maxLength": 200, "description": "页面 id（列表 / 搜索给出的）或标题：读整页"},
@@ -1336,7 +1357,7 @@ HANDLERS: dict[str, Callable[[Ctx, dict[str, Any]], dict[str, Any]]] = {
 NAMES = [t["name"] for t in TOOLS]
 
 # 1218：作者私人 / 不成熟的功能，开关关着时不进工具表（本机 stdio 和远程同一规则，开关见 ai_config.features）
-FEATURE_TOOLS = {"pwiki": "personalWiki"}
+FEATURE_TOOLS = {"wiki": "categoryWiki", "pwiki": "personalWiki"}
 
 
 def tool_enabled(name: str) -> bool:
@@ -1353,11 +1374,13 @@ def listed_tools() -> list[dict[str, Any]]:
 
 
 # 旧名字（不在 tools/list 里，老客户端 / 老配置照样能调）
-def remote_tools(scope: str):
+def remote_tools(scope: str, policy=None):
     """每个连接单独裁剪工具说明，保留本机定义。实际操作另由服务端逐次授权。"""
     grants = scope.split()
     for tool in listed_tools():
         name = tool["name"]
+        if name == "pwiki" and (not policy or "PersonalWiki" not in policy.user_folders):
+            continue
         if name == "ask" and "model" not in grants:
             continue
         if name in ("topics", "selections") and "edit" not in grants:
@@ -1404,7 +1427,9 @@ def _legacy_lb_search(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     from . import retrieval
     _require_xhs(ctx)
     q = _str(args, "query", required=True)
-    return _remote_rel(ctx, retrieval.search(q, _int(args.get("limit"), 20, 1, 200), _int(args.get("offset"), 0, 0, 10 ** 6)))
+    results = retrieval.search(q, _int(args.get("limit"), 20, 1, 200),
+                               _int(args.get("offset"), 0, 0, 10 ** 6), allow_wiki=_wiki_allowed(ctx))
+    return _remote_rel(ctx, results)
 
 
 def _legacy_lb_retrieve(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:

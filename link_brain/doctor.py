@@ -141,12 +141,14 @@ def diagnose(*, obsidian_dir: str | None = None, only=None) -> dict:
     if (not only or only in ('xhs', 'favorites', 'attachments')) and accounts is not None:
         rows.append(accounts.xhs_status(deep=only is not None))
     try:
-        from . import providers
-        configured = providers.resolve('textAI', ai_config.with_model(ai_config.load())) is not None
+        from .setup import components
+        result = components._ai('ai_text')
+        configured = result['installed']
     except (ImportError, OSError, ValueError, UnicodeError):
         configured = False
+        result = {'row':{'detail':'配置暂时读不到'}}
     rows.append(row('ai', 'AI', 'configured' if configured else 'unconfigured',
-                             '已配置（未调用验证）' if configured else '可选，未配置',
+                             result['row']['detail'],
                              '在下方 AI 设置中配置并点击「测试」。', optional=True))
     if only:
         rows = [r for r in rows if r['id'] == only or (r['id'] == 'xhs' and only in ('favorites', 'attachments')) or (only == 'local' and r['id'] in ('python', 'archive', 'obsidian', 'raw', 'reconcile', 'ai'))]

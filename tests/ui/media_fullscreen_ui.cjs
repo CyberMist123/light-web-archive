@@ -21,12 +21,12 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert/s
  await media.hover();
  await page.locator('.lb-video-full').click();
  await page.waitForFunction(()=>document.fullscreenElement&&document.fullscreenElement.classList.contains('lb-media'));
- await page.waitForTimeout(150);
+ await page.waitForFunction(()=>getComputedStyle(document.fullscreenElement.querySelector('.lb-media-tools')).opacity==='0',null,{timeout:1800});
  // 1219/1220：进全屏默认收起底栏不挡画面；鼠标移至屏幕底部热区浮出居中底栏（无左切 / 无底切）
  const idleOp=await page.evaluate(()=>getComputedStyle(document.fullscreenElement.querySelector('.lb-media-tools')).opacity);
  assert.equal(idleOp,'0','进全屏默认隐藏底部控制栏');
  await page.mouse.move(550,760);
- await page.waitForTimeout(220);
+ await page.waitForFunction(()=>getComputedStyle(document.fullscreenElement.querySelector('.lb-media-tools')).opacity==='1',null,{timeout:1800});
  const r=await page.evaluate(()=>{const m=document.fullscreenElement,v=m.querySelector('video'),t=m.querySelector('.lb-media-tools');const mb=m.getBoundingClientRect(),vb=v.getBoundingClientRect(),tb=t.getBoundingClientRect();
   return {mw:mb.width,mh:mb.height,vw:vb.width,vh:vb.height,iw:innerWidth,ih:innerHeight,tools:getComputedStyle(t).opacity,tLeft:tb.left,tRight:tb.right,tTop:tb.top,tBottom:tb.bottom,btn:m.querySelector('.lb-video-full').textContent,cl:v.getAttribute('controlslist')};});
  assert.ok(Math.abs(r.mw-r.iw)<2&&Math.abs(r.mh-r.ih)<2,`整块铺满屏幕 ${JSON.stringify(r)}`);
@@ -46,7 +46,8 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert/s
  await page.waitForFunction(()=>document.fullscreenElement&&document.fullscreenElement.classList.contains('lb-lightbox'));
  const box=await page.evaluate(()=>{const b=document.querySelector('.lb-lightbox img').getBoundingClientRect();return {h:b.height,ih:innerHeight};});
  assert.ok(box.h>box.ih*0.95,`全屏里图按屏幕高放大 ${JSON.stringify(box)}`);
- await page.evaluate(()=>document.exitFullscreen());await page.waitForFunction(()=>!document.fullscreenElement);
+ await page.evaluate(()=>document.exitFullscreen());
+ await page.waitForFunction(()=>!document.fullscreenElement && !document.querySelector('.lb-lightbox')?.classList.contains('is-lb-fullscreen'), null, {timeout:2000});
  assert.equal(await page.locator('.lb-lightbox').count(),1,'退出全屏不关大图');
  await page.keyboard.press('Escape');assert.equal(await page.locator('.lb-lightbox').count(),0,'再按 Esc 关大图');
  assert.deepEqual(errors,[]);await browser.close();console.log('PASS media fullscreen (Edge): note video 全屏 fills screen with speed/loop row visible and clickable, exit keeps .lb-scroll position; lightbox ⛶ fills screen, exit keeps lightbox, Esc closes');

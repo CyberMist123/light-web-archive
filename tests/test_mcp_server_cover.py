@@ -34,7 +34,7 @@ def test_tools_list_current_names_only(monkeypatch):
     resp, _ = _run_lines(monkeypatch, ['{"id":7,"method":"tools/list"}'])
     resp = resp[0]
     names = [t["name"] for t in resp["result"]["tools"]]
-    assert names == [t["name"] for t in mcp_tools.TOOLS if t["name"] != "pwiki"]   # 1218：个人 Wiki 开关没开就不列
+    assert names == [t["name"] for t in mcp_tools.TOOLS if t["name"] not in ("pwiki", "wiki")]
     for must in ("search", "ask", "read", "history", "skills"):
         assert must in names
     assert "lb_search" not in names and "lb_selection" not in names   # 旧名字不再列出

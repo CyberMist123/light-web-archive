@@ -23,6 +23,7 @@ from typing import Any
 
 from . import storage
 
+LOW_EFFORT_MODELS = {"gemini-3.8-flash"}
 PLUGIN_ID = "link-brain-actions"
 
 # AI 回答沿用原文证据，来源链接由界面和渠道发送器处理。
@@ -115,7 +116,12 @@ def ai_table(settings: dict[str, Any] | None = None) -> dict[str, Any]:
             seen.add(m["command"])
             cli.append({"id": "model:" + str(m.get("name") or ""), "name": str(m.get("name") or m["command"]),
                         "command": str(m["command"])})
-    return {"caps": caps, "cli": cli}
+    states = {}
+    for entry in settings.get("models", []):
+        if entry.get("id"):
+            cfg = entry_config(settings, entry["id"], "test")
+            states[entry["id"]] = providers.readiness(*providers.finalize("textAI", cfg, settings=settings))
+    return {"caps": caps, "cli": cli, "readiness": states}
 
 
 # 1213 她定：自动评论楼数默认 20，可选 10 / 20 / 50，自动读取最多 50（插件设置下拉同此；读取组件缺参兜底同为 20）
@@ -145,14 +151,7 @@ DEFAULTS: dict[str, Any] = {
                 "apiKey": "", "apiKeyEnv": "DASHSCOPE_API_KEY", "requireKey": True, "timeoutSec": 5},
     # 语音输入：capsLock=CapsWriter 客户端全局监听 CapsLock（插件侧开关，Python 不用）
     "voice": {"capsLock": False, "capsWriterDir": ""},
-    # 问答页的模型下拉（0926）：mode=http 走接口；mode=cli 走本机命令行（codex / claude 用自己的登录）。
-    # 1023（ARCH-AUDIT 第 2 批）：命令行条目只存 preset，命令本身只在 CLI_PRESETS（插件默认值同样只写 preset）。
-    "models": [
-        {"name": "文本 AI", "mode": "inherit"},
-        {"name": "Codex", "mode": "cli", "preset": "codex"},
-        {"name": "Sonnet", "mode": "cli", "preset": "claude"},
-    ],
-    "activeModel": "文本 AI", "chatPlaceholder": "问点什么呢？",
+    "models": [], "chatPlaceholder": "问点什么呢？",
     "prompts": {"summary": "", "answer": DEFAULT_ANSWER_PROMPT},
     # queryExpand（第 10 批，默认开，Owner 10-03「宁可搜广一点」）：每问多一次「归档摘要模型」（小模型，只用 http 接口）扩检索词，
     # 和这一问的 embedding 同时跑、最多等 6 秒，同一问题有缓存。旧键 expandTerms（09-16 因为走命令行模型慢 15 秒而关掉、
@@ -188,8 +187,78 @@ def endpoint_host(url: str) -> str:
     return (urlsplit(url if '://' in url else 'https://' + url).hostname or '').lower().removeprefix('www.')
 
 
+TEXT_CAP = {"ask": "textAI", "summary": "summaryAI", "classify": "classify"}
+CREDENTIALS = ("apiKey", "keyFile", "keyField", "apiKeyEnv", "keyPool")
+
+
+def text_options(settings, feature="ask"):
+    """Generation parameters are separate from the selected account."""
+    key = "summary" if feature == "summary" else "ask"
+    options = (settings.get("textOptions") or {}).get(key)
+    if options is None:
+        options = settings.get(TEXT_CAP[key]) or {}
+    return {k: options[k] for k in ("maxTokens", "timeoutSec") if k in options}
+
+
+def entry_config(settings, ident, feature, following=()):
+    """Look up one stable ID. No API credentials can cross an account boundary."""
+    cfg = text_options(settings, feature)
+    entry = next((m for m in settings.get("models", []) if ident and m.get("id") == ident), None)
+    if not entry:
+        return {**cfg, "mode": "off", "_route": feature}
+    if entry.get("mode") == "media":
+        entry = {**entry, **_legacy_dashscope({"textAI": entry}), "model": entry.get("model") or LEGACY_TEXT_MODEL}
+    cfg = {**entry, **cfg, "_route": feature, "_next": list(following), "_askEntry": entry["name"]}
+    if cfg.get("mode") == "http":
+        cfg.pop("command", None)
+        cfg.pop("preset", None)
+        cfg["requireKey"] = endpoint_host(cfg.get("endpoint") or "") not in LOOPBACK
+    else:
+        for k in ("model", "endpoint", *CREDENTIALS):
+            cfg.pop(k, None)
+    return cfg
+
+
+def route_config(settings, feature, name=""):
+    route = settings["modelRoutes"].get(feature) or {}
+    ids = route.get("order") or []
+    if name:
+        # Chat accepts an explicit choice for this turn only.
+        by_id = {m["id"]: m for m in settings.get("models", []) if m.get("id")}
+        ids = [name] if name in by_id else [k for k, m in by_id.items() if m["name"] == name][:1]
+    if not route.get("enabled") or not ids or not ids[0]:
+        return {**text_options(settings, feature), "mode": "off", "_route": feature}
+    return entry_config(settings, ids[0], feature, ids[1:])
+
+
+def manual_text(settings):
+    """Manual writing uses saved preferences, independent of background scheduling."""
+    from . import providers
+    ids = []
+    for fid in ("ask", "classify"):
+        order = (settings["modelRoutes"].get(fid) or {}).get("order", [])
+        if order and order[0]:
+            ids.extend(i for i in order if i and i not in ids)
+    why = "请先在高级功能选择文字模型"
+    for pos, ident in enumerate(ids):
+        raw = entry_config(settings, ident, "manual", ids[pos + 1:])
+        cfg, why = providers.finalize("textAI", raw, settings=settings)
+        if cfg:
+            if pos:
+                cfg["_automatic"] = True
+            return cfg, ""
+    return None, why
+
+
 def with_model(settings: dict[str, Any], name: str = '') -> dict[str, Any]:
-    """问答页下拉选的模型（models 里按 name 找）盖到 textAI 上；没选/找不到就用 activeModel，再不行原样。"""
+    """Create an ask request; textAI is only a transport argument for routed libraries."""
+    if "modelRoutes" in settings:
+        chosen = route_config(settings, "ask", name)
+        return {**settings, "textAI": chosen, "_askEntry": chosen.get("name", "")}
+    return _legacy_selection(settings, name)
+
+
+def _legacy_selection(settings, name):
     name = name or settings.get('activeModel') or ''
     entry = next((m for m in settings.get('models') or [] if isinstance(m, dict) and m.get('name') == name), None)
     if not entry or entry.get('mode') == 'inherit':
@@ -220,9 +289,52 @@ def with_model(settings: dict[str, Any], name: str = '') -> dict[str, Any]:
     return {**settings, 'textAI': {**base, **keep}, '_askEntry': name}
 
 
+def text_backups(primary: dict[str, Any], settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """按本机明确选定的模型顺序解析。手动点别的下拉项、模型被删或更名，不套用这条链。"""
+    from . import providers
+    s = settings if settings is not None else load()
+    if "modelRoutes" in s:
+        backups = []
+        for ident in primary.get("_next", []):
+            cfg = entry_config(s, ident, primary["_route"])
+            cap = "summaryAI" if primary["_route"] == "summary" else "textAI"
+            resolved, _ = providers.finalize(cap, cfg, settings=s)
+            if resolved:
+                backups.append({**resolved, "_automatic": True})
+        return backups
+    return _legacy_backups(primary, s)
+
+
+def _legacy_backups(primary, s):
+    from . import providers
+    order = s.get("textModelOrder") or []
+    if not order:
+        return []
+    entries = {m["name"]: m for m in s.get("models", []) if isinstance(m, dict) and m.get("name")}
+    if order[0] not in entries:
+        return []
+    first = providers.resolve("textAI", with_model(s, order[0]))
+    if not first or any(first.get(k) != primary.get(k) for k in
+                        (("mode", "command") if first["mode"] == "cli" else ("mode", "endpoint", "model", "apiKey"))):
+        return []
+    out = []
+    for name in order[1:]:
+        if name not in entries or entries[name].get("hidden"):
+            break
+        chosen = with_model(s, name)
+        if chosen.get("modelFallback") or entries[name].get("mode") == "inherit":
+            break
+        cfg = providers.resolve("textAI", chosen)
+        if not cfg:
+            break
+        out.append({**cfg, "_automatic": True})
+    return out
+
+
 def describe_model(settings: dict[str, Any], name: str = '') -> dict[str, Any]:
     from . import providers
-    name = name or settings.get('activeModel') or ''
+    if not name:
+        name = with_model(settings).get("_askEntry", "") if "modelRoutes" in settings else settings.get("activeModel", "")
     entry = next((model for model in settings.get('models') or [] if model.get('name') == name), {})
     chosen = with_model(settings, name)
     cfg = chosen.get('textAI') or {}
@@ -240,9 +352,11 @@ def describe_model(settings: dict[str, Any], name: str = '') -> dict[str, Any]:
     effective, why = providers.finalize('textAI', cfg)
     if providers.setup_off_reason('textAI', chosen):
         effective, why = None, providers.setup_off_reason('textAI', chosen)
+    from .usage import model_name
     return {'name': name, 'mode': cfg.get('mode'), 'fallback': bool(chosen.get('modelFallback')),
             'reason': (chosen.get('modelFallback') or {}).get('reason', ''),
-            'host': endpoint_host(cfg.get('endpoint') or ''), 'model': cfg.get('model', ''),
+            'host': endpoint_host(cfg.get('endpoint') or '') if cfg.get('mode') == 'http' else '',
+            'model': model_name(effective or cfg),
             'key': key, 'usable': effective is not None, 'why': why}
 
 
@@ -499,13 +613,8 @@ FEATURE_KEYS = ("bilibili", "personalWiki", "categoryWiki", "arrange")
 def _feature_in_use(name: str, raw: dict[str, Any]) -> bool:
     from . import storage
     try:
-        vault = storage.vault_root()
         if name == "bilibili":
             return (storage.archive_root() / "bilibili").is_dir()
-        if name == "personalWiki":
-            return (vault / "PersonalWiki").is_dir()
-        if name == "categoryWiki":
-            return any((vault / "wiki").glob("**/*.md")) if (vault / "wiki").is_dir() else False
         if name == "arrange":
             layout = raw.get("catalogLayout")
             return isinstance(layout, dict) and bool(layout)
@@ -523,7 +632,9 @@ def features(raw: dict[str, Any] | None = None) -> dict[str, bool]:
             raw = {}
     raw = raw if isinstance(raw, dict) else {}
     explicit = raw.get("features") if isinstance(raw.get("features"), dict) else {}
-    return {k: bool(explicit[k]) if k in explicit else _feature_in_use(k, raw) for k in FEATURE_KEYS}
+    # 个人 Wiki 仅按明确开关启用，不从旧目录推断。分类 Wiki 暂不开放。
+    return {"personalWiki": explicit.get("personalWiki") is True, "categoryWiki": False,
+            **{k: bool(explicit[k]) if k in explicit else _feature_in_use(k, raw) for k in ("arrange", "bilibili")}}
 
 
 def feature(name: str) -> bool:
@@ -543,28 +654,67 @@ def load() -> dict[str, Any]:
     raw, notes = _migrate_legacy(raw)
     _note_migration(notes)
     _borrow_embed(raw)
-    return _deep_merge(DEFAULTS, raw)
+    if "embedAI" in raw and isinstance(raw["embedAI"], dict) and "modelRoutes" in raw:
+        # A manual endpoint must never receive an implicit environment credential.
+        raw["embedAI"].setdefault("apiKeyEnv", "")
+    settings = _deep_merge(DEFAULTS, raw)
+    if "modelRoutes" in raw:
+        settings["models"] = raw.get("models") or []
+        settings["textOptions"] = {fid: text_options(settings, fid) for fid in ("ask", "summary")}
+        for key in ("textAI", "summaryAI", "activeModel", "textModelOrder"):
+            settings.pop(key, None)
+    return settings
 
 
 _DASHSCOPE_CHAT_TAIL = "/compatible-mode/v1/chat/completions"
 
 
-def _borrow_embed(raw: dict[str, Any]) -> None:
-    """向量索引没有设置页入口：data.json 里没写 embedAI 时，跟着已配好的千问兼容接口走（同一个 key 来源，
-    地址换成 /embeddings）。1004：设置页一存成新格式，旧换算就不再补 embedAI，向量索引和语义检索悄悄停了。
-    一个千问兼容接口都没配 = 不动，照默认（环境变量 DASHSCOPE_API_KEY）。"""
-    if "embedAI" in raw:
+def provider_entries(settings):
+    """Account candidates, in configured order, without runtime slot projections."""
+    if "modelRoutes" in settings:
+        yield from settings.get("models") or []
+    else:
+        yield from (settings.get(k) or {} for k in ("summaryAI", "textAI"))
+    yield settings.get("visionAI") or {}
+
+
+def dashscope_source(settings, *, endpoint="", rerank=False):
+    """Borrow a key only along with its own DashScope host. Never guess between accounts."""
+    from . import providers
+    wanted = urlsplit(endpoint).netloc if endpoint else ""
+    candidates = {}
+    endpoint_only = None
+    for cfg in provider_entries(settings):
+        if cfg.get("mode", "http") != "http":
+            continue
+        url = urlsplit(str(cfg.get("endpoint") or ""))
+        if url.scheme != "https" or not url.hostname or (wanted and url.netloc != wanted):
+            continue
+        if rerank:
+            if not url.hostname.endswith(".aliyuncs.com"):
+                continue
+        elif not url.path.rstrip("/").endswith(_DASHSCOPE_CHAT_TAIL):
+            continue
+        if rerank and not endpoint_only:
+            endpoint_only = cfg
+        if cfg.get("keyPool") and not cfg.get("apiKey"):
+            continue
+        # Compare effective credentials in memory. Keep the source reference for callers.
+        key, _ = providers.resolve_key(cfg)
+        if key:
+            candidates.setdefault((url.netloc, key), cfg)
+    if not candidates:
+        return endpoint_only
+    return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
+def _borrow_embed(raw):
+    own = raw.get("embedAI") or {}
+    if own.get("mode") == "off" or any(own.get(k) for k in CREDENTIALS):
         return
-    for cap in ("summaryAI", "visionAI", "textAI"):
-        cfg = raw.get(cap)
-        if not isinstance(cfg, dict) or cfg.get("mode") != "http":
-            continue
-        endpoint = str(cfg.get("endpoint") or "").strip()
-        if not endpoint.endswith(_DASHSCOPE_CHAT_TAIL):
-            continue
-        borrowed = {k: cfg[k] for k in ("apiKey", "keyFile", "keyField", "apiKeyEnv") if cfg.get(k)}
-        if not borrowed:
-            continue
-        raw["embedAI"] = {"mode": "http", "endpoint": endpoint[: -len("/chat/completions")] + "/embeddings",
-                          "requireKey": True, **borrowed}
+    source = dashscope_source(raw, endpoint=own.get("endpoint") or "")
+    if not source:
         return
+    url = source["endpoint"].rstrip("/").rsplit("/chat/completions", 1)[0] + "/embeddings"
+    raw["embedAI"] = {"mode": "http", "requireKey": True, **own, "endpoint": own.get("endpoint") or url,
+                      **{k: source[k] for k in CREDENTIALS if source.get(k)}}

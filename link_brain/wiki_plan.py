@@ -42,7 +42,7 @@ def _call(prompt: str, text: str) -> tuple[dict[str, Any], str]:
     if res.get("status") != "ok":
         raise WikiError(str(res.get("code") or "AI_FAILED"), "AI 没回来：" + str(res.get("error") or "模型没回"))
     try:
-        return llm.parse_json(str(res.get("text") or "")), str(cfg.get("model") or "")
+        return llm.parse_json(str(res.get("text") or "")), res.get("used_model") or str(cfg.get("model") or "")
     except ValueError as exc:
         raise WikiError("AI_FAILED", "AI 回的格式不对，再试一次") from exc
 

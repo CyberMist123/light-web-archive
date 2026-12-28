@@ -59,7 +59,10 @@ async function settingsPane() {
     },
     failBox(c, what, e) { c.createEl('p', { cls: 'lb-fail', text: what + '：' + e.message }); },
   };
-  const tab = { help(row, text) { const q = row.nameEl.createSpan({ cls: 'lb-help', text: 'ⓘ' }); q.setAttribute('aria-label', text); return q; } };
+  const context = {module:{exports:{}},process, URL, console, setTimeout, clearTimeout, setInterval, clearInterval,
+    require:n => n==='obsidian' ? OBS : require(n)};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(path.join(ROOT,DIR,'main.js'),'utf8'),context);
+  const tab = context.module.exports.LinkBrainSettingTab.prototype;
   const ui = require(path.join(ROOT, DIR, 'usage-ui.js'))(OBS, plugin);
   const host = D.body.createDiv();
   const view = {};
@@ -71,10 +74,13 @@ async function settingsPane() {
   assert.equal(vals[1], '¥1.41', '本月 = 各家本月合计');
   assert.match(host.textContent, /另有 1 次未计价/);
   const input = host.querySelector('input.lb-spend-input');
-  assert.equal(input.value, '3', '没存过：显示后端默认');
-  assert.match(host.querySelector('.lb-console-cap .lb-help').getAttribute('aria-label'), /后台的付费处理.*手动问收藏.*不受限/, 'ⓘ：只管后台付费处理');
+  assert.equal(input.value, '', '未填写不预设自动付费限额');
+  assert.equal(host.querySelector('.lb-help'), null);
+  assert.match(host.querySelector('.lb-console-cap .lb-console-k').getAttribute('aria-description'), /后台处理.*自动付费接替.*空白或 0/);
+  assert.ok(host.textContent.includes('自动付费暂停'));
   input.value = '5'; input.fire('change'); await tick();
   assert.equal(plugin.settings.budget.dailyYuan, 5, '改了就存');
+  assert.ok(host.textContent.includes('0 不花钱'));
   saveFail = true; input.value = '9'; input.fire('change'); await tick(); saveFail = false;
   assert.equal(plugin.settings.budget.dailyYuan, 5, '存失败改回'); assert.equal(input.value, '5');
   // 默认收着：点开是左右两栏

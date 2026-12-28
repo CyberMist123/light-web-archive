@@ -129,12 +129,22 @@ async function rowTests(dom, obs, Plugin, notices) {
   box = await render(unknowns[3]);
   assert.deepEqual(shownButtons(box), ['检查']);
 
+  box = await render({ state: 'idle', configured: false, auth_state: 'unknown', action: 'login' });
+  assert.match(stateText(box), /还没登录/);
+  assert.deepEqual(shownButtons(box), ['登录']);
+
   // ③ 真掉登录：说未登录、给登录按钮
   box = await render({ state: 'expired', code: 'NOT_LOGGED_IN', auth_state: 'logged_out', account: '合成号', message: '登录已失效', next_step: '点击「扫码登录」' });
   assert.match(stateText(box), /未登录/);
   assert.deepEqual(shownButtons(box), ['重新登录']);
   box = await render({ state: 'not_logged_in', code: 'NOT_LOGGED_IN', message: '未登录', next_step: '点「登录」，用收藏所在的账号扫码。' });
   assert.deepEqual(shownButtons(box), ['登录'], '这台电脑从没登录过（老后端只有 code）');
+  box = await render({ state: 'captcha', code: 'RISK_HOLD', auth_state: 'logged_out',
+    restrictions: [{ scope: 'global', code: 'ACCOUNT_RISK' }], next_step: '去验证' });
+  assert.match(stateText(box), /未登录/);
+  assert.deepEqual(shownButtons(box), ['登录']);
+  assert.match(box.textContent, /请先登录/);
+  assert.doesNotMatch(box.textContent, /账号全局受限|全局暂停|去验证/);
   // ACCOUNT_RISK 全局限制 + 登录在：已登录 + 账号全局受限 + 去验证；不给登录
   box = await render({ state: 'captcha', code: 'RISK_HOLD', auth_state: 'logged_in', restrictions: [{ scope: 'global', code: 'ACCOUNT_RISK' }], message: '风控暂停中', next_step: '' });
   assert.match(stateText(box), /已登录/);

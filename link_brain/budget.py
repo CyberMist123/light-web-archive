@@ -1,23 +1,13 @@
-"""每天花费上限（1018 作者定：设置页 AI 页顶上一格「每天上限」，超了后台只用免费的）。
-
-- 上限在 data.json 的 `budget.dailyYuan`（元；0 / 空 = 不限）；没写过 = 默认 DEFAULT_YUAN。
-- 「今天」按北京时间分天（和阿里云 / DeepSeek 账单同一天）；花了多少 = 用量账本按 pricing.json 现价折算（usage.cost_of），
-  所有功能都算进去（含问收藏）。
-- **只拦后台补跑**：识图、精细识图、概要、索引 / wiki 整理（usage.tag 的 vision / refine / summary / other）。
-  用户自己问收藏、扩词、搜索用的向量、远程 Claude / ChatGPT 的调用一律不拦——到了上限也照常答。
-- 只拦要钱的模型（`pricing.is_paid`）：显式免费的（本机命令行、Gemini 免费 key 池）照常跑；**价格表里查不到的当要钱**（宁可多拦）。
-- 默认上限只在这里（DEFAULT_YUAN）；设置页显示 `status()` 给的 daily_yuan，不自己写默认值。
-- 拦下 = 返回 TRANSIENT.BUDGET（api_error=True）：按接口故障归并，不按篇记失败、篇留待补，明天（或调高上限后）自然补上。
-- 账本读一次缓存 60 秒，夜里一张张识图不每张都扫一遍账本。
-"""
+"""北京时间每日后台 API 预算。显式订阅和免费池不扣款，自动付费前重读账本。"""
 from __future__ import annotations
 
 import time
+from contextlib import nullcontext
 from datetime import datetime
 from typing import Any
 
 DEFAULT_YUAN = 3.0
-GATED_FEATURES = ("vision", "refine", "summary", "other")
+GATED_FEATURES = ("vision", "refine", "summary", "other", "embed", "asr", "classify", "expand")
 CODE = "TRANSIENT.BUDGET"
 CACHE_S = 60.0
 _cache: dict[str, Any] = {"at": 0.0, "day": "", "spent": 0.0}
@@ -53,7 +43,7 @@ def spent_today(*, now: datetime | None = None, fresh: bool = False) -> float:
     from . import pricing, usage
     table = pricing.table()
     total = 0.0
-    for r in usage.load(2, now=now):
+    for r in usage.load(2, now=now, strict=True):
         if r["_ts"].astimezone(pricing.bj()).strftime("%Y-%m-%d") != day:
             continue
         total += pricing.cost_of(r, table) or 0.0   # 未计价的这里只能按 0 加（不知道多少），拦不拦由 is_paid 决定
@@ -66,27 +56,52 @@ def is_paid(cfg: dict[str, Any] | None) -> bool:
     return pricing.is_paid(cfg)
 
 
-def blocked(cfg: dict[str, Any] | None) -> dict[str, Any] | None:
-    """这次调用要不要拦：要拦返回 R（failed / TRANSIENT.BUDGET），不拦返回 None。永不抛异常（出错 = 不拦，fail-open）。"""
+def payment_lock(cfg, feature=""):
+    """Only serialize metered background work, through its ledger write."""
+    from . import storage, usage
+    feature = feature or (usage._TAG.get() or {}).get("f")
+    if (feature in GATED_FEATURES or cfg.get("_automatic")) and is_paid(cfg):
+        return storage.file_lock("paid-api", wait_s=300)
+    return nullcontext()
+
+
+def blocked(cfg: dict[str, Any] | None, *, feature: str = "") -> dict[str, Any] | None:
+    from . import ai_config, providers, usage
+
+    def stop(why):
+        return providers.result("failed", code=CODE, api_error=True, error=why)
+
+    feature = feature or (usage._TAG.get() or {}).get("f")
+    if feature not in GATED_FEATURES and not (cfg or {}).get("_automatic"):
+        return None
     try:
-        from . import usage
-        feature = (usage._TAG.get() or {}).get("f")
-        if feature not in GATED_FEATURES or not is_paid(cfg):
+        if not is_paid(cfg):
             return None
-        cap = daily_cap()
+        settings = ai_config.load()
+        policy = settings.get("budget") or {}
+        if "modelRoutes" in settings or "allowPaid" in policy:
+            if not policy.get("allowPaid") or not 0 < float(policy.get("dailyYuan") or 0) < float("inf"):
+                return stop("未允许自动付费或未设置每日上限")
+        cap = daily_cap(settings)
         if cap <= 0:
             return None
-        spent = spent_today()
+        spent = spent_today(fresh=True)
         if spent < cap:
             return None
-        from . import providers
-        return providers.result("failed", code=CODE, api_error=True,
-                                error=f"今天（北京时间）已花约 ¥{spent:.2f}，到了你设的每天上限 ¥{cap:g}：后台补跑先只用免费的，明天接着补")
-    except Exception:  # noqa: BLE001
-        return None
+        return stop(f"今天（北京时间）已花约 ¥{spent:.2f}，到了你设的每天上限 ¥{cap:g}，明天接着补")
+    except (OSError, ValueError, TypeError, RuntimeError, KeyError):
+        return stop("无法核实今日花费，已暂停自动付费")
 
 
 def status(settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    from . import ai_config
+    settings = ai_config.load() if settings is None else settings
+    policy = settings.get("budget") or {}
     cap = daily_cap(settings)
-    spent = spent_today(fresh=True)
+    if "modelRoutes" in settings and (not policy.get("allowPaid") or not policy.get("dailyYuan")):
+        cap = 0
+    try:
+        spent = spent_today(fresh=True)
+    except (OSError, ValueError, TypeError, KeyError):
+        return {"daily_yuan": cap, "spent_today": None, "day": bj_day(), "over": False, "unavailable": True}
     return {"daily_yuan": cap, "spent_today": round(spent, 4), "day": bj_day(), "over": bool(cap > 0 and spent >= cap)}

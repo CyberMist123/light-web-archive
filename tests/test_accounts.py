@@ -115,16 +115,39 @@ def test_login_window_outcomes_say_what_happened(clean, monkeypatch, state, mess
     assert r['message'] == message and r['action'] == 'login'
 
 
+@pytest.mark.parametrize('state', ['cancelled', 'timeout', 'failed'])
+def test_login_incomplete_keeps_logout_evidence(clean, monkeypatch, state):
+    fake = _window_reader(monkeypatch, {'state': state, 'auth': {'state': 'logged_out', 'evidence': 'logout'}, 'restrictions': []})
+    result = accounts.login()
+    assert result['auth_state'] == 'logged_out'
+    assert result['auth']['evidence'] == 'logout'
+    assert '/api/v1/login/status' not in fake.calls
+
+
+def test_cancel_without_auth_is_unknown(clean, monkeypatch):
+    _window_reader(monkeypatch, {'state': 'cancelled'})
+    assert accounts.login()['auth_state'] == 'unknown'
+
+
 def test_login_reports_account_switch(clean, monkeypatch):
     accounts.save({'user_id': 'old'})
     _window_reader(monkeypatch, {'state': 'success', 'nickname': 'b', 'user_id': 'new'})
     assert '已切换账号' in accounts.login()['next_step']
 
 
+def test_reopen_after_logout_does_not_lose_auth_fact(clean, monkeypatch):
+    monkeypatch.setattr(accounts, 'ever_logged_in', lambda: False)
+    monkeypatch.setattr(accounts, 'auth_file', lambda: {'state': 'logged_out', 'evidence': 'logout'})
+    monkeypatch.setattr(accounts, 'api', lambda *a, **k: pytest.fail('must not open a page'))
+    row, state = accounts.status_report(deep=False, launch=False)
+    assert state == 'guest' and row['auth_state'] == 'logged_out' and row['action'] == 'login'
+
+
 def test_logout_forgets_account(clean, monkeypatch):
     accounts.save({'nickname': 'alice', 'user_id': 'u1', 'endpoint': 'x'})
     FakeReader(monkeypatch, {'/api/v1/login/session': {'state': 'idle'}, '/api/v1/login/logout': {'logged_out': True}})
     r = accounts.logout()
+    assert r['auth_state'] == 'logged_out'
     assert r['message'] == '已退出登录' and accounts.config() == {'endpoint': 'x'}
 
 

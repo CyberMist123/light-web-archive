@@ -243,3 +243,9 @@ def no_real_repair_children(monkeypatch):
     # 自愈轮「06:50 之后不开新修复」看的是真钟点：测试里关掉，要测它的用例自己打开
     monkeypatch.setattr(repair, "ROUND_WINDOW_END_HOUR", 0)
     return calls
+
+
+@pytest.fixture
+def personal_wiki_enabled(isolated_vault_and_home):
+    from link_brain import ai_config, storage
+    storage.write_json(ai_config.data_json_path(), {"features": {"personalWiki": True}})

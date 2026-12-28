@@ -46,6 +46,7 @@ def _auth(status=403):
 def test_record_folds_many_items_into_one_row_with_cause_key_and_estimate(configured):
     cfg = providers.resolve("summaryAI")
     for i in range(40):
+        storage.write_json(storage.object_dir("xiaohongshu", f"{i:024d}") / "meta.json", {"current_version": 1})
         ai_health.record("summaryAI", _auth(), item_id=f"xhs-{i:024d}", cfg=cfg)
     rows = [r for r in problems.load() if not r.get("resolved_at")]
     assert len(rows) == 1, rows
@@ -62,15 +63,17 @@ def test_record_folds_many_items_into_one_row_with_cause_key_and_estimate(config
 
 def test_quota_and_network_have_their_own_cause_text(configured):
     cfg = providers.resolve("summaryAI")
+    for sid in ("a", "b"):
+        storage.write_json(storage.object_dir("xiaohongshu", sid) / "meta.json", {"current_version": 1})
     ai_health.record("summaryAI", providers.http_failure(402, "insufficient balance"), item_id="xhs-a", cfg=cfg)
     row = next(r for r in problems.load() if r["step"] == "ai.summary")
-    assert row["code"] == "NEEDS_HUMAN.QUOTA_EXCEEDED" and "欠费或额度用完" in row["reason"] and "充值" in row["reason"]
+    assert row["code"] == "NEEDS_HUMAN.QUOTA_EXCEEDED" and "欠费或额度用完" in row["reason"] and "切换模型" in row["reason"] and "现在修" not in row["reason"]
     # 原因变了（断网）：旧那条解决、重开一条
     import httpx
     ai_health.record("summaryAI", providers.network_failure(httpx.ConnectError("x")), item_id="xhs-b", cfg=cfg)
     rows = [r for r in problems.load() if r["step"] == "ai.summary"]
     assert len(rows) == 1 and rows[0]["code"] == "TRANSIENT.NETWORK" and "断网" in rows[0]["reason"]
-    assert ai_health.affected("summaryAI") == ["xhs-b"]
+    assert ai_health.affected("summaryAI") == ["xhs-a", "xhs-b"]
 
 
 def test_success_clears_row_and_list(configured):
@@ -110,17 +113,19 @@ def test_problems_list_cli_migrates(configured, capsys):
     out = json.loads(capsys.readouterr().out)
     assert [r["step"] for r in out["problems"]] == ["ai.summary"]
     assert out["summary"]["needs_human"] == 1
-    # 换好 key 后能点「现在修」（repair.describe 给 repairable）
-    assert out["problems"][0]["repairable"] is True
+    assert out["problems"][0]["repairable"] is False
 
 
 def test_plan_for_ai_rows():
-    assert repair.plan({"step": "ai.summary", "code": "NEEDS_HUMAN.AUTH_FAILED"})["action"] == "enrich_pending"
-    assert repair.plan({"step": "ai.summary", "code": "NEEDS_HUMAN.AUTH_FAILED"})["auto"] is False
+    for code in ("NEEDS_HUMAN.AUTH_FAILED", "NEEDS_HUMAN.QUOTA_EXCEEDED"):
+        row = dict(step="ai.summary", key="test", code=code)
+        assert repair.plan(row)["kind"] == "human"
+        for key in (None, "test"):
+            assert not repair._select([row], key=key, since=None, auto=False, now=repair._now())
     p = repair.plan({"step": "ai.vision", "code": "TRANSIENT.NETWORK"})
     assert p["action"] == "enrich_pending" and p["auto"] is True
     assert repair.plan({"step": "ai.embed", "code": "TRANSIENT.HTTP_5XX"})["action"] == "embed"
-    assert repair.plan({"step": "ai.refine", "code": "NEEDS_HUMAN.QUOTA_EXCEEDED"})["action"] == "refine_run"
+    assert repair.plan({"step": "ai.refine", "code": "NEEDS_HUMAN.QUOTA_EXCEEDED"})["kind"] == "human"
     # 账号类的码落到 ai.* 上也仍是 human（不自动处理）
     assert repair.plan({"step": "ai.summary", "code": "NEEDS_HUMAN.NOT_LOGGED_IN"})["kind"] == "human"
 

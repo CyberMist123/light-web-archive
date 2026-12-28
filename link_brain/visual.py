@@ -520,6 +520,9 @@ def _chat_cli(path: Path, prompt: str, cfg: dict[str, Any], *, timeout: float) -
     img_path = str(path.resolve())
     instruction = f"请先用 read_file 查看本地图片文件 {img_path}（不要执行任何写入或终端命令）。看完图后严格按要求输出，不要加多余寒暄："
     got = text_stream.cli_call(instruction, prompt, {**cfg, "command": cmd, "timeoutSec": timeout})
+    from . import usage
+    if got.get("status") != "skipped":
+        usage.record("visionAI", cfg, ok=got.get("status") == "ok")
     if got.get("status") != "ok":
         return {"status": "failed", "text": "", "code": got.get("code") or "TRANSIENT.SERVICE_BUSY",
                 "error": got.get("error") or "本机 CLI 识图失败", "api_error": bool(got.get("api_error"))}
@@ -547,39 +550,40 @@ def _chat(path: Path, prompt: str, cfg: dict[str, Any], *, max_tokens: int, time
     if cfg.get("keyError") and not cfg.get("apiKey"):
         return providers.result("failed", code="NEEDS_HUMAN.AUTH_FAILED", error=cfg["keyError"], api_error=True)
     from . import budget
-    stop = budget.blocked(cfg)  # 1018：今天花到上限了，后台识图不再调要钱的模型
-    if stop:
-        return stop
-    headers = {"Content-Type": "application/json"}
-    if cfg.get("apiKey"):
-        headers["Authorization"] = "Bearer " + cfg["apiKey"].strip()
-    last: dict[str, Any] = {}
-    for attempt in range(2):  # 握手超时这类网络抖动重试一次
-        try:
-            response = httpx.post(cfg["endpoint"], headers=headers, content=json.dumps(body), timeout=timeout)
-        except httpx.TransportError as exc:
-            last = providers.network_failure(exc)
-            continue
-        except httpx.HTTPError as exc:
-            return providers.network_failure(exc)
-        from . import usage as ledger
-        if response.status_code >= 400:
-            ledger.record("visionAI", cfg, None, ok=False)
-            if "reasoning_effort" in body and providers.thinking_refused(response.status_code, response.text[:2000], cfg["model"]):
-                return _chat(path, prompt, cfg, max_tokens=max_tokens, timeout=timeout)
-            return providers.http_failure(response.status_code, response.text[:2000])
-        try:
-            doc = response.json()
-            usage = doc.get("usage") or {}
-            tin, tout = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
-            ledger.record("visionAI", cfg, usage)
-            from . import pricing
-            cost = pricing.call_cost(cfg, tin, tout)  # 和账本同一套算法；查不到价 = None（未计价），不当 0
-            return providers.result("ok", doc["choices"][0]["message"]["content"].strip(),
-                                    usage=usage or None, finish=doc["choices"][0].get("finish_reason"),
-                                    tokens=[tin, tout], cost_yuan=None if cost is None else round(cost, 5),
-                                    unpriced=cost is None)
-        except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
-            return providers.result("failed", code="TRANSIENT.HTTP_5XX", api_error=True,
-                                    error=f"识图接口回包坏了：{type(exc).__name__}")
+    with budget.payment_lock(cfg):
+        stop = budget.blocked(cfg)  # 1018：今天花到上限了，后台识图不再调要钱的模型
+        if stop:
+            return stop
+        headers = {"Content-Type": "application/json"}
+        if cfg.get("apiKey"):
+            headers["Authorization"] = "Bearer " + cfg["apiKey"].strip()
+        last: dict[str, Any] = {}
+        for attempt in range(2):  # 握手超时这类网络抖动重试一次
+            try:
+                response = httpx.post(cfg["endpoint"], headers=headers, content=json.dumps(body), timeout=timeout)
+            except httpx.TransportError as exc:
+                last = providers.network_failure(exc)
+                continue
+            except httpx.HTTPError as exc:
+                return providers.network_failure(exc)
+            from . import usage as ledger
+            if response.status_code >= 400:
+                ledger.record("visionAI", cfg, None, ok=False)
+                if "reasoning_effort" in body and providers.thinking_refused(response.status_code, response.text[:2000], cfg["model"]):
+                    return _chat(path, prompt, cfg, max_tokens=max_tokens, timeout=timeout)
+                return providers.http_failure(response.status_code, response.text[:2000])
+            try:
+                doc = response.json()
+                usage = doc.get("usage") or {}
+                tin, tout = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+                ledger.record("visionAI", cfg, usage)
+                from . import pricing
+                cost = pricing.call_cost(cfg, tin, tout)  # 和账本同一套算法；查不到价 = None（未计价），不当 0
+                return providers.result("ok", doc["choices"][0]["message"]["content"].strip(),
+                                        usage=usage or None, finish=doc["choices"][0].get("finish_reason"),
+                                        tokens=[tin, tout], cost_yuan=None if cost is None else round(cost, 5),
+                                        unpriced=cost is None)
+            except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
+                return providers.result("failed", code="TRANSIENT.HTTP_5XX", api_error=True,
+                                        error=f"识图接口回包坏了：{type(exc).__name__}")
     return last or providers.result("failed", code="TRANSIENT.NETWORK", error="识图接口连不上", api_error=True)

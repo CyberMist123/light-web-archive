@@ -9,7 +9,7 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("LINK_BRAIN_HOME", str(tmp_path))
     monkeypatch.setattr(components, "check", lambda targets: {"results": []})
     monkeypatch.setattr(pipeline, "selected", lambda: list(pipeline.LIGHT))
-    monkeypatch.setattr(providers, "resolve", lambda cap: None)
+    monkeypatch.setattr(providers, "resolve", lambda cap, settings=None: None)
     monkeypatch.setattr(comment_fill, "spawn_worker", lambda: {"ok": True})
     monkeypatch.setattr(comment_fill, "survey", lambda: {"pending": 0, "missing": 0})
 
@@ -36,12 +36,12 @@ def test_selected_load_failure(monkeypatch, tmp_path):
 
 def test_ai_requires_selection_and_provider(monkeypatch):
     calls = []
-    monkeypatch.setattr(providers, "resolve", lambda cap: calls.append(cap) or object())
+    monkeypatch.setattr(providers, "resolve", lambda cap, settings=None: calls.append(cap) or object())
     assert not pipeline._ai_on([], "visionAI")
     assert calls == []
     assert pipeline._ai_on(["ai_vision"], "visionAI")
     assert pipeline._ai_on(["ai_text"], "embedAI")
-    def fail(cap):
+    def fail(cap, settings=None):
         raise ValueError("unconfigured")
     monkeypatch.setattr(providers, "resolve", fail)
     assert not pipeline._ai_on(["ai_text"], "summaryAI")
@@ -78,7 +78,7 @@ def test_blocked_account_keeps_offline_catalog(isolated):
 
 def test_ai_run_partial_sync_and_catalog_timeout(isolated, monkeypatch):
     monkeypatch.setattr(pipeline, "selected", lambda: ["ai_text", "ai_vision"])
-    monkeypatch.setattr(providers, "resolve", lambda cap: object())
+    monkeypatch.setattr(providers, "resolve", lambda cap, settings=None: object())
     calls = []
     def child(args, **kwargs):
         calls.append(args[0])

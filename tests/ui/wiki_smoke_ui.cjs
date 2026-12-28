@@ -145,7 +145,7 @@ function makePage(id, title, { role = 'page', tags = [], order = null, index_tag
 
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    const S = await shell.page(page, { host: 'page-reading', kind: 'wiki', theme: 'light', data, files, resources, plugin: { settings: {} }, pluginInit });
+    const S = await shell.page(page, { host: 'page-reading', kind: 'wiki', theme: 'light', data, files, resources, plugin: { settings: {features:{personalWiki:true}} }, pluginInit });
     await page.evaluate(() => document.fonts.ready);
     await S.settle(120);
 

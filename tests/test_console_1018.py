@@ -97,5 +97,5 @@ def test_routes_shape_without_keys(monkeypatch):
     assert out["features"][0]["choices"] == ["DeepSeek"]
     assert "k-123456789" not in json.dumps(out, ensure_ascii=False), "输出里不能带 key"
     vis = next(f for f in out["features"] if f["id"] == "vision")
-    assert vis["chain"][0]["model"] == "qwen3.8-flash" and vis["state"] == "ok"
+    assert vis["chain"][0]["model"] == "qwen3.8-flash" and vis["state"] == "unverified"
     assert out["budget"]["daily_yuan"] == budget.DEFAULT_YUAN

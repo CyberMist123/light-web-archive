@@ -18,7 +18,7 @@ const V = require(path.resolve('obsidian-plugins/link-brain-actions/settings-v6.
   assert.ok(/^https:\/\//.test(P.LINKS.deepseek.recharge) && /^https:\/\//.test(P.LINKS.google.key), '拿 key / 充值兜底网址');
   // —— 「主用 → 备用」一句：在干活的那一格标出来，没开如实说 ——
   const data = { features: [
-    { id: 'vision', name: '识图', on: true, state: 'backup', state_text: '主用的暂时不行，通义千问 qwen3.8-flash 顶着', chain: [{ label: 'Gemini' }, { label: '通义千问 qwen3.8-flash', model: 'qwen3.8-flash' }] },
+    { id: 'vision', name: '识图', on: true, state: 'backup', working_index: 1, state_text: '主用的暂时不行，通义千问 qwen3.8-flash 顶着', chain: [{ label: 'Gemini' }, { label: '通义千问 qwen3.8-flash', model: 'qwen3.8-flash' }] },
     { id: 'ask', name: '问收藏', on: false, state: 'off', chain: [{ label: 'DeepSeek' }] },
     { id: 'embed', name: '按意思搜', on: true, state: 'ok', chain: [] }] };
   assert.equal(P.routeText(data, 'vision'), 'Gemini → 【通义千问 qwen3.8-flash】 · 主用的暂时不行，通义千问 qwen3.8-flash 顶着');
@@ -42,9 +42,9 @@ const V = require(path.resolve('obsidian-plugins/link-brain-actions/settings-v6.
   assert.deepEqual(kt.map(k => k.text), ['通义千问 key 用不了（精细识图、概要）', 'DeepSeek 额度用完或余额不足']);
   // 哪几格在用这家：只认后端 keys detect 给的 slots（前端不按接口地址猜，test_guards「供应商猜测」守着）；只换撞上问题的那几项
   assert.equal(V.providerOf, undefined);
-  plugin.settings = { textAI: { endpoint: 'x' }, summaryAI: { mode: 'inherit', fallback: { endpoint: 'y' } }, visionAI: { refine: { endpoint: 'z' } } };
-  const got = V.slotsFor(['textAI', 'summaryAI.fallback', 'visionAI.refine'], ['summaryAI']);
-  assert.deepEqual(got.map(x => x.endpoint), ['x', 'y'], '概要跟随问答撞上了：问答那一格 + 概要的备用；识图那格不动');
+  plugin.settings = {models:[{id:'account',endpoint:'y'}],visionAI:{refine:{endpoint:'z'}}};
+  const got = V.slotsFor(['models.account','visionAI.refine'],['summaryAI']);
+  assert.deepEqual(got.map(x => x.endpoint), ['y'], '只换明确指名的备用项');
   assert.deepEqual(V.slotsFor(['visionAI.refine'], []).map(x => x.endpoint), ['z'], '没说哪几项：这家的全换');
   console.log('ok test_settings_pages_1016 (1027: settings-pages keeps LINKS / routeText / keyring; dead pages gone; needsGuide; keyTrouble; slotsFor from backend)');
 })().catch(e => { console.error(e); process.exit(1); });

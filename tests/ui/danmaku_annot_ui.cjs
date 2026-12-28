@@ -23,8 +23,9 @@ const rd = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
     + '<d p="0.1,7,40,16777215,0,0,a,1,5">["400","260","1-0","9","高级弹幕/n静态两行","0","0","400","260",500,0,1,"SimHei",1]</d></i>';
   const files = {
     [`${base}/meta.json`]: JSON.stringify({ item_id: 'bili-' + SID, source: 'bilibili', source_id: SID, current_version: 1 }),
-    [`${base}/raw/v0001/manifest.json`]: JSON.stringify({ media: [{ role: 'danmaku', file: 'raw/v0001/assets/danmaku.xml', download_status: 'ok', sha256: 'x' }] }),
+    [`${base}/raw/v0001/manifest.json`]: JSON.stringify({ media: [{ role: 'subtitle', file: 'test.srt', download_status: 'ok' }, { role: 'danmaku', file: 'raw/v0001/assets/danmaku.xml', download_status: 'ok', sha256: 'x' }] }),
     [`${base}/raw/v0001/assets/danmaku.xml`]: xml,
+    [`${base}/test.srt`]: '1\r\n00:00:00,200 --> 00:00:00,800\r\n测试字幕',
     [`${base}/notes.json`]: JSON.stringify({ starred: false, annotations: [
       { id: 'a1', ts: '2026-10-30T01:00:00Z', text: '普通批注：不带时间，不当弹幕' },
       { id: 'a2', ts: '2026-10-30T02:00:00Z', text: '之前记的一条（带时间）', video_t: 0.3 },
@@ -55,7 +56,7 @@ const rd = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
     window.DM = dmMod.exports;
     const host = { app, settings: { media: { loop: true } }, async saveSettings() {}, markSettingDirty() {}, register() {}, registerDomEvent(el, n, f, o) { el.addEventListener(n, f, o); }, registerEvent() {}, lbPath: p => p };
     const m = navMod; new Function('require', 'module', nav)(p => (p === './danmaku.js' ? dmMod.exports : p === './archive-layout.js' ? alMod.exports : {}), m);
-    window.plugin = m.exports({}, host); plugin.attach();
+    window.navExports=m.exports; window.plugin = m.exports({}, host); plugin.attach();
     const dv = { container: document.getElementById('dvc'), component: { registerEvent() {} }, current: () => ({ file: { folder: '' } }) };
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     await new AsyncFunction('dv', 'app', 'itemId', 'notePath', annot)(dv, app, 'bili-' + 'BV1ui000001', '_archive/bilibili/BV1ui000001/notes.json');
@@ -79,6 +80,9 @@ const rd = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
   const mine = await page.evaluate(() => [...document.querySelectorAll('.lb-dm-item.is-mine')].map(e => e.textContent));
   assert.ok(mine.includes('这里的转场好看'), '画面上立刻飘出来（带细框）：' + JSON.stringify(mine));
   assert.ok(await page.evaluate(() => [...document.querySelectorAll('.lb-dm-item.is-adv')].some(e => e.textContent.includes('高级弹幕'))), '高级弹幕静态显示');
+  const icons = await page.locator('.lb-media-tools .lb-dm-ico svg').evaluateAll(els=>els.map(el=>{ const r=el.getBoundingClientRect(); return [r.width,r.height,r.y]; }));
+  assert.equal(icons.length,2);
+  assert.deepEqual(icons[0],icons[1]);
   await page.locator('.lb-note').screenshot({ path: path.join(QA, 'danmaku-annot-normal.png') });
 
   // 点时间标跳过去
@@ -111,6 +115,51 @@ const rd = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
   assert.equal(g.titles, 0, '悬停不出气泡：shadow root 里没有 title');
   assert.equal(g.unnamed, 0, '图标按钮都有读屏名');
   assert.ok(g.btns.every(b => b.w > 0 && b.l >= 0 && b.r <= g.iw && b.t >= 0 && b.b <= g.ih), '按钮都在视口里：' + JSON.stringify(g));
+  assert.equal(await page.locator('.lb-cc').textContent(), '测试字幕');
+  assert.equal(await page.locator('#btn-cc, .lb-media-tools .lb-cc-toggle').count(),0);
+  const tv = page.locator('#btn-dm-toggle svg, #btn-dm-cfg svg');
+  assert.deepEqual(await tv.evaluateAll(els=>els.map(el=>getComputedStyle(el).color)),['rgb(255, 255, 255)','rgb(255, 255, 255)']);
+  await page.locator('#btn-dm-cfg').click();
+  await page.locator('.lb-dm-other summary').click();
+  const cc = page.locator('.lb-dm-other .lb-cc-toggle');
+  assert.equal(await cc.getAttribute('aria-checked'),'true');
+  await cc.click();
+  assert.ok(await page.locator('.lb-cc').isHidden());
+  assert.equal(await cc.getAttribute('aria-checked'),'false');
+  await cc.click();
+  assert.equal(await page.locator('.lb-cc').textContent(), '测试字幕');
+  await page.locator('.lb-dm-other summary').click();
+  await page.locator('.lb-dm-close').click();
+  await page.evaluate(() => { document.querySelector('video').muted=false; document.querySelector('video').volume = 0.65; });
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.locator('video').evaluate(v=>v.volume), 0.7);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.locator('video').evaluate(v=>v.volume), 0.65);
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await page.locator('video').evaluate(v=>v.currentTime), 0);
+  await page.keyboard.press('ArrowRight');
+  assert.ok(await page.locator('video').evaluate(v=>v.currentTime===v.duration));
+  await page.locator('video').evaluate(v => new Promise(resolve => {
+    v.addEventListener('seeked', () => resolve(), {once:true});
+    v.currentTime = 0.5;
+  }));
+  await page.locator('.lb-dm-item').filter({hasText:'顶部红字'}).first().click({timeout:2500});
+  assert.equal(await page.locator('.lb-dm-rule input').inputValue(), '顶部红字');
+  await page.locator('.lb-dm-add').click({timeout:2000});
+  assert.equal(await page.locator('.lb-dm-item').filter({hasText:'顶部红字'}).count(), 0);
+  await page.locator('.lb-dm-item.is-adv').first().evaluate(el => el.click());
+  assert.equal(await page.locator('.lb-dm-rule input').inputValue(),'高级弹幕 静态两行');
+  await page.locator('.lb-dm-add').click();
+  assert.equal(await page.locator('.lb-dm-item.is-adv').count(),0);
+  await page.locator('.lb-dm-rule input').fill('黄.*弹幕');
+  await page.locator('.lb-dm-regex').click();
+  await page.locator('.lb-dm-add').click();
+  assert.equal(await page.locator('.lb-dm-item').filter({hasText:'黄色滚动弹幕'}).count(), 0);
+  const rules = page.locator('.lb-dm-chip');
+  assert.equal(await rules.count(),3);
+  assert.equal(await page.locator('.lb-dm-regex').getAttribute('aria-pressed'),'true');
+  await page.locator('.lb-dm-panel').screenshot({path:path.join(QA,'danmaku-settings.png')});
+  await page.locator('.lb-dm-close').click();
   const hudState = () => page.evaluate(() => ({ hidden: document.querySelector('.lb-dm-layer').hidden, pressed: document.querySelector('.lb-bili-hud').shadowRoot.getElementById('btn-dm-toggle').getAttribute('aria-pressed'), paused: document.querySelector('video').paused }));
   await page.locator('#btn-dm-toggle').click();
   assert.deepEqual(await hudState(), { hidden: true, pressed: 'false', paused: true }, '点图标关弹幕、不把这一下当成点画面');
@@ -119,6 +168,8 @@ const rd = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
   assert.deepEqual(await hudState(), { hidden: false, pressed: 'true', paused: true }, '再点打开');
   // 全屏里发一条：存进同一份 notes.json，带当前时间，不暂停 / 不播放
   await page.locator('.lb-bili-hud .lb-dm-fsfield').click();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.locator('video').evaluate(v=>v.volume),0.65);
   await page.keyboard.type('全屏里发的');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => JSON.parse(disk.get('_archive/bilibili/BV1ui000001/notes.json')).annotations.some(a => a.text === '全屏里发的' && typeof a.video_t === 'number'));
@@ -131,6 +182,64 @@ const rd = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
   await page.waitForFunction(() => !document.fullscreenElement && !document.querySelector('.lb-bili-hud'));
   assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.lb-media-tools')).display), 'none', '退出后工具行回来');
   assert.equal(await page.locator('.lb-media-tools .lb-dm-fsfield').count(), 1, '输入框还给原来那条');
+  assert.deepEqual(errors, []);
+  await page.addStyleTag({content: rd('obsidian-plugins/link-brain-actions/styles.css')});
+  await page.evaluate(async ({src,mp4})=>{
+    const mod={exports:{}};
+    new Function('module','require',src)(mod, name=>name==='./danmaku.js'?DM:name==='./media-nav.js'?navExports:{});
+    const host={app:{workspace:{on(){},offref(){}},vault:{adapter:{read:async p=>disk.get(p),getResourcePath:()=>mp4}}},settings:{},lbPath:p=>p,archivePath:p=>'_archive/'+p};
+    const {PlayerView}=mod.exports({ItemView:class {},Modal:class {}},host);
+    const view=window.playlist=new PlayerView();
+    document.body.textContent='';
+    view.contentEl=document.body.createEl('div');
+    view.contentEl.style.width='680px';
+    await view.onOpen();
+    view.load({tag:'测试',order:'newest',items:['甲','乙'].map(title=>({title,item_id:'bili-BV1ui000001',video:'demo.mp4'}))});
+    view.video.pause();
+    view.video.style.height='380px';
+  },{src:rd('obsidian-plugins/link-brain-actions/player-ui.js'),mp4});
+  await page.locator('#btn-random').waitFor({timeout:2000});
+  await page.locator('.lb-player-stage').hover();
+  assert.equal(await page.evaluate(()=>playlist.video.controls),false);
+  await page.locator('.lb-player-stage').screenshot({path:path.join(QA,'playlist.png')});
+  await page.locator('#btn-random').click({timeout:2500});
+  await page.locator('#btn-next').click({timeout:2500});
+  assert.equal(await page.evaluate(()=>{playlist.video.pause();return playlist.idx;}),1);
+  await page.locator('#btn-prev').click({timeout:2500});
+  assert.equal(await page.evaluate(()=>{playlist.video.pause();return playlist.idx;}),0);
+  await page.locator('#btn-loop').click({timeout:2500});
+  assert.deepEqual(await page.evaluate(()=>[playlist.video.loop,playlist.random]),[true,false]);
+  assert.deepEqual(errors, []);
+  await page.locator('#btn-exit-fs').click({timeout:2500});
+  await page.waitForFunction(()=>document.fullscreenElement===playlist.stage,null,{timeout:2500});
+  await page.locator('#btn-exit-fs').click({timeout:2500});
+  await page.waitForFunction(()=>!document.fullscreenElement,null,{timeout:2500});
+  assert.equal(await page.locator('.lb-bili-hud').count(),1);
+  const history = await page.evaluate(() => {
+    const p=playlist;
+    p.load({tag:'长选集',order:'newest',items:Array.from({length:30},(_,i)=>({title:String(i+1),item_id:'bili-BV1ui000001',video:'demo.mp4'}))});
+    p.video.style.height='380px';
+    p.random=true; p.next();
+    const before=p.idx;
+    p.toggleDrawer(true);
+    const chosen=before===2?3:2;
+    p.drawerOl.children[chosen].click();
+    const after=p.idx;
+    p.prev(); p.video.pause();
+    p.toggleDrawer(true); p.drawerOl.scrollTop=0;
+    return [before,chosen,after,p.idx];
+  });
+  assert.equal(history[0],history[3]); assert.equal(history[1],history[2]);
+  const within=()=>page.evaluate(()=>{
+    const top=playlist.stage.getBoundingClientRect().top;
+    return [playlist.drawer.querySelector('button'),playlist.drawerOl.firstElementChild].every(el=>el.getBoundingClientRect().top>=top);
+  });
+  assert.ok(await within(),'长列表的首行和关闭键在舞台内');
+  await page.locator('.lb-player-stage').screenshot({path:path.join(QA,'playlist-long.png')});
+  await page.locator('#btn-exit-fs').click({timeout:2500});
+  await page.waitForFunction(()=>document.fullscreenElement===playlist.stage,null,{timeout:2500});
+  await page.evaluate(()=>{playlist.toggleDrawer(true); playlist.drawerOl.scrollTop=0;});
+  assert.ok(await within(),'全屏首行可见');
   assert.deepEqual(errors, []);
   await browser.close();
   console.log('PASS danmaku+annot (Edge): 批注框写的批注带 video_t（一律带当前时间）、列表有时间标、画面立刻飘（细框）；高级弹幕静态显示；「弹幕」「弹幕设置」是工具行里的电视形「弹」图标（全屏也在），点开关不暂停。截图：' + QA);

@@ -14,7 +14,9 @@
 //   宽度三档用 ResizeObserver 给根加 is-mid / is-narrow（不用容器查询：容器查询会让里面的 position:fixed 弹层 / 抽屉相对 host 定位）。
 // 手机 / 插件没启用：只读（能看、能跳、能开原文，不出编辑框和写盘按钮）。
 const LB = lbPageLib(dv, app, 'wiki');
-if (await LB.reuseDom()) return;
+// Without the plugin a standalone Dataview page stays read-only.
+const enabled = () => !LB.provider() || LB.feature('personalWiki');
+if (!enabled() || await LB.reuseDom()) return;
 const D = (dv.container && dv.container.ownerDocument) || document;
 const WIN = D.defaultView || (typeof window !== 'undefined' ? window : null);
 const G = typeof globalThis !== 'undefined' ? globalThis : {};
@@ -926,6 +928,7 @@ function mergeDisk(disk) {
 const refreshIfStale = p => { if (p && p._stale && !((p._ops || 0) > 0)) scheduleRefresh(50); };
 let lastSig = null, refreshing = null;
 async function refresh(force = false) {
+  if (!enabled()) return false;
   if (refreshing) return refreshing;
   refreshing = (async () => {
     const sig = await diskSig();
@@ -983,6 +986,13 @@ function persistDrafts() { try { if (typeof app.saveLocalStorage === 'function')
 
 // ═════════════ 骨架 ═════════════
 const mount = LB.mountHost('lbw-host');
+const changed = app.workspace?.on?.('link-brain:settings', () => {
+  const wasHidden = mount.style.display === 'none';
+  mount.style.display = enabled() ? '' : 'none';
+  if (!enabled()) { clearTimeout(refreshTimer); clearTimeout(indexTimer); }
+  else if (wasHidden) scheduleRefresh(0);
+});
+if (changed) LB.onUnload(() => app.workspace.offref(changed));
 const wrap = h('div', { cls: 'lbw' + (readOnly ? ' is-ro' : '') + (LB.mobile ? ' is-mobile' : '') });
 mount.append(wrap);
 try { LB.applyTheme(); } catch (e) { console.debug('[lb] wiki theme', e); }
@@ -3614,7 +3624,7 @@ async function openOrCreateTodayDiary() {
 let booted = false;
 function takeDiaryPending(fromEvent) {
   const p = provider();
-  if (!p || !p.pendingWikiDiary || !booted || wrap.isConnected === false) return;
+  if (!enabled() || !p || !p.pendingWikiDiary || !booted || wrap.isConnected === false) return;
   if (fromEvent && typeof wrap.isShown === 'function' && !wrap.isShown()) return;
   const at = Number(p.pendingWikiDiary) || 0;
   delete p.pendingWikiDiary;
@@ -3711,7 +3721,7 @@ function showMoreMenu(evt, anchor) {
 // 挂在 window 的捕获阶段（同目录页 onFindKey）：先于 Obsidian 自带的查找拿到 Ctrl+F；没有 window.addEventListener（单测）退回 document
 const keyTarget = WIN && typeof WIN.addEventListener === 'function' ? WIN : D;
 LB.listen('keys', keyTarget, 'keydown', e => {
-  if (e.isComposing) return;
+  if (!enabled() || e.isComposing) return;
   if (!wrap.isConnected || !(wrap.closest('.workspace-leaf.mod-active') || LB.activeLeafHas(wrap))) return;
   // Obsidian 自己的弹窗（设置、命令面板、确认框）开着，或者按键落在 Wiki 外面的输入框里：都不归 Wiki（10-29 审查 4）
   if (D.querySelector('.modal-container')) return;
