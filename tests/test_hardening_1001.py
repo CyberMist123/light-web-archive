@@ -77,8 +77,15 @@ def test_dangerous_claude_flags_are_overridden_not_duplicated(monkeypatch):
     assert argv.count("--strict-mcp-config") == 1
 
 
-def test_default_sonnet_command_is_already_locked_down(monkeypatch):
-    argv = _run_model(monkeypatch, ai_config.DEFAULTS, "Sonnet")
+def test_opted_in_sonnet_preset_is_already_locked_down(monkeypatch):
+    assert not ai_config.DEFAULTS["models"]
+    settings = {**ai_config.DEFAULTS,
+                "models": [{"id": "chosen", "name": "Sonnet", "mode": "cli", "preset": "claude"}],
+                "modelRoutes": {"ask": {"enabled": True, "order": ["chosen"]}}}
+    monkeypatch.setattr(ai_config, "load", lambda: settings)
+    argv = _run_model(monkeypatch, settings, "Sonnet")
+    assert _flag(argv, "--model") == "sonnet"
+    assert _flag(argv, "--permission-mode") == "default"
     assert argv.count("--permission-mode") == 1 and argv.count("--disallowedTools") == 1
 
 

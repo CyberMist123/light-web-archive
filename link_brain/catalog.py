@@ -1091,10 +1091,14 @@ def build(vault: Path | None = None, *, source: str | None = None) -> tuple[Path
     _write_if_changed(catalog_path, _PAGE_HEADER.replace("---\n", "---\nlb-page: catalog\n", 1) + _page_bootstrap(CATALOG_SCRIPT_NAME, mode=mode) + "\n")
 
     _write_if_changed(vault / pages["chat"], _CHAT_HEADER.replace("---\n", "---\nlb-page: chat\n", 1) + _page_bootstrap(CHAT_SCRIPT_NAME, mode=mode) + "\n")
-    # 开启个人 Wiki 时只补缺失的入口，已有页面保留原文。
+    # 切换页面块格式时只替换完整的自动生成入口，保留用户改过的页面。
     from .ai_config import feature
-    if feature("personalWiki") and not (vault / pages["wiki"]).exists():
-        _write_if_changed(vault / pages["wiki"], _WIKI_HEADER + _page_bootstrap(WIKI_SCRIPT_NAME, mode=mode) + "\n")
+    if feature("personalWiki"):
+        wiki_path = vault / pages["wiki"]
+        templates = {kind: _WIKI_HEADER + _page_bootstrap(WIKI_SCRIPT_NAME, mode=kind) + "\n"
+                     for kind in PAGE_BLOCK_MODES}
+        if not wiki_path.exists() or wiki_path.read_text(encoding="utf-8") in templates.values():
+            _write_if_changed(wiki_path, templates[mode])
 
     # 12-03 作者：目录页已有「已收藏」筛选，独立星标收藏页不再自动生成（已有旧文件也不强行重建）
 

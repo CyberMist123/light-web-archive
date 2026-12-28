@@ -119,6 +119,18 @@ def test_dataviewjs_setting_keeps_old_blocks_and_switches_back(vault, monkeypatc
     assert all("```lb-page\n" in t for t in _pages(vault).values())
 
 
+def test_switching_formats_preserves_customized_wiki_entry(vault, monkeypatch):
+    monkeypatch.setenv(catalog.PAGE_BLOCK_ENV, "dataviewjs")
+    catalog.build()
+    path = vault / catalog.library_pages(vault)["wiki"]
+    custom = path.read_text(encoding="utf-8") + "\n手写内容\n"
+    path.write_text(custom, encoding="utf-8")
+    monkeypatch.setenv(catalog.PAGE_BLOCK_ENV, "lb-page")
+    catalog.build()
+    assert path.read_text(encoding="utf-8") == custom
+    assert "```lb-page" in _pages(vault)["chat"]
+
+
 def test_library_pages_finds_renamed_lb_page_without_header(vault):
     (vault / "我的问收藏.md").write_text("---\ncssclasses: [lb-chatpage]\n---\n\n```lb-page\nchat-page.js\n```\n", encoding="utf-8")
     assert catalog.library_pages(vault)["chat"] == "我的问收藏.md"
