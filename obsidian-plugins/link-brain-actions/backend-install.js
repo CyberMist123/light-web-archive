@@ -34,11 +34,11 @@ const PYTHON_VERSION = '3.12';
 // —— LWA 自己的后端发布件（发布工作流由另一个会话在做，按 reader-v0.2.0 的约定：标签 v<版本>，资产 = wheel + 带哈希的 requirements.lock + SHA256SUMS）。
 //    TODO：Release v0.2.0 发出来后回填 wheelSha256 / lockSha256（SHA256SUMS 里的值）。两个哈希为空时 ensureBackend 如实说「后端发布包还没发布」，不装。
 const BACKEND_RELEASE = {
-  version: '0.2.6',
-  wheelUrl: 'https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.6/link_brain-0.2.6-py3-none-any.whl',
-  wheelSha256: 'f50b4f675e498e4c11ad1396056d1092adce26bb49c3bdfe28995485942d6497',
-  lockUrl: 'https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.6/requirements.lock',
-  lockSha256: '6d6fab4f5b286e08f910bcce3736c213e51463b298a816c7ef90c45a077e77d4',
+  version: '0.2.8',
+  wheelUrl: 'https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.8/link_brain-0.2.8-py3-none-any.whl',
+  wheelSha256: '5ba3be732476d5b380ad74427db480c4e010b321606dab86b0cd81a53df671d1',
+  lockUrl: 'https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.8/requirements.lock',
+  lockSha256: '45912f89d3a73ddc2cb1d457de1a6f0c15e8b1d1238f723fec109fe8ad51a0d1',
 };
 // 1103 作者：OCR / B 站 / 附件转文字默认一起装（Release 的 lock 带这三个 extra，见 python-release.yml），用户不开的功能只是不显示
 const BACKEND_EXTRAS = ['ocr', 'bilibili', 'docs'];

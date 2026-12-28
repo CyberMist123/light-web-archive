@@ -184,7 +184,7 @@ jobs:
             echo "1. **选版本**：用 Releases 页里最新的 \`v<版本>\`（本页是 \`$tag\`）。\`reader-v*\` 开头的是读取组件，不用去那里下载。"
             echo "2. **下载三个文件**：本页下方 Assets 里的 \`main.js\`、\`manifest.json\`、\`styles.css\`。三个必须来自同一个版本。"
             echo '3. **放到这里**：`<你的库>\.obsidian\plugins\link-brain-actions\`（没有这个文件夹就新建，名字一字不差）。'
-            echo "4. **启用后**：Obsidian → 设置 → 第三方插件，启用 **Link Brain Actions**。设置页顶部「懒人安装」会自动开始装后端，没开始就点「开始安装」。基础程序装好后核对选项，点「继续安装」。"
+            echo "4. **启用后**：Obsidian → 设置 → 第三方插件，启用 **Light Web Archive**。设置页顶部「懒人安装」会自动开始装后端，没开始就点「开始安装」。基础程序装好后核对选项，点「继续安装」。"
             echo
             echo "每一步的说明和排障见本版的 [Windows 安装与排障指南]($guide)。这套装法还在 Beta，如果实际看到的和说明不一样，请提 issue。"
             echo

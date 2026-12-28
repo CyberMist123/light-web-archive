@@ -15280,11 +15280,11 @@ var require_backend_install = __commonJS({
     };
     var PYTHON_VERSION = "3.12";
     var BACKEND_RELEASE = {
-      version: "0.2.6",
-      wheelUrl: "https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.6/link_brain-0.2.6-py3-none-any.whl",
-      wheelSha256: "f50b4f675e498e4c11ad1396056d1092adce26bb49c3bdfe28995485942d6497",
-      lockUrl: "https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.6/requirements.lock",
-      lockSha256: "6d6fab4f5b286e08f910bcce3736c213e51463b298a816c7ef90c45a077e77d4"
+      version: "0.2.8",
+      wheelUrl: "https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.8/link_brain-0.2.8-py3-none-any.whl",
+      wheelSha256: "5ba3be732476d5b380ad74427db480c4e010b321606dab86b0cd81a53df671d1",
+      lockUrl: "https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.8/requirements.lock",
+      lockSha256: "45912f89d3a73ddc2cb1d457de1a6f0c15e8b1d1238f723fec109fe8ad51a0d1"
     };
     var BACKEND_EXTRAS = ["ocr", "bilibili", "docs"];
     var STAGES = [["uv", "准备安装工具 uv"], ["python", "准备 Python " + PYTHON_VERSION], ["venv", "建后端环境"], ["install", "安装 link-brain"], ["check", "自检"]];
