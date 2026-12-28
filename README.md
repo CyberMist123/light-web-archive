@@ -22,3 +22,7 @@ The desktop preview targets **Windows x64**. The interface is primarily in Chine
 ## 中文快速安装
 
 下载 [Windows 预览版 ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.6/link-brain-actions-0.2.6.zip)，把解压出的 `link-brain-actions` 文件夹放到测试库的 `.obsidian/plugins/`。重启 Obsidian，在第三方插件里启用。首次启动会联网安装本地后端，进度和后续操作见插件设置。请先用空库试用，避免批量删除。
+
+## License
+
+[MIT + No Capture 1.1 (MITNC-1.1)](LICENSE) © 2026 CyberMist. This is a source-available license. Third-party components retain their respective licenses. Earlier copies released under MIT remain under MIT.

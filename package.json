@@ -1,5 +1,6 @@
 {
   "name": "link-brain",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "description": "node 单测与页面测试入口（Python 测试用 python -m pytest -q）",
   "scripts": {

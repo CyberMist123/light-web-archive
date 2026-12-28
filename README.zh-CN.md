@@ -421,4 +421,6 @@ link-brain nightly                     # 一整套夜跑（同步 → 附件 →
 
 ## 许可证
 
-[MIT](LICENSE) © CyberMist。`reader/` 下的补丁以 Apache-2.0 提供（与上游 xiaohongshu-mcp 一致）。随包的 Cinzel / Cormorant Garamond 字体以 SIL OFL 1.1 提供（许可证原文在 `link_brain/assets/fonts/`）。
+[MIT + No Capture 1.1（MITNC-1.1）](LICENSE) © 2026 CyberMist。当前源码采用源码可见许可。此前按 MIT 发布的版本仍适用 MIT，第三方组件保留各自的许可证。
+
+`reader/` 下的补丁以 Apache-2.0 提供（与上游 xiaohongshu-mcp 一致）。随包的 Cinzel / Cormorant Garamond 字体以 SIL OFL 1.1 提供（许可证原文在 `link_brain/assets/fonts/`）。

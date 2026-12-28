@@ -36,7 +36,7 @@ async function build() {
   const r = await esbuild.build({
     entryPoints: [SRC], bundle: true, write: false, format: 'cjs', platform: 'node', target: 'es2020',
     external: EXTERNAL, loader: { '.css': 'text' }, charset: 'utf8', legalComments: 'none', logLevel: 'silent',
-    banner: { js: BANNER }, absWorkingDir: ROOT, plugins: [LF_INPUTS],
+    banner: { js: BANNER + '\n/*!\n' + fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').replace(/\r\n/g, '\n') + '*/' }, absWorkingDir: ROOT, plugins: [LF_INPUTS],
   });
   return r.outputFiles[0].text.replace(/\r\n/g, '\n');
 }

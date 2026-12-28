@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "link-brain"
 version = "0.2.6"
 description = "link-brain: 小红书链接归档基座（RAW 不可变 + Obsidian 可见笔记）"
 requires-python = ">=3.11"
+license = "LicenseRef-MITNC-1.1"
+license-files = ["LICENSE"]
 # 1102：核心只留「归档 · 同步 · 浏览 · 关键词搜索」要的；OCR / B 站 / PDF·Word / 远程 MCP 各是一个 extra，
 # `link-brain[full]` 全装。这份清单是唯一来源：link_brain/extras.py 经已装包的元数据读它（读不到才用那里的后备表），
 # setup check 的 core / ocr 两项和 doctor 的「关键依赖」都从这里推；tests/test_guards.py 核三处一致。
