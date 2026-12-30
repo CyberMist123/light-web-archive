@@ -27,11 +27,11 @@ from typing import Any, Callable
 from .. import storage
 
 ENV_DIR = "LINK_BRAIN_REMOTE_DIR"
-SCOPES = ("read", "edit", "model")
+SCOPES = ("read", "edit", "model", "annotate")
 
 
-def granted_scope(edit=False, model=False):
-    return "read" + (" edit" if edit else "") + (" model" if model else "")
+def granted_scope(edit=False, model=False, annotate=False):
+    return " ".join(scope for scope, allowed in zip(SCOPES, (True, edit, model, annotate)) if allowed)
 
 
 ACCESS_TTL = 3600
@@ -193,7 +193,8 @@ class AuthStore:
         return c if isinstance(c, dict) else None
 
     # —— 令牌 ——
-    def issue_oauth(self, client_id: str, *, old_refresh: str | None = None, scope: str | None = None) -> dict[str, Any] | None:
+    def issue_oauth(self, client_id: str, *, old_refresh: str | None = None, scope: str | None = None,
+                    annotation_actor: str = "") -> dict[str, Any] | None:
         """发一对新令牌；old_refresh 给了就先核对并作废它（轮换）。核不过 → None。"""
         access = "lbr_a_" + secrets.token_urlsafe(32)
         refresh = "lbr_r_" + secrets.token_urlsafe(32)
@@ -201,6 +202,7 @@ class AuthStore:
 
         def apply(d):
             granted = scope or "read"
+            actor = annotation_actor
             if client_id not in d["clients"]:
                 return False
             if old_refresh is not None:
@@ -211,13 +213,17 @@ class AuthStore:
                 if scope and not set(scope.split()).issubset(previous.split()):
                     return False
                 granted = scope or previous
+                actor = rec.get("annotation_actor", "")
                 d["refresh"].pop(token_hash(old_refresh), None)
             for table in ("access", "refresh"):   # 顺手清过期的
                 for h, rec in list(d[table].items()):
                     if float(rec.get("expires", 0)) < now:
                         d[table].pop(h, None)
-            d["access"][token_hash(access)] = {"client_id": client_id, "expires": now + ACCESS_TTL, "scope": granted}
-            d["refresh"][token_hash(refresh)] = {"client_id": client_id, "expires": now + REFRESH_TTL, "scope": granted}
+            record = {"client_id": client_id, "scope": granted}
+            if "annotate" in granted.split() and actor:
+                record["annotation_actor"] = actor
+            d["access"][token_hash(access)] = {**record, "expires": now + ACCESS_TTL}
+            d["refresh"][token_hash(refresh)] = {**record, "expires": now + REFRESH_TTL}
             d["clients"][client_id]["token_at"] = now
             return granted
         granted = self._mutate(apply)
@@ -293,6 +299,8 @@ class AuthStore:
         else:
             return None
         ident["scope"] = rec.get("scope", "read")
+        if ident["kind"] == "oauth" and "annotate" in ident["scope"].split():
+            ident["annotation_actor"] = rec.get("annotation_actor", "")
         self._touch(ident)
         return ident
 

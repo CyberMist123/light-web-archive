@@ -1562,6 +1562,7 @@ module.exports = function (obsidian, plugin) {
   // 本机命令行 = LWA 用哪个 AI（textAI 走命令行时用哪个程序：Codex / Claude Code / OpenCode…，表从后端 usage --table 读）；
   // 让其他 AI 读收藏 = 别的 AI 怎么读 LWA（电脑端一个开关接上 · 网页端要你自己的网址）。两件事分开写，不把命令行当成一条外接。
   // 电脑端：照 Claudian 设置页「Claude Code v2.1.302 · 自动检测」那一行：图标（右下角点 = 找到了）· 名字 + 版本 · 一句 · 右边开关
+  const g0 = el => el.closest?.('.lb-group')?.querySelector?.('[data-section="mcp-mode"]');
   function appRows(body, tab, { guide = false, onState = null } = {}) {
     const list = body.createDiv({ cls: 'lb-apps', attr: { 'data-section': 'mcp-apps' } });
     list.createDiv({ cls: 'setting-item-description lb-loading', text: '正在看这台电脑装了哪些 AI 应用…' });
@@ -1592,7 +1593,20 @@ module.exports = function (obsidian, plugin) {
             let busy = false;
             t.setValue(!!a.connected).onChange(async on => {
               if (busy) return;
-              busy = true; r.setDesc(on ? '正在接入…' : '正在断开…');
+              busy = true;
+              if (on && !S().mcpFeatures && !(j.apps || []).some(x => x.connected)) {
+                // 第一次接入：先让人知道 AI 会看到什么。设置页要他自己选一种；首次安装向导里按「查资料」接，话说在前面
+                if (!guide) {
+                  t.setValue(false); busy = false;
+                  plugin.notify('先在上面选「查资料」或「一起看」，再接 AI', { kind: 'warn' });
+                  g0(body)?.scrollIntoView?.({ block: 'center' });
+                  return;
+                }
+                S().mcpFeatures = mcpFlags(LOOKUP);
+                try { await plugin.saveSettings(); }
+                catch (e) { S().mcpFeatures = undefined; t.setValue(false); busy = false; plugin.notify('没保存上，先没接：' + errText(e), { kind: 'error' }); return; }
+              }
+              r.setDesc(on ? '正在接入…' : '正在断开…');
               let res = null;
               try { const x = await plugin.runPy(['-m', 'link_brain', 'connect', on ? 'add' : 'remove', a.id], { label: '接入 AI', timeoutMs: 120000, okCodes: [0, 1] }); res = x.json || {}; }
               catch (e) { res = { ok: false, message: e.message }; }
@@ -1654,14 +1668,113 @@ module.exports = function (obsidian, plugin) {
       '参数写成 k=v，也可以给一整段 JSON；输出是 JSON。' + (where ? `运行时${where}。` : ''),
     ].join('\n');
   }
+  // AI 能做什么（1230，GPT 设计稿 workdesk「AI权限两档体验」，作者改成按使用场景看）：先选「查资料 / 一起看」，
+  // 下面六个场景各一行，写着开着 / 会打开 / 会关掉 / 没开，点开那一行才是逐项开关。
+  // 权限表在 mcp-modes.js
+  const { MCP_FEATURES, MCP_SCENES, MCP_KEYS, LOOKUP, TOGETHER, inScenes, mcpFlags } = require('./mcp-modes.js');
+  const MCP_MODES = [
+    ['lookup', '查资料', LOOKUP, 'search', '帮你找收藏、读完回答。', '看不到你的批注、个人 Wiki 和其他文件夹，也不留言。'],
+    ['together', '一起看', TOGETHER, 'book-open', '除了找资料，还陪你看视频、聊收藏。', '看得到你的批注，在本机记下读过哪些。评论和弹幕只留在你电脑里，不发回原平台。个人 Wiki 仍然看不到。'],
+  ];
+  const mcpChosen = () => MCP_FEATURES.filter(f => S().mcpFeatures?.[f[0]] ?? f[3]).map(f => f[0]);
+  const mcpModeOf = keys => MCP_MODES.find(m => m[2].length === keys.length && m[2].every(k => keys.includes(k)));
+  // 点卡片或拨开关都只是预览，「确认」才一起存；存不上就整套退回
+  function modeBox(g, tab) {
+    const box = g.createDiv({ cls: 'lb-mode', attr: { 'data-section': 'mcp-mode' } });
+    const state = box.createDiv({ cls: 'lb-mode-state' });
+    box.createEl('p', { cls: 'setting-item-description', text: '所有接上的 AI 共用这一套。网页端要改东西、留言或用插件的模型，连接时还得另外同意。' });
+    box.createEl('p', { cls: 'setting-item-description', text: '收藏的原文或附件里如果有私人内容，AI 读收藏时也会看到，它的服务商可能会保存。' });
+    const cards = box.createDiv({ cls: 'lb-mode-cards' });
+    const cardEls = MCP_MODES.map(([id, title, keys, icon, ...lines]) => {
+      const c = cards.createEl('button', { cls: 'lb-mode-card', attr: { type: 'button', 'data-mode': id } });
+      const t = c.createDiv({ cls: 'lb-mode-title' });
+      iconEl(t, icon);
+      t.createSpan({ text: title });
+      for (const x of lines) c.createDiv({ cls: 'lb-mode-line', text: x });
+      c.addEventListener('click', () => { draft = [...keys]; paint(); });
+      return [c, id];
+    });
+    const toggles = new Map();
+    let painting = false;
+    const list = box.createDiv({ cls: 'lb-mode-scenes', attr: { 'data-section': 'mcp-features', 'aria-live': 'polite' } });
+    list.createEl('p', { cls: 'setting-item-description', text: '点开任意一行，可以单独开关。' });
+    const scenes = MCP_SCENES.map(([id, title, what]) => {
+      const d = list.createEl('details', { cls: 'lb-mode-scene', attr: { 'data-scene': id } });
+      const head = d.createEl('summary');
+      head.createSpan({ cls: 'lb-mode-k', text: title });
+      head.createSpan({ cls: 'lb-mode-what', text: what });
+      const status = head.createSpan({ cls: 'lb-mode-status' });
+      for (const [key, name, description, , scene] of MCP_FEATURES) if (scene === id) {
+        row(d, tab, name, '', { section: 'mcp-' + key }).setDesc(description).addToggle(t => {
+          toggles.set(key, t);
+          t.onChange(on => { if (painting) return; draft = MCP_KEYS.filter(k => (k === key ? on : draft.includes(k))); paint(); });
+        });
+      }
+      return [d, status, inScenes(id)];
+    });
+    const naming = box.createDiv({ cls: 'lb-mode-name', attr: { 'data-section': 'mcp-name' } });
+    const label = naming.createEl('label', { text: 'TA 的名字' });
+    const nameIn = label.createEl('input', { attr: { type: 'text', maxlength: '64', placeholder: 'AI' } });
+    nameIn.value = S().mcpName || '';
+    const nameTip = naming.createSpan({ cls: 'lb-mode-note' });
+    const foot = box.createDiv({ cls: 'lb-mode-foot' });
+    const note = foot.createSpan({ cls: 'lb-mode-note' });
+    const cancel = foot.createEl('button', { text: '取消', attr: { type: 'button' } });
+    const save = foot.createEl('button', { cls: 'mod-cta', text: '确认', attr: { type: 'button' } });
+    let saved = mcpChosen(), draft = [...saved], busy = false;
+    const nameNow = () => S().mcpName || '';
+    const titleOf = keys => mcpModeOf(keys)?.[1] || (S().mcpFeatures ? '自己调的' : '沿用原来的设置');
+    function paint() {
+      const same = (keys, a, b) => keys.every(k => a.includes(k) === b.includes(k));
+      const changed = !same(MCP_KEYS, draft, saved), renamed = nameIn.value.trim() !== nameNow();
+      const now = mcpModeOf(draft);
+      state.setText('现在：' + titleOf(saved));
+      for (const [c, id] of cardEls) c.setAttribute('aria-pressed', String(now?.[0] === id));
+      painting = true;
+      try { for (const [k, t] of toggles) t.setValue(draft.includes(k)); } finally { painting = false; }
+      for (const [d, status, keys] of scenes) {
+        const n = keys.filter(k => draft.includes(k)).length, all = keys.length, moved = !same(keys, draft, saved);
+        const part = n + ' / ' + all;
+        status.setText(moved ? (n === all ? '会打开' : n ? '会改成开 ' + part : '会关掉') : (n === all ? '开着' : n ? '开着 ' + part : '没开'));
+        d.setAttribute('data-state', moved ? (n >= keys.filter(k => saved.includes(k)).length && n ? 'add' : 'lost') : n ? 'on' : 'off');
+      }
+      nameTip.setText('留言时署名，留空就是「AI」。' + (draft.includes('mention') ? '批注开头写 @' + (nameIn.value.trim() || 'AI') + '，就是写给 TA 的。' : ''));
+      naming.hidden = !['comment', 'danmaku', 'mention'].some(k => draft.includes(k));
+      const lost = saved.some(k => !draft.includes(k));
+      foot.classList.toggle('is-pending', changed || renamed);
+      note.setText(changed || renamed ? '还没生效，点「确认」才算' + (lost ? '。关掉只管以后，AI 读过的收不回来' : '') : '');
+      save.disabled = cancel.disabled = busy || !(changed || renamed);
+    }
+    nameIn.addEventListener('input', paint);
+    cancel.addEventListener('click', () => { draft = [...saved]; nameIn.value = nameNow(); paint(); });
+    save.addEventListener('click', async () => {
+      const name = nameIn.value.trim();
+      if (/[:：\u0000-\u001f]/.test(name)) { plugin.notify('名字里不能有冒号', { kind: 'warn' }); return; }
+      const before = { features: S().mcpFeatures, name: S().mcpName };
+      busy = true; paint();
+      S().mcpFeatures = { ...(S().mcpFeatures || {}), ...mcpFlags(draft) };
+      S().mcpName = name;
+      try {
+        await plugin.saveSettings();
+        saved = [...draft];
+        plugin.notify('已生效。AI 那边还是旧的，就重启一下那个 AI 软件', { kind: 'ok' });
+      } catch (e) {
+        S().mcpFeatures = before.features; S().mcpName = before.name;
+        plugin.notify('没保存上，还是原来的权限：' + errText(e), { kind: 'error' });
+      } finally { busy = false; paint(); }
+    });
+    paint();
+  }
   function groupConnect(g, tab) {
+    sub(g, 'AI 能做什么');
+    modeBox(g, tab);
     sub(g, '让其他 AI 读收藏');
     const twin = g.createDiv({ cls: 'lb-twin lb-mcp-twin' });
     const pc = twin.createDiv({ cls: 'lb-twin-card', attr: { 'data-section': 'mcp-pc' } });
     const ph = pc.createDiv({ cls: 'lb-twin-head' });
     ph.createEl('strong', { text: '电脑端' });
     const pcState = ph.createSpan({ cls: 'lb-twin-note lb-mcp-state', text: '读取中…' });
-    pc.createEl('p', { cls: 'setting-item-description', text: 'Claude Code、Codex、Cursor、Gemini CLI 等，一个开关接上；其余复制设置自己粘。可编辑主题、选集及调用模型。' });
+    pc.createEl('p', { cls: 'setting-item-description', text: 'Claude Code、Codex、Cursor、Gemini CLI 等，一个开关接上；其余复制设置自己粘。' });
     appRows(pc, tab, { onState: apps => { const n = apps.filter(a => a.connected).length; pcState.setText(n ? `● 已接入 ${n} 个` : '○ 还没接'); } });
     const web = twin.createDiv({ cls: 'lb-twin-card', attr: { 'data-section': 'remote' } });
     const wh = web.createDiv({ cls: 'lb-twin-head' });
@@ -1671,24 +1784,6 @@ module.exports = function (obsidian, plugin) {
     // 1101 作者「cli 也可以接问收藏」：终端里的 AI 不接 MCP，直接跑 `link_brain tool …`——和 MCP 同一张工具表、同一张开放名单
     const term = row(g, tab, '终端里的 AI', '复制终端检索命令。', { section: 'cli-tool' });
     tab.link(term, '复制给 AI', () => plugin.copyText(terminalGuide()), '复制一段说明，发给终端里的 AI');
-    // 1028 作者：「MCP 显示实际 tg 功能（现在没有介绍）」——TG 机器人那边接的是同一套只读 MCP，再加两条只在 TG 有的路：
-    //   发链接入库（机器人调 catch --origin tg，目录里记在机器人那一组）、批注 @ 它（note notify 交给通知命令，回复写回批注框）
-    // 1101 作者：不是「在 Telegram 里」——这套 MCP 任何 AI 都能连，标题说连上的 AI 能做什么；发链接入库要你自己的机器人后台对接（MCP 里没有）
-    sub(g, '连接 MCP 的 AI 能做什么', 'mcp-tg');
-    const tg = g.createDiv({ cls: 'lb-tg', attr: { 'data-section': 'mcp-tg' } });
-    for (const [name, desc, help, tag] of [
-      ['发链接就入库', '脚本入库转录，几分钟后发 AI 机读版链接。',
-        '要你的机器人后台对接（MCP 里没有这一项）：收到消息就在后台跑一次「link-brain catch "<消息原文>" --origin tg」，它找出里面的小红书链接收进库，只回一行 JSON（机读版在哪）。目录里记在机器人收的那一组；已经在库的直接告诉你在哪，不重抓。', '要后台对接'],
-      ['问收藏', '通过 MCP：搜、问、读全文 / 附件 / 图片、看最近收的。',
-        '也能看分类索引和你的批注。编辑与模型权限取决于接入方式。'],
-      ['批注里 @ TA', '批注以「@名字」开头，定时送到 AI，回复写回同一个批注框。',
-        '手机上写的也算。名字在 ③ 目录与批注 →「更多」→「留言对象」里填；还要配好通知命令（~/.link-brain/notify-cmd.txt）。'],
-    ]) {
-      const r = new Setting(tg).setName(name).setDesc(desc);
-      r.settingEl.addClass('lb-tg-row');
-      tab.help(r, help);
-      if (tag) r.nameEl.createSpan({ cls: 'lb-tg-tag', text: tag });
-    }
     const open = row(g, tab, '开放收藏库', '开放收藏原文与批注。模型和编辑权限按连接授权。', { section: 'mcp-folders' });
     safe(tab, g, '开放收藏库', () => plugin.remoteUI?.xhsToggle(open, null));   // 1101：说明并进上面那个 ⓘ（以前两个 ⓘ 并排）
     more(g, tab, 'connect-more', b => {

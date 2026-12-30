@@ -366,6 +366,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--budget-min', dest='budget_min', type=float, default=None,
                    help='配合 --transcribe：跑满这么多分钟就不再开始新的一条，剩下的留到下次（退出码仍为 0）；夜跑用')
 
+    p.add_argument("--defer-catalog", action="store_true", help=argparse.SUPPRESS)
+
+    p = sub.add_parser("video-timing", help="给已有语音转写补时间，不替换原转写文字")
+    p.add_argument("target", nargs="?")
+    p.add_argument("--dry-run", action="store_true")
+
+    from . import cowatch
+    cowatch.add_parser(sub)
+
     sub.add_parser("export-bundle", help="从 stdin 接收选帖，导出 Markdown 与可选原图 ZIP")
 
     p = sub.add_parser("catalog", help="重写 vault 里的收藏目录页（纯程序拼，不联网）")
@@ -505,6 +514,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("highlight", help="给一篇笔记正文加/去一处高亮（<mark>，持久到重渲染）")
     p.add_argument("target", help="item_id")
     p.add_argument("phrase", nargs="+", help="要高亮的原文片段（原样、含标点，需在正文里出现过）；可以给几段，一次写盘")
+    p.add_argument("--occurrences", type=lambda v: [int(n) for n in v.split(",")])
     p.add_argument("--remove", action="store_true", help="去掉这几处高亮")
     p.add_argument("--color", default=None, choices=["yellow", "green", "blue", "pink", "purple"],
                    help="颜色（默认黄）；已经划过的给个不同颜色 = 换色")
@@ -959,6 +969,12 @@ def _dispatch(args) -> int:
     if args.command == 'login':
         from . import accounts
         return accounts.run_login(args)
+    if args.command == "cowatch":
+        from . import cowatch
+        return cowatch.run(args)
+    if args.command == "video-timing":
+        from . import video_timing
+        return video_timing.run(args)
     if args.command == 'videos':
         from . import videos
         return videos.run(args)
@@ -1168,7 +1184,7 @@ def _dispatch(args) -> int:
     if args.command == "highlight":
         from . import render as render_mod
 
-        r = render_mod.set_highlights(args.target, list(args.phrase), remove=args.remove, color=getattr(args, "color", None))
+        r = render_mod.set_highlights(args.target, list(args.phrase), remove=args.remove, color=getattr(args, "color", None), occurrences=getattr(args, "occurrences", None))
         verb = "去掉高亮" if args.remove else "加高亮"
         n = len(r["changed"])
         if args.json:

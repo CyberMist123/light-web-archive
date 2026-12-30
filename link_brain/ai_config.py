@@ -95,6 +95,8 @@ def cli_preset(preset_id: str) -> dict[str, str] | None:
 
 
 # 每项功能能选哪几种做法（1023：API 和本机命令行平级）。和 providers.MODES 同一张（MODES 还含 off），设置页只读这里给的表。
+# 共看稿用的命令行：要能打开视频文件、听得到声音
+COWATCH_COMMAND = ("agy", "--model", "gemini-4-neon-high")
 TABLE_CAPS = ("textAI", "summaryAI", "visionAI", "visionAI.refine", "embedAI", "asrAI")
 
 
@@ -427,19 +429,20 @@ def data_json_path() -> Path:
     """插件设置文件在哪。1101：收藏库是 vault 的子文件夹时，以前只找「收藏库/.obsidian」——找不到就悄悄全按默认跑。
     顺序同 render.snippet_targets：① 插件传来的 LINK_BRAIN_OBSIDIAN_DIR ② 收藏库自己的 .obsidian ③ 往上最多 3 层
     （计划任务 / 命令行没有 ①）。都没有时返回 ②（写设置的地方照旧）。"""
+    return next((p for p in _data_json_places() if p.is_file()),
+                storage.vault_root() / ".obsidian" / "plugins" / PLUGIN_ID / "data.json")
+
+
+def _data_json_places() -> list[Path]:
     rel = Path("plugins") / PLUGIN_ID / "data.json"
-    own = storage.vault_root() / ".obsidian" / rel
     env = os.environ.get("LINK_BRAIN_OBSIDIAN_DIR")
-    if env and (Path(env) / rel).is_file():
-        return Path(env) / rel
-    if own.is_file():
-        return own
-    cur = storage.vault_root()
-    for _ in range(3):
-        cur = cur.parent
-        if (cur / ".obsidian" / rel).is_file():
-            return cur / ".obsidian" / rel
-    return own
+    root = storage.vault_root()
+    return [*([Path(env) / rel] if env else []), *(d / ".obsidian" / rel for d in (root, *list(root.parents)[:3]))]
+
+
+def plugin_installed() -> bool:
+    """插件装没装过（设置文件可能不见了）：会去找设置的那几处，有没有一处有插件的文件夹。"""
+    return any(p.parent.is_dir() for p in _data_json_places())
 
 
 def _same_path(a: Any, b: Any) -> bool:

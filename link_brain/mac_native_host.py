@@ -11,7 +11,7 @@ Chrome 按注册表 `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.l
   → `{"ok": true, "added": n, "refreshed": n, "duplicate": n, "in_library": n, "invalid": n, "ids": {...}, "runner": "..."}`
 - `{"action": "ping"}` → `{"ok": true, "version": 1}`
 
-只读写本机队列和归档目录：不问读取服务、不联网、不碰号。入队后按需拉起后台补抓（`mac_queue.maybe_spawn`，
+B 站 bili 动作调用本机下载器归档指定 BV。小红书只读写本机队列和归档目录。入队后按需拉起后台补抓（`mac_queue.maybe_spawn`，
 它自己的进程，不阻塞这里回话）。消息里带 `id` 的原样回带。
 """
 
@@ -65,12 +65,35 @@ def write_message(stream: BinaryIO, obj: dict[str, Any]) -> None:
     stream.flush()
 
 
+def collect_bili(msg: dict[str, Any]) -> dict[str, Any]:
+    import re
+    from contextlib import closing
+    from . import domain, index, ingest, storage
+
+    bv, page = msg.get("bvid"), msg.get("page", 1)
+    if not isinstance(bv, str) or not re.fullmatch(r"BV[0-9A-Za-z]{10}", bv) or type(page) is not int or page < 1:
+        return {"ok": False, "error": "无法识别 B 站视频或分 P"}
+    sid = bv if page == 1 else f"{bv}_p{page}"
+    storage.ensure_writable()
+    result = ingest.ingest_url(f"https://www.bilibili.com/video/{bv}/?p={page}")
+    if result.get("status") == "trashed":
+        return {"ok": False, "error": "视频在 LWA 回收站中"}
+    fresh = not (result.get("hit") or result.get("refreshed_unchanged"))
+    warning = ingest.after_commit("bilibili", sid, fresh=fresh)
+    with closing(index.connect()) as conn:
+        if storage.lookup(conn, "bilibili", sid).state is not domain.Presence.IN_LIBRARY:
+            return {"ok": False, "error": "视频文件未保存，请重试"}
+    return {"ok": True, "hit": not fresh, "warning": warning}
+
+
 def handle(msg: dict[str, Any]) -> dict[str, Any]:
     from . import mac_queue
     action = str(msg.get("action") or "")
     try:
         if action == "ping":
             out: dict[str, Any] = {"ok": True, "version": PROTOCOL_VERSION}
+        elif action == "bili":
+            out = collect_bili(msg)
         elif action == "check":
             out = {"ok": True, **mac_queue.check(msg.get("note_ids") or [])}
         elif action == "enqueue":

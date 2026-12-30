@@ -254,6 +254,54 @@ const visibleText = page => page.evaluate(() => {
     {
       const { page, errors } = await open(browser, 'light', { remoteOn: true });
       await page.waitForFunction(() => /● 开着/.test(document.querySelector('[data-section="remote"]')?.textContent || ''));
+      // 「AI 能做什么」：两张卡 + 六个场景。点卡、拨开关都只是预览，确认才存；存不上整套退回；没动过 = 沿用原来的设置
+      const FIND = ['search','read','image','recent','index','topics_read','selections_read','guide','skills'];
+      const EXTRA = ['timeline','frame','browse','annotations','whats_new','comment','danmaku','mention','delete_annotation'];
+      const REST = ['pwiki','wiki','files','history','topics_edit','selections_edit','ask','frame_describe','transcribe','cowatch','catch'];
+      const box = page.locator('[data-section="mcp-mode"]');
+      const flags = () => page.evaluate(() => window.l4.plugin.settings.mcpFeatures);
+      const press = t => box.locator('.lb-mode-foot button', { hasText: t }).evaluate(el => el.click());
+      const card = m => box.locator('[data-mode="' + m + '"]').evaluate(el => el.click());
+      const on = k => page.locator('[data-section="mcp-' + k + '"] .checkbox-container').evaluate(el => el.classList.contains('is-enabled'));
+      const flip = k => page.locator('[data-section="mcp-' + k + '"] .checkbox-container').evaluate(el => el.click());
+      const picked = async () => Object.entries(await flags()).filter(x => x[1]).map(x => x[0]).sort();
+      const scenes = () => box.locator('.lb-mode-status').allTextContents();
+      const state = t => page.waitForFunction(x => document.querySelector('.lb-mode-state').textContent === '现在：' + x, t);
+      const shot2 = async n => { await box.scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(shell.QA_DIR, n) }); };
+      await state('沿用原来的设置');
+      for (const k of [...FIND, 'pwiki', 'files', 'history', 'topics_edit', 'selections_edit', 'ask']) if (k !== 'pwiki') assert.equal(await on(k), true, k + ' 老功能照旧');
+      for (const k of [...EXTRA, 'wiki', 'frame_describe', 'transcribe', 'cowatch', 'catch']) assert.equal(await on(k), false, k + ' 新功能默认关');
+      const before = JSON.stringify(await flags() ?? null);
+      await card('together');
+      assert.deepEqual(await scenes(), ['开着', '会打开', '会打开', '会关掉', '会关掉', '会关掉']);
+      assert.equal(JSON.stringify(await flags() ?? null), before, '没确认之前不生效');
+      assert.equal(await box.locator('.lb-mode-name input').getAttribute('placeholder'), 'AI');
+      await shot2('MCP-mode-together.png');
+      await press('取消'); assert.equal(await on('comment'), false);
+      await card('lookup'); await press('确认'); await state('查资料');
+      assert.deepEqual(await picked(), [...FIND].sort());
+      assert.deepEqual(await scenes(), ['开着', '没开', '没开', '没开', '没开', '没开']);
+      assert.equal(await box.locator('.lb-mode-name').isVisible(), false, '不留言就不问名字');
+      await shot2('MCP-mode-lookup.png');
+      await card('together'); await press('确认'); await state('一起看');   // 名字留空也行
+      assert.deepEqual(await picked(), [...FIND, ...EXTRA].sort());
+      await box.locator('.lb-mode-name input').fill('小满'); await press('确认');
+      await page.waitForFunction(() => window.l4.plugin.settings.mcpName === '小满');
+      for (const k of [...FIND, ...EXTRA, ...REST]) {
+        const was = await on(k); await flip(k); assert.equal(await on(k), !was, k); await flip(k); assert.equal(await on(k), was, k);
+      }
+      await box.locator('[data-scene="talk"] > summary').evaluate(el => el.click());
+      await flip('annotations'); assert.equal((await scenes())[2], '会改成开 6 / 7');
+      await page.evaluate(() => { window.saveFails = 1; }); await press('确认');
+      await page.waitForFunction(() => window.l4.plugin.settings.mcpFeatures.annotations === true);
+      await state('一起看');   // 没存上：还是原来的权限
+      await press('确认'); await state('自己调的');
+      assert.equal((await flags()).annotations, false); assert.equal((await scenes())[2], '开着 6 / 7');
+      await shot2('MCP-mode-fine.png');
+      await page.setViewportSize({ width: 620, height: 1000 }); await shot2('MCP-mode-narrow.png');
+      assert.ok(await box.evaluate(el => el.scrollWidth <= el.clientWidth + 1), '窄窗不横向溢出'); await page.setViewportSize({ width: 1300, height: 1400 });
+      console.log('AI modes: preview until confirm, both presets, six scenes, 29 rows, rollback on failed save');
+
       for (const n of ['你的网址', '连接地址', '口令']) assert.ok(await page.locator('[data-section="remote"] .setting-item-name', { hasText: n }).count(), '网页端：' + n);
       assert.ok(!/OAuth/.test(await page.evaluate(() => document.querySelector('[data-section="remote"]').innerText)), '界面上没有 OAuth');
       await page.locator('[data-section="remote"]').screenshot({ path: path.join(shell.QA_DIR, 'S1027-web-card.png') });

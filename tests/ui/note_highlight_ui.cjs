@@ -11,7 +11,7 @@ function noteHtml() {
   let html = fs.readFileSync(path.join(shell.ROOT, 'tests', 'fixtures', 'note-page', 'image-3x4.html'), 'utf8');
   html = html.replace(/<img src="\.\.\/\.\.\/[^"]+"/g, '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="');
   // 正文里放两处已划的（黄、绿）+ 视频文字稿两个折叠块
-  html = html.replace(/<div class="lb-body">/, '<div class="lb-body"><p>先看<mark>这一句重点</mark>，再看<mark class="lb-hl-green">绿色那句</mark>和普通的一句话。</p>'
+  html = html.replace(/<div class="lb-body">/, '<div class="lb-body"><p>先看<mark>这一句重点</mark>，再看<mark class="lb-hl-green">绿色那句</mark>和普通的一句话。普通的一句话。</p>'
     + '<details class="lb-transcript"><summary>视频文字稿</summary><p>转写</p></details><details class="lb-transcript"><summary>视频画面文字</summary><p>画面</p></details>');
   return html;
 }
@@ -59,7 +59,7 @@ function noteHtml() {
       // 选中普通字 → 右键菜单：划重点 + 划重点（选颜色）▸
       await page.evaluate(() => {
         const p = document.querySelector('.lb-body p'); const t = [...p.childNodes].at(-1);
-        const r = document.createRange(); const i = t.data.indexOf('普通的一句话'); r.setStart(t, i); r.setEnd(t, i + 6);
+        const r = document.createRange(); const i = t.data.lastIndexOf('普通的一句话'); r.setStart(t, i); r.setEnd(t, i + 6);
         const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
         p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
       });
@@ -69,7 +69,7 @@ function noteHtml() {
       await page.evaluate(() => window.__lastItems[1].children[3].onClick());   // 粉
       await S.settle(60);
       let py = await page.evaluate(() => window.__py.at(-1));
-      assert.deepEqual(py, ['highlight', 'xhs-synth0001', '普通的一句话', '--color', 'pink', '--json'], `${theme}：选颜色划 ${py}`);
+      assert.deepEqual(py, ['highlight', 'xhs-synth0001', '普通的一句话', '--occurrences', '1', '--color', 'pink', '--json'], `${theme}：选颜色划 ${py}`);
       // 点一下已划的黄 → 小条
       await page.locator('.lb-body mark:not([class])').first().click(); await S.settle(60);
       const pop = await page.evaluate(() => { const p = document.querySelector('.lb-hl-pop'); return p && { dots: p.querySelectorAll('.lb-hl-dot').length, on: p.querySelector('.is-on')?.className, off: p.querySelector('.lb-hl-off')?.textContent }; });
@@ -77,7 +77,7 @@ function noteHtml() {
       await S.screenshot(`note-highlight-pop-${theme}`);
       await page.locator('.lb-hl-pop .lb-hl-dot-blue').click(); await S.settle(60);
       py = await page.evaluate(() => window.__py.at(-1));
-      assert.deepEqual(py, ['highlight', 'xhs-synth0001', '这一句重点', '--color', 'blue', '--json'], `${theme}：换色 ${py}`);
+      assert.deepEqual(py, ['highlight', 'xhs-synth0001', '这一句重点', '--occurrences', '0', '--color', 'blue', '--json'], `${theme}：换色 ${py}`);
       assert.ok(await page.evaluate(() => !!document.querySelector('mark.lb-hl-blue') && !document.querySelector('.lb-hl-pop')), `${theme}：先乐观换上、小条关掉`);
       // 后台没写上 → 退回
       await page.evaluate(() => { window.__pyAnswer = { ok: false, message: '没找到这段原文', changed: [], already: [] }; });
@@ -89,7 +89,7 @@ function noteHtml() {
       await page.locator('mark.lb-hl-green').click(); await S.settle(40);
       await page.locator('.lb-hl-pop .lb-hl-off').click(); await S.settle(60);
       py = await page.evaluate(() => window.__py.at(-1));
-      assert.deepEqual(py, ['highlight', 'xhs-synth0001', '绿色那句', '--remove', '--json'], `${theme}：点取消 ${py}`);
+      assert.deepEqual(py, ['highlight', 'xhs-synth0001', '绿色那句', '--occurrences', '0', '--remove', '--json'], `${theme}：点取消 ${py}`);
       assert.ok(await page.evaluate(() => !document.querySelector('mark.lb-hl-green') && document.querySelector('.lb-body p').textContent.includes('绿色那句')), `${theme}：取消后字还在`);
       // Esc 关小条
       await page.locator('mark.lb-hl-blue').click(); await S.settle(40);

@@ -95,6 +95,8 @@ def default_steps() -> list[Step]:
         Step("attachments --all", ["attachments", "--all", "--budget-min", "30"], 35, True),
         Step(TAIL_STEP, ["attachments", "--recheck", "--logged-in-tail", "--limit", "5", "--budget-min", "20"], 25, True),
         videos, enrich,
+        # 1230：给用户留过言 / 标星的视频做共看稿（设置没开就立刻退出）；做一半的下一晚接着做
+        Step("cowatch --auto", ["cowatch", "--auto", "--limit", "3", "--budget-min", "35"], 45),
         Step("vision --upgrade", ["vision", "--upgrade", "--limit", "30"], 45),
         Step(REFINE_STEP, ["vision", "--refine", "--limit", "0"], 35),
         Step("embed", ["embed"], 25),

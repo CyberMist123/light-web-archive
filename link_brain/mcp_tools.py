@@ -15,6 +15,7 @@
 - topics    星标主题：list / get / create / update / delete。
 - selections 暗号（选集）：list / get / save。get 认「最新」、编号「2」、多个「3,4,5」/「345」、名字。
 - recent    最近新增（标题 · 概要 · 日期）+ 最近几次同步记录。
+- whats_new 用户新写的批注（这个 AI 没看过的）+ 按它留过言的题材推没看过的；阅读记录见 visits.py。
 - history   搜索历史 md 的尾部。
 - index     索引树（10-10）：无参数 = 整棵树带篇数；带节点路径 = 这个节点的笔记（id · 标题 · 日期 · 一句概要）；
             `unclassified` = 未归类。读 `_archive/index-data.json`（和 索引.md 对不上就当场重算，解析 / 归类只在 indextree）。
@@ -39,14 +40,17 @@ import re
 import subprocess
 import sys
 import threading
+import random
+import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from . import domain, layout, storage
 from .errtext import errtext
+from .mcp_modes import FEATURE_NAMES, LOOKUP, MCP_DEFAULTS
 from .remote.policy import Denied, Policy, MAX_READ_BYTES
 
 HISTORY_FILE = "search-history.md"
@@ -76,10 +80,19 @@ class Ctx:
     local: bool = True
     who: str = "本机"
     allow_model: bool = False
+    allow_edit: bool = False
+    allow_annotate: bool = False
+    actor: str = ""
+    browsed: set[str] = field(default_factory=set)
 
     @property
     def model_enabled(self):
         return self.local or self.allow_model
+
+    @property
+    def vectors_enabled(self):
+        """语义检索可能走收费的向量服务：没让用插件的问答模型，就只按关键词搜。新老工具名都看这里。"""
+        return self.model_enabled and tool_enabled("ask")
 
 
 # ---------------------------------------------------------------- 小工具
@@ -315,6 +328,16 @@ def _wiki_allowed(ctx: Ctx) -> bool:
     return tool_enabled("pwiki") and ((ctx.local and ctx.policy.xhs) or "PersonalWiki" in ctx.policy.user_folders)
 
 
+def _folder_open(rel: str) -> bool:
+    """这个开放文件夹里的路径现在让不让看：个人 Wiki 归「看个人 Wiki」管，其余归「读开放文件夹」。列、读、搜都问这一处。"""
+    return tool_enabled("pwiki" if rel.split("/")[0] == "PersonalWiki" else "files")
+
+
+def _check_folder(ctx: Ctx, rel: str) -> None:
+    if any(rel == f or rel.startswith(f + "/") for f in ctx.policy.user_folders) and not _folder_open(rel):
+        raise Denied("DISABLED", "这个文件夹现在不让 AI 看，在设置里打开才行")
+
+
 def search(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     from .remote import tools as rtools
     from .ask_intent import item_kinds, item_tag_list
@@ -326,9 +349,10 @@ def search(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     if detail not in ("hits", "brief"):
         raise Denied("INVALID_ARGUMENT", "detail 只能是 hits 或 brief")
     pol = ctx.policy
-    library = rtools._library_candidates(pol, query, filters, semantic=ctx.model_enabled) if pol.xhs else []
+    library = rtools._library_candidates(pol, query, filters, semantic=ctx.vectors_enabled) if pol.xhs else []
     # 带过滤条件时只搜收藏库（文件夹没有作者 / 收藏时间）
     folders = [] if filters or not query else rtools._search_folders(pol, query, rtools.SCAN_FILES_MAX, ("Web/Xiaohongshu",) if pol.xhs else ())
+    folders = [f for f in folders if _folder_open(f["path"])]
     if query and not filters and _wiki_allowed(ctx):
         from . import personal_wiki_search as pws
         pages = pws.search(query, pol.root, limit=None)
@@ -492,7 +516,9 @@ def _object_files(obj: Path) -> list[str]:
 def read(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     from .remote import tools as rtools
     if args.get("id") in (None, "") and isinstance(args.get("path"), str):
-        return rtools.read(ctx.policy, {**args, "path": _to_rel(ctx, args["path"])})   # 旧客户端：read(path) = 读文件
+        rel = _to_rel(ctx, args["path"])
+        _check_folder(ctx, rel)
+        return rtools.read(ctx.policy, {**args, "path": rel})   # 旧客户端：read(path) = 读文件
     ref = _str(args, "id", required=True, limit=300)
     pol = ctx.policy
     if not pol.xhs:
@@ -515,6 +541,30 @@ def read(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     if os.path.getsize(target) > MAX_READ_BYTES:
         raise Denied("TOO_LARGE", "机读版太大，不提供")
     text = target.read_bytes().decode("utf-8", errors="replace")
+    from .mcp_video import fresh_transcript
+    speech = fresh_transcript(pol, it, target)
+    if speech:
+        sections = list(_SECTION.finditer(text))
+        old = next((i for i, mark in enumerate(sections) if mark[1].strip() == "视频文字稿"), None)
+        if old is None:
+            text = text.rstrip() + "\n\n## 视频文字稿\n\n" + speech + "\n"
+        else:
+            end = sections[old + 1].start() if old + 1 < len(sections) else len(text)
+            text = text[:sections[old].start()] + "## 视频文字稿\n\n" + speech + "\n\n" + text[end:]
+    from . import cowatch, visits
+    annotations, annotations_error = [], ""
+    if tool_enabled("annotations", "list"):
+        try:
+            annotations = public_annotations(ctx, it)
+        except Denied as exc:
+            if exc.code != "CORRUPT":
+                raise
+            annotations_error = exc.message
+    script = cowatch.compose(pol, it, annotations)
+    if script:
+        first = _SECTION.search(text)
+        at = first.start() if first else len(text)
+        text = text[:at].rstrip() + "\n\n## 共看稿\n\n" + script + "\n\n" + text[at:]
     _, atts = rtools._archive_paths(it)
     for a in atts:
         if not pol.allowed_file(a):
@@ -528,6 +578,8 @@ def read(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         body = re.sub(r"^(#{1,6})(?=\s)", r"##\1", body.strip(), flags=re.M)
         text = text.rstrip("\n") + f"\n\n## 附件全文：{a.rsplit('/', 1)[-1]}\n\n" + body + "\n"
     text = text.replace("需要看原图用 read_asset", "需要看原图用 image")   # 1101：看图的工具叫 image；1218 起新渲染的机读版直接写 image，这行只给还没重渲染的旧 agent.md
+    from .agentmd import public_links
+    text = public_links(text)
     head, sections = split_sections(text)
     names = [s[0] for s in sections]
     if "评论" in names:
@@ -547,6 +599,9 @@ def read(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             if not hits:
                 raise Denied("NOT_FOUND", f"没有「{part}」这一段；有：{'、'.join(names)}")
             text = "".join(s[1] for s in hits)
+    elif script:
+        # 共看稿里已经按秒排好了画面文字，整篇读时不再重复给；要原样的用 part 取
+        text = head + "".join(s[1] for s in sections if s[0] != "视频画面文字")
     offset = _int(args.get("offset"), 0, 0, len(text))
     limit = _int(args.get("max_chars"), READ_DEFAULT, 1, READ_MAX)
     chunk = text[offset:offset + limit]
@@ -555,7 +610,7 @@ def read(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     obj = (pol.root.joinpath(*agent.split("/")[:3]) if layout.is_archive_head(agent.split("/")[0])
            else pol.root.joinpath(*pol.xhs_archive.split("/"), sid))   # 1101：B 站在 <归档根>/bilibili/
     out: dict[str, Any] = {
-        "id": sid, "title": it.get("title") or "", "date": it.get("date") or "", "source_url": it.get("url"),
+        "id": sid, "title": it.get("title") or "", "date": it.get("date") or "", "source_url": public_links(it.get("url") or "") or None,
         "agent_md": _abs(ctx, agent), "note": _abs(ctx, it.get("note") if isinstance(it.get("note"), str) else None),
         # 1218：远程只给收藏库内相对路径（本机 stdio 给本机 agent 绝对路径，是有意的）
         "raw_dir": str(obj) if ctx.local else obj.relative_to(pol.root).as_posix(),
@@ -571,6 +626,15 @@ def read(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
                      for mm in [_BV_PART.match(_short_id(x.get("id")))] if mm and mm.group(1) == m.group(1))
         if len(sib) > 1:
             out["same_video_parts"] = [i for _, i in sib]
+    if annotations:
+        out["annotations"] = annotations
+    if annotations_error:
+        out["annotations_error"] = annotations_error
+    if tool_enabled("whats_new"):
+        before = visits.of(ctx.actor).get(it["id"])
+        if before:
+            out["last_read"] = before["at"]
+        visits.mark(ctx.actor, it["id"], annotations)
     return out
 
 
@@ -587,6 +651,7 @@ def files(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     raw = args.get("path")
     path = _to_rel(ctx, raw.strip() if isinstance(raw, str) else "")
     pol = ctx.policy
+    _check_folder(ctx, path)
     is_file = False
     if path:
         try:
@@ -599,6 +664,9 @@ def files(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     else:
         out = rtools.list_dir(pol, {"path": path, "offset": args.get("offset"), "limit": args.get("limit")})
         out["kind"] = "dir"
+        if not path and not tool_enabled("pwiki"):
+            out["entries"] = [e for e in out["entries"] if e["path"].split("/")[0] != "PersonalWiki"]
+            out["total"] = len(out["entries"])
         if ctx.local:
             out["vault"] = str(pol.root)
     return out
@@ -685,7 +753,7 @@ def topics(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         t = tmod.find(tmod.load(), ref) if ref else None
         if not t:
             raise Denied("NOT_FOUND", f"没有这个主题：{ref}；有：{'、'.join(x['name'] for x in tmod.load())}")
-        pub = _topic_public(t, items, True, live=True, allow_model=ctx.model_enabled)
+        pub = _topic_public(t, items, True, live=True, allow_model=ctx.vectors_enabled)
         return {"topic": pub, "note": "命中篇目是刚刚当场算的" if pub["count_fresh"]
                 else "命中篇目按上次目录重建算（当场重算没成功）" + ("；目录正在后台重建" if _topics_stale() else "")}
     if action not in ("create", "update", "delete"):
@@ -710,7 +778,7 @@ def topics(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
                      "sources": _resolve_sources(_str_list(args.get("add_sources"), "add_sources"), items),
                      "created": datetime.now().astimezone().isoformat(timespec="seconds")}
             tmod.save(current + [topic])
-            result: dict[str, Any] = {"created": _topic_public(topic, items, False, live=True, allow_model=ctx.model_enabled), "keywords_from": kw_from}
+            result: dict[str, Any] = {"created": _topic_public(topic, items, False, live=True, allow_model=ctx.vectors_enabled), "keywords_from": kw_from}
         else:
             t = tmod.find(current, ref)
             if not t:
@@ -743,7 +811,7 @@ def topics(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
                 if new == t:
                     raise Denied("INVALID_ARGUMENT", "没有要改的：给 new_name / add_keywords / remove_keywords / add_sources / remove_sources")
                 tmod.save([new if x["id"] == t["id"] else x for x in current])
-                result = {"updated": _topic_public(new, items, False, live=True, allow_model=ctx.model_enabled)}
+                result = {"updated": _topic_public(new, items, False, live=True, allow_model=ctx.vectors_enabled)}
     result["catalog"] = rebuild_catalog_async(ctx.policy.root)
     result["note"] = ("这个主题的命中数是刚刚当场算的；目录页 / 其他主题的统计在后台重建，约一两分钟" if action != "delete"
                       else "已删除；目录在后台重建，约一两分钟")
@@ -1153,7 +1221,27 @@ def skills(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     raise Denied("INVALID_ARGUMENT", "action 只能是 list 或 get")
 
 
+SEARCH_GUIDE = ("搜我的收藏（小红书归档 + 开放的文件夹）：关键词或一句话都行，和「问收藏」同一套召回（词法 + 语义 + 扩词缓存），"
+                     "不花模型钱。每条一行：id · 标题 · 作者 · 一句话概要 · 收藏日期 · kinds（video / attachment / pdf / image）· "
+                     "hits（命中的原文段，每段标来源类型 type：body 正文 / ocr 图片文字 / comment_ocr 评论区图片 / comments 评论区（带 speaker 说话人）/ "
+                     "transcript 视频文字稿 / screen 视频画面文字 / attachments 附件 / notes 用户的批注 / ai_notes AI 的批注 / highlights 用户划的重点；"
+                     "loc = 图N / 楼号 cN，speaker 是第一个楼号的说话人；楼号可以直接当 read 的 part 取那一楼全文，"
+                     "图可以用 read 的 images 路径交给 image 看原图）· agent_md。"
+                     "每条还带 tags（标签）、albums（用户在小红书里放进的专辑，有才给）和 source_url（原帖链接）。"
+                     "**当目录翻**：不给 query、detail='brief'、limit 30–50 = 按入库时间新→旧一页页翻（不加载正文，概要 ≤120 字，"
+                     "没概要的用正文开头）；先自己扫一圈挑感兴趣的再 read(id)，别只靠检索替你筛。"
+                     "过滤：added_on（某天入库）/ added_since / added_until（入库日期段）/ tag（按标签）/ album（按用户的专辑）——这几个筛空就是空；"
+                     "author / since / until（发帖日期，一篇都没有时退回入库日期）/ kinds 筛空时那一维不算。"
+                     "默认一页 15 条；found = 一共几条，next_offset 不为 null 时带 offset 续取。"
+                     "要看全文用 read(id)（别去 files 读 Web/Xiaohongshu 下给人看的页面）。每次搜索会记进搜索历史。")
+
+
 def guide(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
+    topic = _str(args, "topic", limit=40)
+    if topic:
+        if topic != "search":
+            raise Denied("INVALID_ARGUMENT", "topic 现在只有 search")
+        return {"name": "search 怎么用", "text": SEARCH_GUIDE}
     skill = _str(args, "skill", limit=40)
     if skill:
         return skills(ctx, {"action": "get", "id": skill})
@@ -1177,19 +1265,11 @@ _ID_DESC = "文章 id（search / recent / selections 给出的；带不带 xhs- 
 
 TOOLS: list[dict[str, Any]] = [
     {"name": "search",
-     "description": ("搜我的收藏（小红书归档 + 开放的文件夹）：关键词或一句话都行，和「问收藏」同一套召回（词法 + 语义 + 扩词缓存），"
-                     "不花模型钱。每条一行：id · 标题 · 作者 · 一句话概要 · 收藏日期 · kinds（video / attachment / pdf / image）· "
-                     "hits（命中的原文段，每段标来源类型 type：body 正文 / ocr 图片文字 / comment_ocr 评论区图片 / comments 评论区（带 speaker 说话人）/ "
-                     "transcript 视频文字稿 / screen 视频画面文字 / attachments 附件 / notes 用户的批注 / highlights 用户划的重点；"
-                     "loc = 图N / 楼号 cN，speaker 是第一个楼号的说话人；楼号可以直接当 read 的 part 取那一楼全文，"
-                     "图可以用 read 的 images 路径交给 image 看原图）· agent_md。"
-                     "每条还带 tags（标签）、albums（用户在小红书里放进的专辑，有才给）和 source_url（原帖链接）。"
-                     "**当目录翻**：不给 query、detail='brief'、limit 30–50 = 按入库时间新→旧一页页翻（不加载正文，概要 ≤120 字，"
-                     "没概要的用正文开头）；先自己扫一圈挑感兴趣的再 read(id)，别只靠检索替你筛。"
-                     "过滤：added_on（某天入库）/ added_since / added_until（入库日期段）/ tag（按标签）/ album（按用户的专辑）——这几个筛空就是空；"
-                     "author / since / until（发帖日期，一篇都没有时退回入库日期）/ kinds 筛空时那一维不算。"
-                     "默认一页 15 条；found = 一共几条，next_offset 不为 null 时带 offset 续取。"
-                     "要看全文用 read(id)（别去 files 读 Web/Xiaohongshu 下给人看的页面）。每次搜索会记进搜索历史。"),
+     # 1230 试用反馈：说明书搬进 guide(topic="search")，这里只留怎么搜；全量注入工具说明的客户端每轮少背几百字
+     "description": ("搜我的收藏（小红书 / B 站归档 + 开放的文件夹）：关键词或一句话都行，不花模型钱。每条给 id、标题、概要、收藏日期和命中的原文段 hits，"
+                     "要看全文用 read(id)。不给 query、detail='brief'、limit 30–50 = 按入库时间翻目录，适合自己逛。"
+                     "next_offset 不为 null 就带 offset 续取。hits 每个字段什么意思、楼号怎么当 part 用、各个筛选的细则：guide(topic=\"search\")。"
+                     "每次搜索会记进搜索历史。"),
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
          "query": {"type": "string", "maxLength": 500, "description": "要找什么：关键词或一句话（不给 = 按入库时间新→旧翻目录）"},
          "author": {"type": "string", "description": "只要这个作者（小红书昵称，原样）"},
@@ -1225,7 +1305,7 @@ TOOLS: list[dict[str, Any]] = [
      "description": ("按 id 读一篇收藏的机读版：概要 · 重要细节 · 原文 · 图片 OCR · 视频文字稿 / 画面文字 · 评论区 · 附件全文。"
                      "头部给 raw_dir（原始包目录：本机连接是绝对路径，远程是收藏库内相对路径）和 raw_files（包里的文件清单，原图 / 附件 / 抓取原始 JSON），"
                      "要翻原件照清单去找，不用一张张读。parts 是可选的段名，part='评论' 只取那一段。"
-                     "长文分页：next_offset 不为 null 就带 offset 续读。图片文字只用来找，细节用 image 看原图。"),
+                     "长文分页：next_offset 不为 null 就带 offset 续读。有批注时返回 annotations（含作者、回复关系和弹幕秒数）。"),
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
          "id": {"type": "string", "minLength": 1, "description": _ID_DESC},
          "part": {"type": "string", "description": "只取某一段：概要 / 重要细节 / 原文 / 图片 OCR / 视频文字稿 / 评论（精选）/ 全部评论（不限条数，只去水话）/ 某一楼（楼号如 c13、c13.2，含它的全部回复，一条不略）/ 附件全文 …（包含匹配）"},
@@ -1336,8 +1416,9 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "guide",
      "description": ("取「收藏深度报告 / 节点 wiki」的方法全文：用户让你从收藏里整理一个主题（「我收藏里关于 X 有什么」"
                      "「给 X 做个汇总 / wiki」）时，先取这个照着做：广搜、通读核心帖、抽具体对象、每条写出处和借鉴、7 类左右。"
-                     "带 skill = 取某个问答技能的写法要求（同 skills get）。"),
+                     "带 skill = 取某个问答技能的写法要求（同 skills get）；topic='search' = search 的详细用法。"),
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "topic": {"type": "string", "enum": ["search"], "description": "可选：某个工具的详细用法"},
          "skill": {"type": "string", "description": "可选：技能 id（skills list 给出的），取它的写法要求"}}},
      "annotations": _ann(True)},
     {"name": "skills",
@@ -1349,58 +1430,475 @@ TOOLS: list[dict[str, Any]] = [
      "annotations": _ann(True)},
 ]
 
+def annotation_name(value: str) -> str:
+    name = str(value or "").strip()
+    return name if len(name) <= 64 and not re.search(r"[:\x00-\x1f\x7f]", name) else ""
+
+
+def local_context(*, who="本机", policy=None) -> Ctx:
+    own = annotation_name(os.environ.get("LINK_BRAIN_AI_NAME", ""))
+    return Ctx(policy=policy or local_policy(), who=own or who, actor=own or default_name())
+
+
+def default_name() -> str:
+    """连接自己没带名字时用设置里「TA 的名字」；留空就叫 AI（作者 1230）。"""
+    try:
+        raw = json.loads(_settings_text()).get("mcpName")
+    except (OSError, ValueError, AttributeError):
+        raw = ""
+    return annotation_name(raw if isinstance(raw, str) else "") or "AI"
+
+
+def remote_context(scope, policy, *, actor="", who=""):
+    grants = scope.split()
+    return Ctx(policy, local=False, who="远程·" + (who or "?"), allow_model="model" in grants,
+               allow_edit="edit" in grants, allow_annotate="annotate" in grants,
+               actor=(annotation_name(actor) or default_name()) if "annotate" in grants else "")
+
+
+def _collection_item(ctx, args):
+    _require_xhs(ctx)
+    ref = _str(args, "id", required=True, limit=300)
+    it = find_item(ref)
+    if not it:
+        raise Denied("NOT_FOUND", "收藏库里没有这篇")
+    return it
+
+
+def public_annotations(ctx, it):
+    from . import note
+    parsed = domain.parse_item_id(it.get("id"))
+    if not parsed:
+        return []
+    rel = f"{ctx.policy.archive_name}/{parsed[0]}/{parsed[1]}/notes.json"
+    try:
+        ctx.policy.resolve_file(rel)
+        data = note.load_notes(*parsed)
+    except note.NotesCorrupt:
+        raise Denied("CORRUPT", "批注文件读不了，原文件已保留") from None
+    except Denied as exc:
+        if exc.code == "NOT_FOUND":
+            return []
+        raise
+    return note.public_annotations(data)
+
+
+def _mentions_for(ctx, it, annotations):
+    from .note import ai_actor, is_ai, owns_annotation
+    by = ai_actor(ctx.actor)
+    replied = {a.get("reply_to") for a in annotations if owns_annotation(a, by)}
+    mention = re.compile(r"^@" + re.escape(ctx.actor) + r"(?![A-Za-z0-9_.-])", re.I)
+    return [a for a in annotations if not is_ai(a) and not a.get("reply_to")
+            and a["id"] not in replied and mention.match(a["text"].lstrip())]
+
+
+def _read_context(ctx, it, args):
+    if not tool_enabled("read"):
+        return {"status": "disabled", "message": "机读版功能已关闭"}
+    try:
+        data = read(ctx, {**args, "id": it["id"]})
+    except Denied as exc:
+        if exc.code != "NOT_FOUND":
+            raise
+        return {"status": "missing", "message": exc.message}
+    data.pop("annotations", None)
+    if data.get("next_offset") is not None:
+        data["continue_with"] = {"id": it["id"], "offset": data["next_offset"]}
+        if data.get("part"):
+            data["continue_with"]["part"] = data["part"]
+    return data
+
+
+def consume_hourly(name, limit):
+    with write_guard("mcp-hourly"):
+        path = storage.archive_root() / "mcp-hourly.json"
+        try:
+            rows = storage.read_json(path)
+        except FileNotFoundError:
+            rows = {}
+        now = time.time()
+        rows = {key: [x for x in values if x > now - 3600] for key, values in rows.items()}
+        times = rows.setdefault(name, [])
+        if len(times) >= limit:
+            raise Denied("RATE_LIMITED", f"每小时最多 {limit} 次，稍后再试")
+        times.append(now)
+        storage.write_json(path, {key: values for key, values in rows.items() if values})
+
+
+# 和 danmaku.js 的 AI_STYLES 同一张表（少一个 auto：不传就是跟随默认的蓝底）
+DANMAKU_STYLES = ("blue", "warm", "rainbow", "neon", "bounce")
+
+
+def annotations(ctx, args):
+    from . import note, mcp_video
+    action = _action("annotations", args)
+    if action == "pending":
+        _require_xhs(ctx)
+        rows = []
+        for it in _items():
+            try:
+                pending = _mentions_for(ctx, it, public_annotations(ctx, it))
+            except Denied as exc:
+                if exc.code != "CORRUPT":
+                    raise
+                continue
+            rows.extend({"id": it["id"], "title": it.get("title", ""), "annot_id": a["id"], **{
+                k: a[k] for k in ("text", "author", "ts", "video_t") if k in a}} for a in pending)
+        rows.sort(key=lambda a: str(a.get("ts") or ""))
+        return {"mentions": rows}
+    it = _collection_item(ctx, args)
+    base = {"id": it["id"], "title": it.get("title") or ""}
+    if action in ("list", "open"):
+        rows = public_annotations(ctx, it)
+        if action == "list":
+            return {**base, "annotations": rows}
+        aid = _str(args, "annot_id", required=True)
+        mention = next((a for a in _mentions_for(ctx, it, rows) if a["id"] == aid), None)
+        if not mention:
+            raise Denied("NOT_FOUND", "没有这条尚未回复给你的 @")
+        if not tool_enabled("annotations", "list"):
+            rows = [a for a in rows if aid in (a["id"], a.get("reply_to"))]   # 只开了 @：给它的那条和下面的回复，同篇别的批注不给
+        result = {**base, "annot_id": aid, "mention": mention, "annotations": rows,
+                  "article": _read_context(ctx, it, args)}
+        if "video_t" in mention:
+            t = mention["video_t"]
+            if tool_enabled("timeline"):
+                result["timeline"] = mcp_video.timeline(ctx.policy, it, max(0, t - 15), t + 15)
+            if tool_enabled("frame"):
+                result["frame_hint"] = {"id": it["id"], "second": t}
+        return result
+
+    parsed = domain.parse_item_id(it["id"])
+    if not parsed:
+        raise Denied("NOT_FOUND", "这篇没有归档批注")
+    rel = f"{ctx.policy.archive_name}/{parsed[0]}/{parsed[1]}"
+    ctx.policy._real_ok(rel, want_dir=True)
+    try:
+        ctx.policy.resolve_file(rel + "/notes.json")
+    except Denied as exc:
+        if exc.code != "NOT_FOUND":
+            raise
+    aid = _str(args, "annot_id", required=True) if action in ("reply", "delete") else None
+    text = args.get("text") if action != "delete" else ""
+    if action != "delete" and (not isinstance(text, str) or not text.strip() or len(text) > 10000):
+        raise Denied("INVALID_ARGUMENT", "text 要有内容，最多 10000 字")
+    seconds = None
+    style = args.get("style") if action == "danmaku" else None
+    if style is not None and style not in DANMAKU_STYLES:
+        raise Denied("INVALID_ARGUMENT", "style 只能是 " + " / ".join(DANMAKU_STYLES))
+    if action == "danmaku":
+        if parsed[0] != "bilibili" or "video" not in (it.get("kinds") or [it.get("kind")]):
+            raise Denied("INVALID_ARGUMENT", "只有 B 站视频可以发弹幕")
+        if len(text.strip()) > 200:
+            raise Denied("INVALID_ARGUMENT", "弹幕最多 200 字，这段可以改成评论")
+        seconds = mcp_video.seconds(args.get("second"))
+        mcp_video.check_duration(seconds, mcp_video.duration(ctx.policy, it))
+    try:
+        result = note.write_ai_annotation(
+            dict(zip(("source", "source_id"), parsed), item_id=it["id"], title=base["title"]),
+            text, by=note.ai_actor(ctx.actor), author=ctx.actor, video_t=seconds, dm_style=style,
+            reply_to=aid if action == "reply" else None, delete_id=aid if action == "delete" else None,
+            limit=lambda: consume_hourly("annotation:" + note.ai_actor(ctx.actor), 30))
+    except note.NotesCorrupt:
+        raise Denied("CORRUPT", "批注读写校验失败，未用空文件覆盖") from None
+    except storage.LockBusy:
+        raise Denied("BUSY", "这篇批注正在保存，稍后再试") from None
+    if result["status"] == "not_owner":
+        raise Denied("FORBIDDEN", "只能删除你自己写的批注")
+    if result["status"] == "no_such_annotation":
+        raise Denied("NOT_FOUND", "没有这条批注")
+    if result["status"] == "duplicate_text":
+        raise Denied("DUPLICATE", "你已在这篇收藏写过同样的话")
+    if "video_t" in result["annotation"]:
+        result["second"] = result["annotation"]["video_t"]
+    return result
+
+
+def browse(ctx, args):
+    from . import visits
+    from .note import ai_actor, is_ai, owns_annotation
+    _require_xhs(ctx)
+    visited = visits.of(ctx.actor) if tool_enabled("whats_new") else {}
+    excluded = set(_str_list(args.get("seen"), "seen")) | ctx.browsed
+    candidates = []
+    show_notes = tool_enabled("annotations", "list")
+    for it in _items():
+        if it["id"] in excluded:
+            continue
+        try:
+            rows = public_annotations(ctx, it) if show_notes else []
+        except Denied as exc:
+            if exc.code != "CORRUPT":
+                raise
+            rows = []
+        owned = bool(ctx.actor and any(owns_annotation(a, ai_actor(ctx.actor)) for a in rows))
+        preferred = it.get("starred") or it.get("fav_ts") or it.get("accounts") or any(not is_ai(a) for a in rows)
+        candidates.append(((owned, it["id"] in visited, not preferred), it, rows))
+    if not candidates:
+        return {"status": "end", "message": "这轮已翻完"}
+    tier = min(priority for priority, _, _ in candidates)
+    it, rows = random.choice([(item, rows) for priority, item, rows in candidates if priority == tier])
+    ctx.browsed.add(it["id"])
+    return {"id": it["id"], "title": it.get("title", ""), "article": _read_context(ctx, it, args),
+            **({"annotations": rows} if rows else {})}
+
+
+def whats_new(ctx, args):
+    from . import visits
+    return visits.whats_new(ctx, args)
+
+
+def timeline(ctx, args):
+    from . import mcp_video
+    return mcp_video.timeline(ctx.policy, _collection_item(ctx, args), args.get("start"), args.get("end"))
+
+
+def frame(ctx, args):
+    from . import mcp_video
+    return mcp_video.frame(ctx.policy, _collection_item(ctx, args), args)
+
+
+def media_job(ctx, args):
+    from . import mcp_jobs
+    return mcp_jobs.call(ctx, args)
+
+
+def _new_tool(name, description, properties, *, required=(), readonly=True):
+    return {"name": name, "description": description,
+            "inputSchema": {"type": "object", "additionalProperties": False, "properties": properties,
+                            **({"required": list(required)} if required else {})},
+            "annotations": _ann(readonly)}
+
+
+_ID = {"type": "string", "description": _ID_DESC}
+_WINDOW = {"start": {"type": "number", "minimum": 0}, "end": {"type": "number", "minimum": 0}}
+_PAGING = {"offset": {"type": "integer", "minimum": 0}, "max_chars": {"type": "integer", "minimum": 1}}
+TOOLS.extend([
+    _new_tool("annotations", "收藏批注：list 列一篇；pending 找还没回的 @；open 连原文打开；comment 评论；danmaku B 站弹幕；reply 回复；delete 删除自己写的。",
+              {"action": {"type": "string", "enum": ["list", "pending", "open", "comment", "danmaku", "reply", "delete"], "default": "list"},
+               "id": _ID, "annot_id": {"type": "string"}, "text": {"type": "string"},
+               "second": {"type": "number", "minimum": 0},
+               "style": {"type": "string", "enum": list(DANMAKU_STYLES),
+                         "description": "弹幕样式，可不填：blue 蓝底 / warm 暖色底 / rainbow 彩虹字 / neon 霓虹 / bounce 跳动。用户可在播放器里统一改掉"},
+               **_PAGING}, readonly=False),
+    _new_tool("browse", "随便翻一篇收藏，优先翻用户说过话或收藏过、你还没写过的篇目。可传 seen 排除已读 id。",
+              {"seen": {"type": "array", "items": {"type": "string"}}, **_PAGING}),
+    _new_tool("whats_new", "看看有什么新的：用户新写的评论和弹幕（你没看过的），带标题、题材、概要和日期；再按你留过言的题材推几篇没看过的。"
+              "topic 只看某个题材或关键词。读过一篇就不再算新的。",
+              {"topic": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 30}}),
+    _new_tool("timeline", "读视频时间轴，可给起止秒数。按字幕、画面文字、公开弹幕、对齐语音的顺序返回可用来源。太长会分段：有 next_start 就把它当 start 续读。",
+              {"id": _ID, **_WINDOW}, required=("id",)),
+    _new_tool("frame", "看本地视频画面。second 取单帧；start 和 end 取最多九格的拼图。截帧免费；describe 使用已配置的识图模型，可能收费。",
+              {"id": _ID, "second": {"type": "number", "minimum": 0}, **_WINDOW,
+               "count": {"type": "integer", "minimum": 2, "maximum": 9}, "describe": {"type": "boolean"}}, required=("id",)),
+    _new_tool("media_job", "本机后台任务。transcribe 按 id 转写，cowatch 按 id 做共看稿（把画面和声音从头到尾写成稿子，几分钟到二十几分钟），"
+              "catch 按 url 收一条链接，status 按 job_id 查进度。",
+              {"action": {"type": "string", "enum": ["transcribe", "cowatch", "catch", "status"], "default": "status"},
+               "id": _ID, "url": {"type": "string"}, "job_id": {"type": "string"}}, readonly=False),
+])
+
+
 HANDLERS: dict[str, Callable[[Ctx, dict[str, Any]], dict[str, Any]]] = {
     "search": search, "ask": ask, "read": read, "image": image, "files": files, "topics": topics,
     "selections": selections, "recent": recent, "history": history,
     "index": index, "wiki": wiki, "pwiki": pwiki, "guide": guide, "skills": skills,
+    "annotations": annotations, "browse": browse, "whats_new": whats_new,
+    "timeline": timeline, "frame": frame, "media_job": media_job,
 }
 NAMES = [t["name"] for t in TOOLS]
 
-# 1218：作者私人 / 不成熟的功能，开关关着时不进工具表（本机 stdio 和远程同一规则，开关见 ai_config.features）
-FEATURE_TOOLS = {"wiki": "categoryWiki", "pwiki": "personalWiki"}
+# 开关按动作分，三个入口与旧别名都从这张表过。
+FEATURE_TOOLS = {"pwiki": "personalWiki"}
+ACTION_FEATURES = {
+    "annotations": {"list": "annotations", "pending": "mention", "open": "mention", "reply": "mention",
+                    "comment": "comment", "danmaku": "danmaku", "delete": "delete_annotation"},
+    "topics": {"list": "topics_read", "get": "topics_read", "create": "topics_edit",
+               "update": "topics_edit", "delete": "topics_edit"},
+    "selections": {"list": "selections_read", "get": "selections_read", "save": "selections_edit"},
+    "media_job": {"transcribe": "transcribe", "cowatch": "cowatch", "catch": "catch", "status": None},
+    "frame": {"frame": "frame", "describe": "frame_describe"},
+}
+ALIASES = {
+    "lb_search": ("search", None), "lb_retrieve": ("search", None), "lb_ask": ("ask", None),
+    "lb_selections": ("selections", "list"), "lb_selection": ("selections", "get"),
+    "read_selection": ("selections", "get"), "read_asset": ("image", None), "list": ("files", None),
+}
+_ACTOR_ACTIONS = {"pending", "open", "reply", "comment", "danmaku", "delete"}
 
 
-def tool_enabled(name: str) -> bool:
-    key = FEATURE_TOOLS.get(name)
-    if not key:
-        return True
+def _settings_text() -> str:
     from . import ai_config
-    return ai_config.feature(key)
+    return ai_config.data_json_path().read_text(encoding="utf-8-sig")
 
 
-def listed_tools() -> list[dict[str, Any]]:
-    """tools/list 给出的工具：TOOLS 里去掉开关关着的。每次现算（设置页改了开关不用重启服务）。"""
-    return [t for t in TOOLS if tool_enabled(t["name"])]
+PERMISSIONS_FILE = "ai-permissions.json"
+_COPY: dict[str, tuple[Any, dict[str, bool]]] = {}      # 副本的内容，按文件时间认：别的连接改过就重读
+_UNSAVED: dict[str, dict[str, bool]] = {}               # 副本写不进去时，这个进程自己记着的
 
 
-# 旧名字（不在 tools/list 里，老客户端 / 老配置照样能调）
-def remote_tools(scope: str, policy=None):
-    """每个连接单独裁剪工具说明，保留本机定义。实际操作另由服务端逐次授权。"""
-    grants = scope.split()
-    for tool in listed_tools():
-        name = tool["name"]
-        if name == "pwiki" and (not policy or "PersonalWiki" not in policy.user_folders):
+def _last_features() -> dict[str, bool] | None:
+    """上一次有效的权限：以归档里那份副本为准——好几个 AI 同时连着时，谁都不能拿自己记得的旧权限说事。"""
+    path = storage.archive_root() / PERMISSIONS_FILE
+    key, own = str(path), _UNSAVED.get(str(path))
+    try:
+        info = path.stat()
+        stamp = (info.st_mtime_ns, info.st_size, info.st_ino)
+        if _COPY.get(key, (None,))[0] != stamp:
+            saved = storage.read_json(path)
+            _COPY[key] = (stamp, {k: isinstance(saved, dict) and saved.get(k) is True for k in MCP_DEFAULTS})
+        saved = _COPY[key][1]
+    except FileNotFoundError:
+        return own
+    except (OSError, ValueError):
+        saved = dict.fromkeys(MCP_DEFAULTS, False)      # 副本也坏了：什么都不给，设置恢复就好
+    return {k: v and own[k] for k, v in saved.items()} if own else saved
+
+
+def _remember_features(found: dict[str, bool]) -> None:
+    path = storage.archive_root() / PERMISSIONS_FILE
+    if str(path) not in _UNSAVED and _last_features() == found:   # 上次没写进去的，这次一定补写
+        return
+    try:
+        storage.write_json(path, found)
+        _UNSAVED.pop(str(path), None)
+    except OSError:
+        _UNSAVED[str(path)] = dict(found)
+
+
+def _mcp_features():
+    """现在的权限。用户选过的照他选的；老用户从没选过 = 老功能照旧。
+    设置读不出来、文件不见了、权限字段被写坏：沿用上一次有效的，绝不因此变宽；从没有过记录的，坏了只给「查资料」。"""
+    raw, missing = None, False
+    try:
+        raw = json.loads(_settings_text())
+    except FileNotFoundError:
+        from . import ai_config
+        missing = not ai_config.plugin_installed()   # 插件的文件夹在、设置没了 = 丢了，不是从没用过插件
+    except (OSError, ValueError):
+        pass
+    if isinstance(raw, dict):
+        if "mcpFeatures" not in raw:
+            return MCP_DEFAULTS.copy()
+        chosen = raw["mcpFeatures"]
+        if isinstance(chosen, dict):
+            found = {k: chosen[k] is True if k in chosen else v for k, v in MCP_DEFAULTS.items()}
+            _remember_features(found)
+            return found
+    last = _last_features()
+    if last is not None:
+        if str(storage.archive_root() / PERMISSIONS_FILE) in _UNSAVED:
+            _remember_features(last)                 # 设置丢了也要补写，不然新连接只看得到旧副本
+        return dict(last)
+    return MCP_DEFAULTS.copy() if missing else {k: k in LOOKUP for k in MCP_DEFAULTS}
+
+
+def _action(name, args):
+    if name == "frame":
+        return "describe" if args.get("describe") is True else "frame"
+    default = "status" if name == "media_job" else "list"
+    return _str(args, "action") or default
+
+
+def tool_enabled(name: str, action=None, features=None) -> bool:
+    features = _mcp_features() if features is None else features
+    if name in FEATURE_TOOLS:
+        from . import ai_config
+        return features[name] and ai_config.feature(FEATURE_TOOLS[name])
+    if action is not None and name in ACTION_FEATURES:
+        return features.get(ACTION_FEATURES[name].get(action), True)
+    return features.get(name, True)
+
+
+def _access(ctx, name, action, features):
+    if name == "media_job":
+        if not ctx.local:
+            raise Denied("INSUFFICIENT_SCOPE", "后台任务只开放给本机连接")
+        if action != "status" and not ctx.actor:
+            raise Denied("INSUFFICIENT_SCOPE", "需要配置本机 AI 名字才能提交后台任务")
+        if action == "status" and not (features["catch"] or features["transcribe"] or features["cowatch"]):
+            raise Denied("DISABLED", "后台任务已在设置里关闭")
+    if name == "whats_new" and not ctx.actor:
+        raise Denied("INSUFFICIENT_SCOPE", "请先给这个连接配置 AI 名字")
+    if name == "annotations" and action in _ACTOR_ACTIONS:
+        if not ctx.local and not ctx.allow_annotate:
+            raise Denied("INSUFFICIENT_SCOPE", "当前远程连接没有批注写入授权")
+        if not ctx.actor:
+            raise Denied("INSUFFICIENT_SCOPE", "请配置 AI 名字或重新授权")
+    if name in ("topics", "selections") and action not in ("list", "get") and not (ctx.local or ctx.allow_edit):
+        raise Denied("INSUFFICIENT_SCOPE", "当前连接未获准编辑主题和选集，请重新授权")
+    if (name == "ask" or name == "frame" and action == "describe") and not ctx.model_enabled:
+        raise Denied("INSUFFICIENT_SCOPE", "当前连接未获准调用模型，请重新授权")
+    if not tool_enabled(name, action, features):
+        raise Denied("DISABLED", "这项 MCP 功能已在设置里关闭")
+    if name in ("annotations", "browse", "whats_new", "timeline", "frame", "media_job"):
+        _require_xhs(ctx)
+
+
+def listed_tools(ctx=None) -> list[dict[str, Any]]:
+    ctx = ctx or local_context()
+    features = _mcp_features()
+    shown = []
+    for schema in TOOLS:
+        name = schema["name"]
+        if name == "pwiki" and not ctx.local and "PersonalWiki" not in ctx.policy.user_folders:
             continue
-        if name == "ask" and "model" not in grants:
+        possible = ACTION_FEATURES.get(name, {None: None})
+        allowed = []
+        for action in possible:
+            try:
+                _access(ctx, name, action, features)
+            except Denied:
+                continue
+            allowed.append(action)
+        if not allowed:
             continue
-        if name in ("topics", "selections") and "edit" not in grants:
-            schema = tool["inputSchema"]
-            props = {"action": {"type": "string", "enum": ["list", "get"], "default": "list"}}
-            if name == "topics":
-                props["topic"] = {"type": "string", "description": "主题 id 或名字"}
-                desc = "只读星标主题。list 列出主题，get 按 topic 查看。"
+        tool = schema
+        if name in ACTION_FEATURES and len(allowed) != len(possible):
+            props = dict(schema["inputSchema"]["properties"])
+            if name == "frame":
+                if "describe" not in allowed:
+                    props.pop("describe")
+                elif "frame" not in allowed:
+                    props["describe"] = {"type": "boolean", "const": True}
             else:
-                props.update({k: schema["properties"][k] for k in ("ref", "limit")})
-                desc = "只读选集。list 列出选集，get 按 ref 查看。"
-            tool = {**tool, "description": desc, "inputSchema": {**schema, "properties": props},
-                    "annotations": _ann(True)}
-        elif name == "topics" and "model" not in grants:
-            schema = tool["inputSchema"]
-            props = dict(schema["properties"])
-            props["keywords"] = {**props["keywords"], "description": "不填时仅使用主题名"}
-            tool = {**tool, "inputSchema": {**schema, "properties": props},
-                    "description": "列出、查看、新建、修改或删除星标主题。不自动扩词。"}
-        yield tool
+                default = props["action"].get("default")
+                props["action"] = {"type": "string", "enum": allowed}
+                if default in allowed:
+                    props["action"]["default"] = default
+                fields = {
+                    "annotations": {"text": {"reply", "comment", "danmaku"}, "second": {"danmaku"}, "style": {"danmaku"},
+                                    "annot_id": {"open", "reply", "delete"}, "offset": {"open"}, "max_chars": {"open"}},
+                    "topics": {k: {"create", "update", "delete"} for k in props if k not in ("topic", "action")},
+                    "selections": {k: {"save"} for k in ("ids", "name", "overwrite")},
+                    "media_job": {"id": {"transcribe", "cowatch"}, "url": {"catch"}, "job_id": {"status"}},
+                }[name]
+                for key, actions in fields.items():
+                    if not actions.intersection(allowed):
+                        props.pop(key, None)
+            description = {
+                "annotations": "本机收藏的批注操作。当前可用动作：" + " / ".join(allowed),
+                "topics": "星标主题。当前可用动作：" + " / ".join(allowed),
+                "selections": "收藏选集。当前可用动作：" + " / ".join(allowed),
+                "media_job": "本机后台任务。当前可用动作：" + " / ".join(allowed),
+                "frame": ("看本地视频画面。second 取单帧；start 和 end 取拼图。截帧免费。"
+                          if "frame" in allowed else "调用已配置的识图模型描述视频画面，可能收费。必须给 describe=true。"),
+            }[name]
+            modified = {**schema["inputSchema"], "properties": props}
+            if name == "frame" and "frame" not in allowed:
+                modified["required"] = [*modified.get("required", []), "describe"]
+            elif name != "frame" and "default" not in props["action"]:
+                modified["required"] = ["action"]
+            tool = {**schema, "description": description, "inputSchema": modified}
+            if set(allowed) <= {"list", "get", "pending", "open", "status", "frame"}:
+                tool["annotations"] = _ann(True)
+        if (name == "frame" and "describe" in allowed) or (name == "media_job" and "catch" in allowed):
+            tool = {**tool, "annotations": _ann(name == "frame", open_world=True)}
+        shown.append(tool)
+    return shown
+
+
+def remote_tools(scope: str, policy=None, *, actor=""):
+    return iter(listed_tools(remote_context(scope, policy or local_policy(), actor=actor)))
 
 
 def _remote_rel(ctx: Ctx, value: Any) -> Any:
@@ -1436,7 +1934,7 @@ def _legacy_lb_retrieve(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     from . import retrieval
     _require_xhs(ctx)
     q = _str(args, "question", required=True, limit=2000)
-    return retrieval.retrieve_payload(q, _int(args.get("top_k"), 8, 1, 20), _int(args.get("offset"), 0, 0, 10 ** 6), semantic=ctx.model_enabled)
+    return retrieval.retrieve_payload(q, _int(args.get("top_k"), 8, 1, 20), _int(args.get("offset"), 0, 0, 10 ** 6), semantic=ctx.vectors_enabled)
 
 
 def _legacy_read_selection(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -1469,14 +1967,34 @@ LEGACY: dict[str, Callable[[Ctx, dict[str, Any]], dict[str, Any]]] = {
 }
 
 
-def call(ctx: Ctx, name: str, args: dict[str, Any]) -> dict[str, Any]:
-    """按名字调一个工具。未知名字抛 KeyError；参数 / 路径问题抛 Denied。"""
+def call(ctx: Ctx, name: str, args: dict[str, Any], *, model_quota=None) -> dict[str, Any]:
     handler = HANDLERS.get(name) or LEGACY.get(name)
     if handler is None:
         raise KeyError(name)
-    if not isinstance(args, dict):
-        args = {}
-    return handler(ctx, args)
+    args = args if isinstance(args, dict) else {}
+    canonical, action = ALIASES.get(name, (name, None))
+    if action is None and canonical in ACTION_FEATURES:
+        action = _action(canonical, args)
+    if canonical in ACTION_FEATURES and action not in ACTION_FEATURES[canonical]:
+        raise Denied("INVALID_ARGUMENT", "这个工具不支持该 action")
+    features = _mcp_features()
+    _access(ctx, canonical, action, features)
+    path = args.get("path")
+    if canonical in ("read", "files") and isinstance(path, str) and Path(path).name.casefold() == "notes.json":
+        _access(ctx, "annotations", "list", features)
+    if model_quota and (canonical == "ask" or canonical == "frame" and action == "describe" or
+                        canonical == "topics" and action == "create" and ctx.model_enabled and
+                        not _str_list(args.get("keywords"), "keywords")):
+        model_quota()
+    from .note import HIDDEN
+    token = HIDDEN.set(not tool_enabled("annotations", "list", features))
+    try:
+        return handler(ctx, args)
+    finally:
+        HIDDEN.reset(token)
+
+
+_dispatch = call   # 下面两个命令行入口里 call 是参数名
 
 
 def run_browse(args) -> int:
@@ -1488,7 +2006,7 @@ def run_browse(args) -> int:
         if getattr(args, flag, None):
             call[key] = getattr(args, flag)
     try:
-        res = search(Ctx(policy=local_policy(), local=True, who="命令行"), call)
+        res = _dispatch(Ctx(policy=local_policy(), local=True, who="命令行"), "search", call)
     except Denied as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
         return 2
@@ -1512,12 +2030,12 @@ def run_browse(args) -> int:
 def run_item(args) -> int:
     """命令行 `item`（1019，给 TG 端 lwa --full --part / --image）：和 MCP read 同一个函数。
     --image N：只打印第 N 张图的绝对路径（一行）；否则打印一行头（标题 · 有哪些段）+ 正文，长文末行给续读 offset。"""
-    ctx = Ctx(policy=local_policy(), local=True, who="命令行")
+    ctx = local_context(who="命令行")
     call: dict[str, Any] = {"id": args.target, "offset": args.offset, "max_chars": args.max_chars}
     if args.part and not args.image:
         call["part"] = args.part
     try:
-        res = read(ctx, call)
+        res = _dispatch(ctx, "read", call)
     except Denied as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
         return 2
@@ -1559,7 +2077,7 @@ def run_tool(args) -> int:
     输出一律 JSON；image 不吐图片字节，给本机绝对路径（终端里的 AI 自己打开看）。"""
     if not args.name:
         print("用法：python -m link_brain tool <工具名> [k=v ...]    例：tool search query=火锅 limit=5 · tool read id=xhs-… · tool ask question=…")
-        for t in TOOLS:
+        for t in listed_tools():
             first = t["description"].split("。", 1)[0]
             props = ", ".join((t.get("inputSchema") or {}).get("properties") or {})
             print(f"- {t['name']}：{first}" + (f"（参数：{props}）" if props else ""))
@@ -1583,7 +2101,7 @@ def run_tool(args) -> int:
     if not isinstance(call_args, dict):
         print("BAD_ARGS: 参数要是一个 JSON 对象", file=sys.stderr)
         return 2
-    ctx = Ctx(policy=local_policy(), local=True, who="命令行")
+    ctx = local_context(who="命令行")
     try:
         res = call(ctx, args.name, call_args)
     except KeyError:
@@ -1593,7 +2111,12 @@ def run_tool(args) -> int:
         print(json.dumps({"status": "error", "error": exc.code, "message": exc.message}, ensure_ascii=False))
         return 2
     if isinstance(res, dict) and "_images" in res:
-        res = {k: v for k, v in res.items() if k != "_images"}
+        images = res.pop("_images")
+        img = images[0]
+        if args.name == "frame":
+            import base64
+            res["image_base64"] = base64.b64encode(img["data"]).decode("ascii")
+            res["mime_type"] = img["mime"]
         if res.get("path"):
             res["abs_path"] = str(ctx.policy.root.joinpath(*str(res["path"]).split("/")))
     print(json.dumps(res, ensure_ascii=False, indent=None if args.compact else 1))

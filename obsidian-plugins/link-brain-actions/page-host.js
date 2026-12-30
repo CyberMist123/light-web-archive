@@ -240,6 +240,8 @@ module.exports = function pageHost(obsidian, plugin) {
     const schedule = file => {
       const fp = String(file && file.path || '');
       if (!alive || !file || !/\.md$/i.test(fp)) return;
+      // 批注另有 notes.json 和星标订阅，删除别的收藏不应重跑正在读的这篇。
+      if (block.script === 'annotate-view.js' && sourcePath && fp !== sourcePath) return;
       if (/(?:^|\/)PersonalWiki\//i.test(fp) && block.script !== 'wiki-view.js') return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => { timer = null; if (alive && el.isConnected) rerun().catch(e => console.error('[lb] 页面重跑失败', e)); }, RERUN_MS);

@@ -110,7 +110,7 @@ process.env.LINK_BRAIN_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'lb-audit111
     assert.ok(catSrc.includes('_partIds: g.map(([, x]) => x.id)'), 'B 站多 P 折叠卡应记录 _partIds');
     assert.ok(/onReuse:\s*\(\)\s*=>\s*\{\s*leaving\s*=\s*false;/.test(catSrc), 'onReuse 挂回时必须重置 leaving = false');
     const wikiSrc = fs.readFileSync(path.join(ROOT, 'link_brain', 'assets', 'wiki-view.js'), 'utf8');
-    assert.ok(wikiSrc.includes('closeEditor(); undoPage(E.p); return;'), 'Wiki 未改动块编辑框按 Ctrl+Z 必须先 closeEditor() 丢弃未提交拆段尾块再 undoPage，不能 commitEditor 吞后半段');
+    assert.ok(wikiSrc.includes('closeEditor(); undoPage(E.p); }'), 'Wiki 未改动块编辑框按 Ctrl+Z 必须先 closeEditor() 丢弃未提交拆段尾块再 undoPage，不能 commitEditor 吞后半段');
 
     console.log('sandbox audit 1113 regression checks passed');
   })().catch(e => { console.error(e); process.exit(1); });

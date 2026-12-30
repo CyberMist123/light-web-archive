@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import sys
 import uuid
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -47,9 +48,15 @@ def load_notes(source: str, source_id: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise NotesCorrupt(f"批注文件不是对象，没动它：{path}")
     data.setdefault("starred", False)
-    if not isinstance(data.get("annotations"), list):
-        data["annotations"] = []
+    for key in ("annotations", "deleted"):
+        if key in data and not isinstance(data[key], list):
+            raise NotesCorrupt(f"批注文件的 {key} 不是数组，没动它")
+    data.setdefault("annotations", [])
     return data
+
+
+def annotation_key(a: dict[str, Any]) -> str:
+    return a.get("id") or f"ts:{a.get('ts') or ''}|{a.get('text') or ''}"
 
 
 def live_annotations(data: Any) -> list[dict[str, Any]]:
@@ -61,26 +68,104 @@ def live_annotations(data: Any) -> list[dict[str, Any]]:
     for a in data["annotations"]:
         if not isinstance(a, dict):
             continue
-        key = a.get("id") or f"ts:{a.get('ts') or ''}|{a.get('text') or ''}"
+        key = annotation_key(a)
         if str(a.get("text") or "").strip() and key not in tomb:
             out.append(a)
     return out
 
 
-def annotation_text(data: Any) -> str:
-    """批注全文（第 10 批进检索）：没删的、非空的，一条一行。删除墓碑和 annotate-view.js 的 akey 同一认法；草稿不算。"""
-    if not isinstance(data, dict) or not isinstance(data.get("annotations"), list):
-        return ""
-    tomb = set(data.get("deleted") or []) if isinstance(data.get("deleted"), list) else set()
-    out = []
-    for a in data["annotations"]:
-        if not isinstance(a, dict):
-            continue
-        key = a.get("id") or f"ts:{a.get('ts') or ''}|{a.get('text') or ''}"
-        text = str(a.get("text") or "").strip()
-        if text and key not in tomb:
-            out.append(text)
-    return "\n".join(out)
+# 用户没让 AI 看批注时，搜索和问收藏里也不能带出来：批注、划的重点不参与匹配、不出片段（MCP 每次调用时设，见 mcp_tools.call）
+HIDDEN: ContextVar[bool] = ContextVar("notes_hidden", default=False)
+PRIVATE_FIELDS = ("notes", "ai_notes", "highlights")
+
+
+def is_ai(entry: dict[str, Any]) -> bool:
+    by = entry.get("by")
+    return isinstance(by, str) and (by.lower() == "ai" or by.lower().startswith("ai:"))
+
+
+def annotation_author(entry: dict[str, Any]) -> str:
+    if is_ai(entry):
+        name = entry.get("author") or str(entry["by"]).split(":", 1)[-1]
+        return name if name.casefold() != "ai" else "AI"
+    return entry.get("author") or entry.get("by") or "我"
+
+
+def public_annotations(data: Any) -> list[dict[str, Any]]:
+    return [{**{k: a[k] for k in ("ts", "text", "by", "reply_to", "video_t", "dm_style") if k in a},
+             "id": annotation_key(a), "author": annotation_author(a)} for a in live_annotations(data)]
+
+
+def annotation_text(data: Any, *, ai: bool = False) -> str:
+    return "\n".join(
+        (f"{annotation_author(a)}：{a['text'].strip()}" if ai else str(a["text"]).strip())
+        for a in live_annotations(data) if is_ai(a) == ai
+    )
+
+
+def notes_lock(source: str, source_id: str):
+    path = notes_path(source, source_id).with_name(".notes-write.lock")
+    return storage.file_lock("notes-write", path=path, owner="notes", wait_s=10, poll_s=0.05)
+
+
+def ai_actor(name: str) -> str:
+    return f"ai:{name.lower()}"
+
+
+def owns_annotation(entry: dict[str, Any], by: str) -> bool:
+    stored = entry.get("by")
+    return stored == by or (is_ai(entry) and stored.lower() == by)
+
+
+def write_ai_annotation(obj, text="", *, by, author, reply_to=None, video_t=None, dm_style=None,
+                        delete_id=None, limit=None):
+    source, source_id = obj["source"], obj["source_id"]
+    base = {"item_id": obj["item_id"], "title": obj.get("title") or ""}
+    text = text.strip()
+    if delete_id is None and not text:
+        return {**base, "status": "empty"}
+    with notes_lock(source, source_id):
+        data = load_notes(source, source_id)
+        live = live_annotations(data)
+        by_id = {annotation_key(a): a for a in live}
+        parent = by_id.get(reply_to) if reply_to else None
+        if parent and "video_t" in parent:
+            base["second"] = parent["video_t"]
+        if delete_id is not None:
+            entry = by_id.get(delete_id)
+            if entry is None:
+                return {**base, "status": "no_such_annotation"}
+            if not owns_annotation(entry, by):
+                return {**base, "status": "not_owner"}
+            data.setdefault("deleted", []).append(delete_id)
+            data["annotations"] = [a for a in data["annotations"] if not isinstance(a, dict) or annotation_key(a) != delete_id]
+        else:
+            if reply_to is not None and reply_to not in by_id:
+                return {**base, "status": "no_such_annotation", "annot_id": reply_to}
+            duplicate = next((a for a in live if owns_annotation(a, by) and str(a.get("text") or "").strip() == text), None)
+            if duplicate is not None:
+                if duplicate.get("reply_to") == reply_to and duplicate.get("video_t") == video_t:
+                    return {**base, "status": "ok", "annotation": duplicate, "duplicate": True}
+                return {**base, "status": "duplicate_text"}
+            if limit is not None:
+                limit()
+            entry = {"id": "a" + uuid.uuid4().hex[:12],
+                     "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                     "text": text, "to_fable": False, "author": author, "by": by}
+            if reply_to is not None:
+                entry["reply_to"] = reply_to
+            if video_t is not None:
+                entry["video_t"] = video_t
+            if dm_style is not None:
+                entry["dm_style"] = dm_style
+            data["annotations"].append(entry)
+        save_notes(source, source_id, data)
+        check = load_notes(source, source_id)
+        written = (delete_id in check.get("deleted", []) if delete_id is not None
+                   else entry in live_annotations(check))
+        if not written:
+            raise NotesCorrupt("批注写完回读时已发生变化，请重试")
+    return {**base, "status": "ok", "annotation": entry}
 
 
 def save_notes(source: str, source_id: str, data: dict[str, Any]) -> Path:
@@ -129,14 +214,15 @@ def set_star(target: str, on: bool, *, patch: bool = True, updates: dict[str, di
     obj = _resolve(target)
     if obj is None:
         return {"target": target, "status": "missing"}
-    data = load_notes(obj["source"], obj["source_id"])
-    data["starred"] = bool(on)
-    # ★ 是「某天引起过注意」的痕迹，不是结论：只记时刻，取消就抹掉
-    if on:
-        data["starred_at"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
-    else:
-        data.pop("starred_at", None)
-    save_notes(obj["source"], obj["source_id"], data)
+    with notes_lock(obj["source"], obj["source_id"]):
+        data = load_notes(obj["source"], obj["source_id"])
+        data["starred"] = bool(on)
+        # ★ 是「某天引起过注意」的痕迹，不是结论：只记时刻，取消就抹掉
+        if on:
+            data["starred_at"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+        else:
+            data.pop("starred_at", None)
+        save_notes(obj["source"], obj["source_id"], data)
     fields = {"starred": data["starred"], "starred_at": data.get("starred_at")}
     if not patch:
         if updates is not None:
@@ -175,9 +261,10 @@ def add_annotation(target: str, text: str) -> dict[str, Any]:
         "text": text,
         "to_fable": to_fable,
     }
-    data = load_notes(obj["source"], obj["source_id"])
-    data["annotations"].append(entry)
-    save_notes(obj["source"], obj["source_id"], data)
+    with notes_lock(obj["source"], obj["source_id"]):
+        data = load_notes(obj["source"], obj["source_id"])
+        data["annotations"].append(entry)
+        save_notes(obj["source"], obj["source_id"], data)
     return {"item_id": obj["item_id"], "status": "ok", "annotation": entry, "count": len(data["annotations"])}
 
 
@@ -253,8 +340,9 @@ def run(args) -> int:
         else:
             print("需要子命令：star / add / list", file=sys.stderr)
             return 1
-    except NotesCorrupt as exc:
+    except (NotesCorrupt, storage.LockBusy) as exc:
         print(str(exc), file=sys.stderr)
-        out = {"target": args.target, "status": "corrupt", "error": str(exc)}
+        out = {"target": args.target, "status": "corrupt" if isinstance(exc, NotesCorrupt) else "busy",
+               "error": str(exc)}
     print(json.dumps(out, ensure_ascii=False))
     return EXIT_OK if out.get("status") == "ok" else 1

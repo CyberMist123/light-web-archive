@@ -122,6 +122,7 @@ const blk = (A, text) => A.qa('.lbw-blk').find(b => b.textContent.includes(text)
 const failed = [];
 const run = async (name, fn) => { try { await fn(); console.log('  ok   ' + name); } catch (e) { failed.push(name); console.log('  FAIL ' + name + '\n       ' + String(e && e.stack || e).split('\n').slice(0, 3).join('\n       ')); } };
 
+const pick = (A, ta, a, b) => { ta.focus(); ta.setSelectionRange(a, b); ta.ownerDocument.dispatchEvent(new A.window.Event('selectionchange')); return A.q('.lbw-selbar'); };   // 选中文字 → 浮出来的工具条
 (async () => {
   await run('目录：首页全收起、打开一页只展开它所在的文件夹；没排过的页按建立先后', async () => {
     const P = fakePlugin(); const { A } = await open({ plugin: P });
@@ -205,19 +206,17 @@ const run = async (name, fn) => { try { await fn(); console.log('  ok   ' + name
     assert.equal(ta.value, '**重要**的话', '再按一次 I 只去斜体，粗体还在');
     key(A, ta, 'b', { ctrlKey: true });
     assert.equal(ta.value, '重要的话', '再按一次 B 去掉');
-    const bar = A.q('.lbw-blk.is-editing .lbw-edbar');
-    ta.setSelectionRange(2, 4); bar.querySelector('[data-fmt="hl"]').click();
+    assert.ok(!A.q('.lbw-blk.is-editing .lbw-edbar'));
+    let bar = pick(A, ta, 2, 4);
+    assert.deepEqual(bar.querySelectorAll('button').map(b => b.dataset.lv || b.dataset.fmt || (b.dataset.attach ? 'attach' : b.textContent)), ['ul', 'task', 'hl', 'b', 'i', 'u', 'clear', 'attach', 'AI 改']);
+    bar.querySelector('[data-fmt="hl"]').click();
     assert.equal(ta.value, '重要==的话==');
-    // 11-10 作者只留 列表 / 待办 | B I U 高亮 ⊘ | 附件
-    assert.deepEqual(bar.querySelectorAll('button').map(b => b.dataset.lv || b.dataset.fmt || (b.dataset.attach ? 'attach' : '?')), ['ul', 'task', 'b', 'i', 'u', 'hl', 'clear', 'attach']);
-    ta.value = '<span style="color:#e03131">**重要**</span><u>的</u>==的话=='; ta.setSelectionRange(ta.value.indexOf('重要'), ta.value.indexOf('重要') + 2);
+    ta.value = '<span style="color:#e03131">**重要**</span><u>的</u>==的话=='; bar = pick(A, ta, ta.value.indexOf('重要'), ta.value.indexOf('重要') + 2);
     bar.querySelector('[data-fmt="clear"]').click();
     assert.equal(ta.value, '重要<u>的</u>==的话==', '⊘：选中的字连同包着它的记号（粗 + 色）一起去掉');
     assert.equal(ta.value.slice(ta.selectionStart, ta.selectionEnd), '重要');
-    ta.setSelectionRange(0, 0); bar.querySelector('[data-fmt="clear"]').click();
-    assert.equal(ta.value, '重要的的话', '没选字：清这一整段');
-    ta.value = '重要==的话=='; ta.setSelectionRange(0, 0); bar.querySelector('[data-fmt="u"]').click();
-    assert.equal(ta.value, '<u></u>重要==的话==', '没选字：放一对记号'); assert.equal(ta.selectionStart, 3);
+    ta.value = '重要==的话=='; ta.setSelectionRange(0, 0); key(A, ta, 'u', { ctrlKey: true });
+    assert.equal(ta.value, '重要==的话==', '1229：没选字 = 接着打的字带上，不往正文里放空记号');
     ta.value = '~~划掉~~ <u>下划</u> <span style="color:#2f9e44">绿字</span> **粗** ==亮==';
     key(A, ta, 'Escape'); await tick(20);
     assert.ok(body(V, '住宿偏好.md').includes('~~划掉~~ <u>下划</u> <span style="color:#2f9e44">绿字</span> **粗** ==亮=='), '存的是 Obsidian 认的写法');
@@ -262,7 +261,7 @@ const run = async (name, fn) => { try { await fn(); console.log('  ok   ' + name
     assert.equal(leaf.opened[0].path, 'PersonalWiki/附件/2026-11/报告.pdf', 'PDF 在 Obsidian 里开');
     // 工具条「附件」钮：选文件
     blk(A, '结尾一段').click(); ta = A.q('.lbw-ed');
-    assert.ok(A.q('.lbw-blk.is-editing [data-attach]'), '工具条有「附件」');
+    { const t = A.q('.lbw-ed'); assert.ok(pick(A, t, 0, 1).querySelector('[data-attach]'), '选中文字的工具条有「附件」'); t.setSelectionRange(t.value.length, t.value.length); t.ownerDocument.dispatchEvent(new A.window.Event('selectionchange')); }
     // 找不到的附件：虚线「缺」
     A.q('.lbw-ed').value = '结尾一段。[旧.docx](附件/2026-01/旧.docx)'; key(A, A.q('.lbw-ed'), 'Escape'); await tick(20);
     assert.ok(A.q('.lbw-cite.is-file.is-missing'), '附件找不到了：标成缺');
@@ -339,7 +338,7 @@ const run = async (name, fn) => { try { await fn(); console.log('  ok   ' + name
     let ta = A.q('.lbw-ed');
     assert.equal(ta.value, '干净', '点一条只开这一条，「- 」不显示');
     assert.equal(ta.parentElement.tagName, 'LI', '编辑框套在 li 里（样式跟阅读时一样）');
-    assert.ok(A.q('.lbw-blk.is-editing .lbw-edbar'), '浅色小工具条');
+    assert.ok(!A.q('.lbw-edbar'), '没选中文字就没有工具条');
     ta.value = '干净整洁'; key(A, ta, 'Escape'); await tick(10);
     assert.ok(body(V, '住宿偏好.md').includes('- 安静\n- 干净整洁\n- [ ] 预算？'), '只改了那一条：' + body(V, '住宿偏好.md'));
     blk(A, '在意什么').click(); ta = A.q('.lbw-ed');

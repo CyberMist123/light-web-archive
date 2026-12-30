@@ -596,6 +596,7 @@ def _collect_one(vault: Path, source: str, obj_dir: Path, big_cats: list[tuple[s
         "attachments": "\n\n".join(p.read_text(encoding="utf-8") for p in sorted(storage.attachments_dir_of(obj_dir, fulltext=True).glob("*.md"))),
         # 第 10 批：用户自己的批注进检索（词法 + 语义）；问收藏另按 notes.json 的修改时间现读，不必等重建目录
         "notes": annotation_text(notes_doc),
+        "ai_notes": annotation_text(notes_doc, ai=True),
         # 1015 第二批 ask：用户划的重点进检索（和批注同权）
         "highlights": highlight_text(visible_text, notes_doc),
     }
@@ -968,15 +969,59 @@ def _clear_dirty(vault: Path, seen: dict[str, Any] | None) -> None:
         pass
 
 
+def _collect_restored(vault: Path, restored: set[str], removed: set[str]) -> list[dict] | None:
+    """持有目录锁。复用未变条目的全文，只从存档重读刚恢复的对象。"""
+    from . import domain, sources
+
+    try:
+        data = storage.read_json(storage.archive_root(vault) / DATA_NAME)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != CATALOG_SCHEMA or not isinstance(data.get("items"), list):
+        return None
+    replaced = restored | removed
+    items = [it for it in data["items"] if it["id"] not in replaced]
+    merge_search_index(items, vault)
+    if any("search_fields" not in it for it in items):
+        return None
+    cats = effective_big_cats()
+    albums = {}
+    events = storage.latest_deletions(vault)
+    for iid in sorted(restored):
+        pair = domain.parse_item_id(iid)
+        if not pair or events.get(pair, {}).get("op") == "delete":
+            return None
+        source, sid = pair
+        if source not in albums:
+            src = sources.get(source)
+            albums[source] = src.note_albums() if "albums" in src.capabilities else {}
+        obj = storage.archive_root(vault) / source / sid
+        item = _collect_one(vault, source, obj, cats, albums[source])
+        if not item or item["id"] != iid:
+            return None
+        items.append(item)
+    items.sort(key=lambda it: it.get("ts") or "", reverse=True)
+    return items
+
+
 @storage.locked("catalog-build", wait_s=120)  # CONVENTIONS §6.4：remove / attachments / topics / 插件都会调
-def build(vault: Path | None = None, *, source: str | None = None) -> tuple[Path, int, Path]:
+def build(vault: Path | None = None, *, source: str | None = None,
+          restored: set[str] | None = None, removed: set[str] | None = None) -> tuple[Path, int, Path]:
     vault = vault or storage.vault_root()
     storage.ensure_writable(vault)
     now = datetime.now().astimezone()
     dirty_seen = dirty_state(vault)
     # 1104：读不出的那几篇没进目录——collect 记进 LAST_SKIPPED，留给 run() 报出来（build 不写问题记录，见 CONVENTIONS §3.4）
     LAST_SKIPPED.clear()
-    items = collect(vault, source)
+    items = None
+    if restored and dirty_seen is None:
+        try:
+            items = _collect_restored(vault, restored, removed or set())
+        except (OSError, KeyError, TypeError, ValueError):
+            items = None
+    incremental = items is not None
+    if not incremental:
+        items = collect(vault, source)
     skipped = list(LAST_SKIPPED)
     if skipped:
         import sys
@@ -1120,7 +1165,8 @@ def build(vault: Path | None = None, *, source: str | None = None) -> tuple[Path
         json.dumps({"last_built": (now.isoformat() if changed else (old_payload or {}).get("built_at") or now.isoformat()),
                     "checked_at": now.isoformat()}, ensure_ascii=False, indent=1),
     )
-    _clear_dirty(vault, dirty_seen)
+    if not incremental:
+        _clear_dirty(vault, dirty_seen)
     from .remove import publish_trash
     publish_trash(vault)
     if index_info and index_info.get("migrated"):
@@ -1177,7 +1223,7 @@ def patch_items(updates: dict[str, dict[str, Any]], vault: Path | None = None, *
                         it[key] = value
                         changed += 1
             if changed:
-                storage.atomic_write_text(data_path, json.dumps(data, ensure_ascii=False, indent=1))
+                storage.atomic_write_text(data_path, json.dumps(data, ensure_ascii=False, separators=(",", ":")))
                 if report is not None:
                     report["catalog_stat"] = file_stat(data_path)
             return changed
@@ -1200,6 +1246,8 @@ def drop_items(item_ids: list[str], vault: Path | None = None, *, wait_s: float 
             if not isinstance(items, list):
                 return False
             data["items"] = [it for it in items if str(it.get("id")) not in gone]
+            if len(data["items"]) == len(items):
+                return True
             data["count"] = len(data["items"])
             data["counts"] = _counts(data["items"])
             search_path = data_path.parent / SEARCH_NAME
@@ -1211,7 +1259,7 @@ def drop_items(item_ids: list[str], vault: Path | None = None, *, wait_s: float 
                     search["items"].pop(key, None)
                 storage.atomic_write_text(search_path, json.dumps(search, ensure_ascii=False, separators=(",", ":")))
                 data.pop("search_hash", None)
-            storage.atomic_write_text(data_path, json.dumps(data, ensure_ascii=False, indent=1))
+            storage.atomic_write_text(data_path, json.dumps(data, ensure_ascii=False, separators=(",", ":")))
         return True
     except (storage.LockBusy, OSError, ValueError):
         return False

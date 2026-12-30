@@ -445,6 +445,9 @@ def query_hits(question: str, top_chunks: int = 80, chunks_per_item: int = 2, to
             return None
         sims = matrix @ qvec
         order = np.argsort(-sims)
+        from .note import HIDDEN, PRIVATE_FIELDS
+        if HIDDEN.get():
+            order = [i for i in order if rows[int(i)][1] not in PRIVATE_FIELDS]
         best: dict[str, float] = {}
         for idx in order:
             item_id = rows[int(idx)][0]

@@ -375,7 +375,7 @@ class NoteActions {
     const el = ctx.mark, old = el.className;
     el.className = color === 'yellow' ? '' : 'lb-hl-' + color;     // 先乐观换上，没写上退回
     let res = null;
-    try { res = await this.plugin.runPy(['-m', 'link_brain', 'highlight', ctx.itemId, phrase, '--color', color, '--json'], { okCodes: [0, 1], timeoutMs: 30000, label: '换颜色', fallback: '颜色没换上' }); }
+    try { res = await this.plugin.runPy(['-m', 'link_brain', 'highlight', ctx.itemId, phrase, ...occurrenceArgs(ctx.scroll, el.firstChild, 0, phrase), '--color', color, '--json'], { okCodes: [0, 1], timeoutMs: 30000, label: '换颜色', fallback: '颜色没换上' }); }
     catch (err) { res = { json: null, error: err }; }
     const json = res && res.json;
     if (!json || !(json.ok || (json.already || []).length)) { el.className = old; this.notify((json && json.message) || '颜色没换上'); }
@@ -383,11 +383,8 @@ class NoteActions {
   async highlight(ctx, color = 'yellow') {
     const D = this.doc();
     const words = ctx.phrases.map(p => p.text);
-    const all = String(ctx.scroll.textContent || '');
-    for (const w of words) {
-      const n = all.split(w).length - 1;
-      if (n > 1) { this.notify(`这句出现了 ${n} 次，只会划第一处`); break; }
-    }
+    const positions = ctx.phrases.map(p => occurrenceArgs(ctx.scroll, p.node, p.start, p.text));
+    const occurrence = positions.every(p => p.length) ? ['--occurrences', positions.map(p => p[1]).join(',')] : [];
     // §1.5 先乐观：每段包一层淡色 pending mark；没写上的退回
     const marks = [];
     for (const p of ctx.phrases.slice().reverse()) {
@@ -403,7 +400,7 @@ class NoteActions {
     try { D.getSelection && D.getSelection().removeAllRanges(); } catch {}
     let res = null;
     const colorArgs = color && color !== 'yellow' ? ['--color', color] : [];
-    try { res = await this.plugin.runPy(['-m', 'link_brain', 'highlight', ctx.itemId, ...words, ...colorArgs, '--json'], { okCodes: [0, 1], timeoutMs: 30000, label: '划重点', fallback: '划重点没写上' }); }
+    try { res = await this.plugin.runPy(['-m', 'link_brain', 'highlight', ctx.itemId, ...words, ...occurrence, ...colorArgs, '--json'], { okCodes: [0, 1], timeoutMs: 30000, label: '划重点', fallback: '划重点没写上' }); }
     catch (err) { res = { json: null, error: err }; }
     const json = res && res.json;
     const ok = new Set(json && Array.isArray(json.changed) ? json.changed : []);
@@ -417,22 +414,13 @@ class NoteActions {
   async unhighlight(ctx) {
     const phrase = String(ctx.mark && ctx.mark.textContent || '').trim();
     if (!phrase) return;
-    const el = ctx.mark, parent = el && el.parentNode, next = el && el.nextSibling;
-    unwrap(el);                                                     // 先乐观拆掉（点了就没），没写上再包回去
-    const rewrap = () => {
-      try {
-        if (!parent) return;
-        const D = this.doc(); const m = D.createElement('mark'); m.className = el.className; m.textContent = phrase;
-        const walker = D.createTreeWalker(parent, 4);
-        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-          const i = n.data.indexOf(phrase);
-          if (i >= 0) { const r = D.createRange(); r.setStart(n, i); r.setEnd(n, i + phrase.length); r.surroundContents(m); return; }
-        }
-        parent.insertBefore(m, next && next.parentNode === parent ? next : null);
-      } catch {}
-    };
+    const el = ctx.mark;
+    const occurrence = occurrenceArgs(ctx.scroll, el.firstChild, 0, phrase);
+    const plain = this.doc().createTextNode(el.textContent);
+    el.replaceWith(plain);
+    const rewrap = () => plain.replaceWith(el);
     let res = null;
-    try { res = await this.plugin.runPy(['-m', 'link_brain', 'highlight', ctx.itemId, phrase, '--remove', '--json'], { okCodes: [0, 1], timeoutMs: 30000, label: '取消重点', fallback: '取消重点没写上' }); }
+    try { res = await this.plugin.runPy(['-m', 'link_brain', 'highlight', ctx.itemId, phrase, ...occurrence, '--remove', '--json'], { okCodes: [0, 1], timeoutMs: 30000, label: '取消重点', fallback: '取消重点没写上' }); }
     catch (err) { rewrap(); this.notify('没取消上：' + ((err && err.message) || err)); return; }
     const json = res && res.json;
     if (!json || !json.ok) { rewrap(); this.notify((json && json.message) || '没取消上'); }
@@ -440,6 +428,18 @@ class NoteActions {
 }
 
 // 和选区相交、在允许范围里的文字节点，各截出选中的那段（trim 后 ≥2 个字才算一段）：自然按 <br> / span 切开
+function occurrenceArgs(scroll, node, start, phrase) {
+  if (!scroll?.ownerDocument?.createTreeWalker || !node) return [];
+  const walker = scroll.ownerDocument.createTreeWalker(scroll, 4);
+  let count = 0;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (!n.parentElement?.closest(PHRASE_SCOPE)) continue;
+    if (n === node) return ['--occurrences', String(count + n.data.slice(0, start).split(phrase).length - 1)];
+    if (!n.parentElement.closest('mark') || n.data === phrase) count += n.data.split(phrase).length - 1;
+  }
+  return [];
+}
+
 function selectionPhrases(range, scroll) {
   const D = scroll.ownerDocument || (typeof document !== 'undefined' ? document : null);
   if (!D || typeof D.createTreeWalker !== 'function') return [];

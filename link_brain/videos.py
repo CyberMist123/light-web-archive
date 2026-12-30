@@ -175,7 +175,8 @@ def _speech(audio, prev, now, cfg, *, resume=None, deadline=None, on_progress=No
         return got
     engine = got.get('engine') or cfg.get('mode') or ''
     if got.get('status') == 'ok' and (got.get('text') or '').strip():
-        return {'status': 'ok', 'text': got['text'].strip(), 'engine': engine, 'error': None}
+        return {'status': 'ok', 'text': got['text'].strip(), 'engine': engine, 'error': None,
+                **({'speech_segments': got['speech_segments']} if got.get('speech_segments') else {})}
     if got.get('status') == 'ok':
         # 纯音乐 / 没人声：识别出空文本——这是结论，画面文字照抽
         return {'status': 'no_speech', 'text': '', 'engine': engine, 'error': None,
@@ -261,14 +262,14 @@ def _duration(row, meta):
         return None
 
 
-def transcribe(row, *, rescreen=False, deadline=None):
+def transcribe(row, *, rescreen=False, deadline=None, auto_start=True):
     """deadline（time.monotonic 时刻）：过了就不再开始慢活（OCR / 抽音轨），语音识别在段与段之间停，返回 deferred。
     1209：同一条视频一次只让一个进程转（夜跑和「补转写视频」可能同时跑）；别人在转 → busy。"""
     holding = False
     try:
-        with storage.file_lock(f"transcribe-{row['item_id']}", wait_s=0, owner="videos.transcribe"):
+        with storage.file_lock("video-transcribe", wait_s=0, owner="videos.transcribe"), storage.file_lock(f"transcribe-{row['item_id']}", wait_s=0, owner="videos.transcribe"):
             holding = True
-            return _transcribe_one(row, rescreen=rescreen, deadline=deadline)
+            return _transcribe_one(row, rescreen=rescreen, deadline=deadline, auto_start=auto_start)
     except storage.ObjectGone:
         # 转写途中这篇被删了（或删除中）：结果丢弃，不计失败、不登记问题、不中止整批
         return {'item_id': row['item_id'], 'status': 'skipped', 'error': '已删除或正在删除'}
@@ -278,7 +279,7 @@ def transcribe(row, *, rescreen=False, deadline=None):
         return {'item_id': row['item_id'], 'status': 'busy'}
 
 
-def _transcribe_one(row, *, rescreen=False, deadline=None):
+def _transcribe_one(row, *, rescreen=False, deadline=None, auto_start=True):
     obj=storage.object_dir(row['source'],row['source_id'])
     output=obj/'derived/transcript.json'
     partial_path=obj/'derived/transcript-partial.json'
@@ -326,7 +327,7 @@ def _transcribe_one(row, *, rescreen=False, deadline=None):
         return {'item_id':row['item_id'],'status':'deferred'}
     from . import asr, providers
     cfg=providers.resolve('asrAI')
-    if cfg is None or not _asr_ready(cfg):
+    if cfg is None or not (_asr_ready(cfg) if auto_start else asr.available(cfg)):
         # 语音识别没开 / 没配：先不抽音轨（别白跑 ffmpeg），不写 transcript.json（开了以后自然补上）
         got=asr.not_running(cfg) if cfg else providers.skipped_for('asrAI')
         why=got['error']+(f"（当场拉起：{_ASR_START['note']}）" if cfg and _ASR_START['note'] else '')
@@ -517,7 +518,9 @@ def _run_transcribe(args, rows, started=None):
         cutoff = started + limit - min(MIN_START_S, limit / 4)
         deadline = min(deadline, cutoff) if deadline is not None else cutoff
     items=_plan(rows,named=bool(args.target),rescreen=rescreen)
-    done=enrich.run_by_priority(items,lambda row,until:transcribe(row,rescreen=rescreen,deadline=until),
+    mcp = getattr(args, "defer_catalog", False)
+    options = {"auto_start": False} if mcp else {}
+    done=enrich.run_by_priority(items,lambda row,until:transcribe(row,rescreen=rescreen,deadline=until,**options),
                                 deadline=deadline,only_new=bool(getattr(args,'only_new',False)))
     results=[]
     for t,row,result in done:
@@ -531,7 +534,8 @@ def _run_transcribe(args, rows, started=None):
         print(f"[videos] 到了时限（{budget or 0:g} 分钟），还有 {kinds['deferred']} 条留到下次接着做（新视频先做）",
               file=sys.stderr,flush=True)
     from .catalog import build
-    build()
+    if not mcp:
+        build()
     args.command_result = batch_result(results, kinds, round(time.monotonic()-started,1))
     dump_json(args.command_result)
     return 0 if all(r['status'] in QUIET_STATUSES for r in results) else 2

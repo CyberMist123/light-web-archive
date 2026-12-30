@@ -51,7 +51,8 @@ def new_thread_id() -> str:
 
 def record(turn_id: str, entry: dict[str, Any]) -> bool:
     """登记一轮；写不进去返回 False（不抛）。"""
-    row = {**entry, "ts": datetime.now().astimezone().isoformat(timespec="seconds")}
+    from .note import HIDDEN
+    row = {**entry, "notes_hidden": HIDDEN.get(), "ts": datetime.now().astimezone().isoformat(timespec="seconds")}
     try:
         with _LOCK, storage.file_lock("ask-turns", wait_s=5, owner="ask"):
             turns = _read()
@@ -64,17 +65,23 @@ def record(turn_id: str, entry: dict[str, Any]) -> bool:
         return False
 
 
+def _usable(row: Any) -> bool:
+    """现在不让 AI 看批注时，只接得上「当时也看不到批注」的那几轮：别的旧回答可能引用过批注（没记过的老记录也算可能）。"""
+    from .note import HIDDEN
+    return isinstance(row, dict) and (not HIDDEN.get() or row.get("notes_hidden") is True)
+
+
 def get(turn_id: Any) -> dict[str, Any] | None:
     if not isinstance(turn_id, str) or not turn_id:
         return None
     row = _read().get(turn_id)
-    if isinstance(row, dict):
+    if _usable(row):
         return {**row, "turn_id": turn_id}
     return None
 
 
 def _rows() -> list[dict[str, Any]]:
-    return [{**r, "turn_id": tid} for tid, r in _read().items() if isinstance(r, dict)]
+    return [{**r, "turn_id": tid} for tid, r in _read().items() if _usable(r)]
 
 
 def latest_in_thread(thread_id: Any) -> dict[str, Any] | None:

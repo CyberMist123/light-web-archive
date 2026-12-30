@@ -1422,7 +1422,7 @@ manifest 的 B 站条目（§4 字段之外）：`video` 带 `duration_sec / wid
 ### 2026-10-31 B 站弹幕：用户自己的弹幕 = 带视频时间的批注（`notes.json` 的 `video_t`）
 
 笔记页 B 站视频的弹幕层（插件 `danmaku.js`，media-nav 挂）播两样：「当前版本 manifest 里 role `danmaku` 的 XML」（原弹幕，只读），
-和这篇 `_archive/bilibili/<BV号>/notes.json` 里**带 `video_t` 的批注**（用户自己的弹幕，白色滚动、带细框）。**只存本机、绝不发到 B 站**。
+和这篇 `_archive/bilibili/<BV号>/notes.json` 里**带 `video_t` 的批注**（用户的是白色细框，AI 的默认蓝底，不带署名）。**只存本机、绝不发到 B 站**。
 1031 第二轮作者定「弹幕直接复用批注」：没有另一套存储，写弹幕 = 在批注框里写批注（B 站视频笔记的批注框下面多一个「记在当前时间」的勾，默认勾着，
 勾的状态记在本机 `localStorage['lb:annot-vt']`）。写盘就是批注原来那套（`annotate-view.js` 的 persist：先读磁盘、按条合并、删除墓碑、读坏了另存
 `.corrupt` 暂停保存）；Python 侧仍是 `note.load_notes / save_notes`。
@@ -1435,6 +1435,7 @@ manifest 的 B 站条目（§4 字段之外）：`video` 带 `duration_sec / wid
   "annotations": [
     { "id": "a…", "ts": "2026-10-31T06:35:12.000Z", "text": "批注原文（可多行）", "to_fable": false, "author": "",
       "video_t": 12.346 },                       // 可选：视频第几秒（≥0 的数，3 位小数）。有 = 这条也是用户的弹幕；没有 = 普通批注，不播
+      // AI 写的弹幕另可带 "dm_style": "blue" | "warm" | "rainbow" | "neon" | "bounce"（MCP danmaku 的 style；没有或不认识 = blue）
     { "id": "adm-m1", "ts": "…", "text": "…", "to_fable": false, "video_t": 0, "migrated_from": "danmaku-mine" }   // 迁移来的（见下）
   ],
   "deleted": ["…"],                              // 删除墓碑（按 id；老条目按 "ts:<ts>|<text>"），删掉的不播
@@ -1444,11 +1445,18 @@ manifest 的 B 站条目（§4 字段之外）：`video` 带 `duration_sec / wid
 
 - `video_t` 取「开始写这一条那一刻」的播放位置（看到一处、点进框里打字时视频还在走；落成批注时才取就晚了）。视频还没开始播（只有封面）、或勾掉了，就不带。
   改字（✎）保留原来的 `video_t`；撤销删除也保留。小红书等别的来源不出这个勾、不写这个字段。
+- AI 弹幕样式：默认按每条的 `dm_style`；播放器「弹幕设置 → AI 弹幕」（`media.danmaku.aiStyle`，默认 `auto` = 随 TA）选了别的，就把所有 AI 弹幕统一显示成那一种，不改 `notes.json`。
+- 屏幕放不下时撤原弹幕，用户和 AI 自己的（含长弹幕的每一段）一定会出来。
 - 批注列表里带 `video_t` 的前面一个时间标（`▶ 1:05`），点了跳到那一秒并播放。
-- 当弹幕画时：换行压成空格，只飘前 40 个字（多的「…」）；同一份批注不重复飘。
+- 当弹幕画时：按标点和词边界分为最多 5 段，每段最多 40 字，最后一段超长用「…」。显示段各有键，关联回同一批注；原文、编辑、删除、计数以原批注为准。
 - 批注框每次存完（新写 / 改 / 删 / 撤销，以及打开和别处改了重读）发 Obsidian 事件 `link-brain:annotations`（参数 `itemId, {annotations, deleted}`），
   弹幕层按 `id` 对一遍：新写的、时间就在眼前（±3 秒）的立刻挤上画面，删掉的撤下，其余排进时间线。插件只读 `notes.json`，不写。
-- 后端不因为 `video_t` 改行为：检索 / 打印 / 压缩包照旧按 `text` 用（`note.live_annotations` 原样带出这个字段）。
+- MCP 新写入用 `by: "ai:<名字>"`、`author`、UTC 毫秒时间，可有 `reply_to`。按 `by` 判断归属，显示名仅用于展示。桌面批注、弹幕、划重点及 Python 写入口共用每篇的短期写锁。用户改写 AI 批注后改用用户署名，原回复关系和弹幕秒数保留。删除沿用墓碑。检索拆分 `notes` 与 `ai_notes`，导出、打印标记 AI 署名。草稿和已删除条目不出现在 MCP 批注列表。
+- 共看稿 `derived/cowatch.json`：`{status:"ok", engine, made_at, duration, rows:[{t, see, hear, db}]}`，`t` 秒、`see` 画面、`hear` 声音、`db` 这一格的平均响度（LUFS）。字幕、公开弹幕和批注不存在里面，读的时候现拼。没做完的存 `derived/cowatch-partial.json`（按段，`attempts` 到 3 不再自动试）。
+- 阅读记录 `<归档根>/ai-visits.json`：`{"ai:<名字>": {"<item_id>": {at, notes:[批注 key]}}}`，只用来算「有什么新的」，删掉不影响收藏。
+- 权限副本 `<归档根>/ai-permissions.json`：上一次有效的 `mcpFeatures`（29 项 true / false）。只在插件设置读不出来时用，防止权限自己变宽；以插件设置为准，改它没用。
+- `derived/transcript.json` 可有 `speech_segments: [{t, end, text}]`，时间单位为秒。CapsWriter 切段的时间加上音轨起点，均匀推算的时间不保存。续转的 `transcript-partial.json` 可附已完成段的 `speech_segments`；`video-timing` 的独立断点是 `transcript-timing-partial.json`，只更新已有文字稿的时间字段。
+- MCP 功能开关存插件 `data.json.mcpFeatures`。后台任务及限频记录在归档根的 `mcp-jobs.json` 和 `mcp-hourly.json`。任务可跨 stdio 连接查询。截图按次返回，归档不存截图。远程 OAuth 的独立 `annotate` 范围附每次授权的 `annotation_actor`，随令牌刷新保留，后台任务只对本机开放。
 
 **以前的 `danmaku-mine.json` 去掉了**（10-31 上午那版：视频下面一条「发弹幕」输入框，存 `_archive/bilibili/<BV号>/danmaku-mine.json`，
 `{schema_version: 1, item_id, source_id, updated_at, items: [{id, time, text, mode, color, size, created_at}]}`）。插件不再读写它。

@@ -11,7 +11,7 @@ ALIASES = json.loads((Path(__file__).parent / "assets/search-aliases.json").read
 # cats 是展示分组（大类），不是内容语义：只留低权兜底，让「搜大类名」能召回
 # 无词帖（如搜"笑话"命中只分了类的帖子）。语义召回由 embedding 接住后应降到 0。
 # notes = 用户自己写的批注（notes.json，第 10 批进检索）：用户亲手写的，和标签同权
-WEIGHTS = {"title": 12, "tags": 10, "notes": 10, "highlights": 10, "cats": 3, "body": 7, "attachments": 6, "transcript": 6, "screen": 6,
+WEIGHTS = {"title": 12, "tags": 10, "notes": 10, "ai_notes": 4, "highlights": 10, "cats": 3, "body": 7, "attachments": 6, "transcript": 6, "screen": 6,
            "ocr": 5, "comments": 3, "comment_ocr": 3, "summary": 2, "author": 1}
 
 

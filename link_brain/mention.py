@@ -16,7 +16,6 @@ import json
 import os
 import subprocess
 import sys
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -74,7 +73,7 @@ def pending() -> list[dict[str, Any]]:
             data = note_mod.load_notes(source, source_id)
         except note_mod.NotesCorrupt:
             continue
-        annots = [a for a in note_mod.live_annotations(data) if a.get("to_fable") and not a.get("reply_to")]
+        annots = [a for a in note_mod.live_annotations(data) if a.get("to_fable") and not a.get("reply_to") and not note_mod.is_ai(a)]
         if not annots:
             continue
         meta = {}
@@ -142,26 +141,15 @@ def reply(target: str, annot_id: str, text: str, *, actor: str = "ai") -> dict[s
     obj = note_mod.resolve(target)
     if obj is None:
         return {"target": target, "status": "missing"}
-    text = (text or "").strip()
-    if not text:
-        return {"item_id": obj["item_id"], "status": "empty"}
-    data = note_mod.load_notes(obj["source"], obj["source_id"])
-    if not any(a.get("id") == annot_id for a in note_mod.live_annotations(data)):
-        return {"item_id": obj["item_id"], "status": "no_such_annotation", "annot_id": annot_id}
     who = actor.split(":", 1)[-1].lower()
-    entry = {
-        "id": "a" + uuid.uuid4().hex[:12],
-        # 和 annotate-view.js 的 new Date().toISOString() 同一格式（UTC、Z 结尾）：前端按字符串排时间，混格式会排乱
-        "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-        "text": text,
-        "to_fable": False,
-        "author": DISPLAY.get(who, who),
-        "by": actor if ":" in actor else "ai" if who == "ai" else f"ai:{who}",
-        "reply_to": annot_id,
-    }
-    data["annotations"].append(entry)
-    note_mod.save_notes(obj["source"], obj["source_id"], data)
-    return {"item_id": obj["item_id"], "status": "ok", "annotation": entry}
+    if actor.lower().startswith("ai:"):
+        by = note_mod.ai_actor(who)
+    elif ":" in actor:
+        by = actor
+    else:
+        by = "ai" if who == "ai" else note_mod.ai_actor(who)
+    return note_mod.write_ai_annotation(obj, text or "", by=by, author=DISPLAY.get(who, who),
+                                        reply_to=annot_id)
 
 
 def run(args) -> int:
@@ -172,8 +160,8 @@ def run(args) -> int:
             print(json.dumps(out, ensure_ascii=False))
             return 0 if out["ok"] else 1
         out = reply(args.target, args.annot_id, args.text, actor=getattr(args, "as_actor", "ai") or "ai")
-    except note_mod.NotesCorrupt as exc:
+    except (note_mod.NotesCorrupt, storage.LockBusy) as exc:
         print(str(exc), file=sys.stderr)
-        out = {"status": "corrupt", "error": str(exc)}
+        out = {"status": "corrupt" if isinstance(exc, note_mod.NotesCorrupt) else "busy", "error": str(exc)}
     print(json.dumps(out, ensure_ascii=False))
     return 0 if out.get("status") == "ok" else 1

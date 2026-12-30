@@ -1023,6 +1023,13 @@ class LinkBrainActions extends Plugin {
     const raw = await this.loadData();
     this.snapDisk(raw);
     this.settings = mergeSettings(raw);
+    if (raw == null) {
+      // 新装（磁盘上还没有设置）：接上的 AI 只能查资料；老用户升级不走这里，保持原来能用的
+      const m = require('./mcp-modes.js');
+      this.settings.mcpFeatures = m.mcpFlags(m.LOOKUP);
+      this.markSettingDirty('mcpFeatures');
+      this.saveSettings().catch(e => console.error('[lb] 首次权限没存上', e));
+    }
     await this.locateCollection();
     // 旧后端只认识旧配置。联网升级放在窗口就绪后，切换成功才开始迁移。
     const start = () => this.finishDesktopLoad(started, raw);
@@ -1717,6 +1724,11 @@ class LinkBrainActions extends Plugin {
 
   // 所有 Python 子进程都从这里起（统一 cwd / env / windowsHide）；一次性调用走下面的 spawnPy，常驻问答 worker 直接用它。
   // 第 5 批 B2：仓库模式 = python -m link_brain（cwd 仓根）；否则 = 后端命令 + 子命令；都带 LINK_BRAIN_VAULT。
+  withNotesDiskLock(file, fn) {
+    if (this.app.isMobile) return fn();
+    return LB_MODULES.danmaku().withNotesDiskLock(this.app.vault.adapter, file, fn);
+  }
+
   // 后端命令找不到：抛 ENOENT 风格的错（spawnPy 接成 code=-1，runPy 给装法）。
   currentBackend() {
     if (this.backend) return this.backend;

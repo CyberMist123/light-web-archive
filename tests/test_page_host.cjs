@@ -194,6 +194,15 @@ test('库里 .md 变了 → 2.5 秒后重跑看得见的块；json 变了、块�
     await fire();
     assert.strictEqual(globalThis.__count, 3, '卸载后不再重跑');
     assert.strictEqual((S.V.handlers.modify || []).length, 0, 'vault 监听都摘了');
+    const note = setup({ '_archive/annotate-view.js': 'globalThis.__count++;' }, { pagePath: '正文.md' });
+    await note.run('annotate-view.js');
+    note.app.vault.trigger('delete', { path: '另一篇.md' });
+    await fire();
+    assert.equal(globalThis.__count, 4, '删除其他笔记不重跑本篇批注');
+    note.V.set('正文.md', '新正文');
+    await fire();
+    assert.equal(globalThis.__count, 5, '本篇更新仍重跑');
+    note.owner.unload();
   } finally { global.setTimeout = realSet; global.clearTimeout = realClear; }
 });
 

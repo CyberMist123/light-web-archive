@@ -85,7 +85,9 @@ def test_apply_settings_patch_write_merge_and_failures(monkeypatch, tmp_path):
     path.parent.mkdir(parents=True)
 
     fresh = common.apply_settings_patch({"asrAI": {"port": "6123"}})        # 没有旧文件 → 写 patch 本身
-    assert fresh["written"] is True and json.loads(path.read_text(encoding="utf-8")) == {"asrAI": {"port": "6123"}}
+    made = json.loads(path.read_text(encoding="utf-8"))
+    assert fresh["written"] is True and made.pop("mcpFeatures")["pwiki"] is False   # 1230：新装的库，AI 只能查资料
+    assert made == {"asrAI": {"port": "6123"}}
 
     path.write_text(json.dumps({"asrAI": {"port": "1", "other": True}, "top": 5}), encoding="utf-8")
     merged = common.apply_settings_patch({"asrAI": {"port": "6123"}})       # 合并：只改给出的键

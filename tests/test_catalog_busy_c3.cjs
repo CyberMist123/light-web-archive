@@ -88,6 +88,18 @@ const { DATA, tick, item, catalogData, deferred, openCatalog, ev, asset } = requ
     assert.ok(Q.A.notices.at(-1).startsWith('已删 1 篇；1 篇没删掉：库里没有这一篇'), Q.A.notices.at(-1));
     assert.equal(Q.A.alerts.length, 0); assert.equal(Q.A.confirms.length, 0, '确认框走 LB.confirm（这里退回 window.confirm 桩，不记 confirms）');
   }
+  {
+    const Q = await openCatalog({ items, plugin });
+    const failed = deferred();
+    plugin.deleteItems = () => failed.p;
+    Q.card('a').querySelector('.lbc-check').onclick(ev());
+    Q.$('.lbc-delsel').onclick(); await tick(5);
+    Q.V.set(DATA, JSON.stringify(catalogData(items.map(x => ({ ...x, title: x.title + '更新' })))));
+    await Q.A.rerun();
+    assert.ok(Q.card('a').classList.contains('is-deleting'), '刷新不能使待删卡片提前出现');
+    failed.reject(new Error('busy')); await tick(5);
+    assert.ok(!Q.card('a').classList.contains('is-deleting'), '失败后显示新版卡片');
+  }
   // ⑤ 拖文件：dragenter（Files）→ .is-droptarget；dragleave → 摘；drop → .is-busy 直到 attachFile resolve
   {
     let att = null;

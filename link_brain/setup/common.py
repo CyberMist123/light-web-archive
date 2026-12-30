@@ -137,7 +137,11 @@ def apply_settings_patch(patch: dict[str, Any]) -> dict[str, Any]:
     if not path.parent.is_dir():
         return {"written": False, "path": str(path), "reason": "插件目录不在（没在 Obsidian 里装插件），只在结果里带补丁"}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}   # 1103：带 BOM 的也认
+        if path.exists():
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))   # 1103：带 BOM 的也认
+        else:   # 安装程序抢在插件前面建设置文件：一样是新装，接上的 AI 只能查资料
+            from ..mcp_modes import LOOKUP, MCP_DEFAULTS
+            raw = {"mcpFeatures": {k: k in LOOKUP for k in MCP_DEFAULTS}}
     except (OSError, ValueError) as exc:
         return {"written": False, "path": str(path), "reason": f"插件设置读不了，没改：{type(exc).__name__}"}
     if not isinstance(raw, dict):

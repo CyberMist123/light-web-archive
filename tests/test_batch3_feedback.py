@@ -151,7 +151,7 @@ def test_delete_one_failure_does_not_swallow_others_and_catalog_still_rebuilds(t
     remove.index_mod.connect().close()
     calls = []
 
-    def fake_delete(conn, item_id):
+    def fake_delete(conn, item_id, **kwargs):
         if item_id == "bad":
             raise PermissionError("[WinError 32] 另一个程序正在使用此文件")
         return {"item_id": item_id, "status": "deleted", "note": item_id + ".md"}

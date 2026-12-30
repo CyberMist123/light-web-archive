@@ -170,6 +170,17 @@ function emitAnnots() {
 placeUnderImages(root, box);
 function placeUnderImages(root, box) {
   if (!root || !box) return;
+  // 长页的页尾块可能在离屏时就执行。挂进阅读视图后再找同一篇的左栏。
+  if (!root.isConnected && typeof ResizeObserver === 'function') {
+    const ready = new ResizeObserver(() => {
+      if (!root.isConnected) return;
+      ready.disconnect();
+      placeUnderImages(root, box);
+    });
+    ready.observe(root.parentElement || root);
+    dv.component?.register?.(() => ready.disconnect());
+    return;
+  }
   const view = root.closest('.markdown-reading-view, .markdown-preview-view');
   if (!view) return;
   const gen = String(Date.now()) + Math.random().toString(36).slice(2, 6);
@@ -364,7 +375,7 @@ async function persist() {
   if (locked) throw new Error('批注文件读坏了，暂停保存');
   persisting++;
   try {
-    await withNotesLock(app, notePath, async () => {
+    const write = async () => {
       if (locked) throw new Error('批注文件读坏了，暂停保存');
       // B2：在发起异步读/写前拍下本轮要落盘的本地快照；若 await write 期间用户又提交了正式批注或改了草稿，绝不用旧快照覆盖新内存态
       const snapBase = new Map(base);
@@ -422,7 +433,9 @@ async function persist() {
       };
       if (JSON.stringify(data.annotations) !== before && !list.querySelector('.lba-edit-input')) renderList();
       emitAnnots();   // 1031：弹幕层跟着换（删 / 改 / 撤销 / 新写都走这里）
-    });
+    };
+    const plugin = app.plugins.plugins['link-brain-actions'];
+    await withNotesLock(app, notePath, () => plugin?.withNotesDiskLock ? plugin.withNotesDiskLock(notePath, write) : write());
   } finally {
     persisting--;
   }
@@ -491,6 +504,10 @@ function startEdit(el, textSpan, key, initial) {
       cur.id = editId;
       cur.text = t;
       cur.to_fable = isMention(t);
+      if (/^ai(?::|$)/i.test(String(cur.by || ''))) {
+        delete cur.by;
+        cur.author = cur.to_fable ? '' : nickname();
+      }
       cur.edited = true;
       try { await persist(); }
       catch (err) {
@@ -548,22 +565,23 @@ function renderUndo() {
 // 1020：AI 的回复（reply_to 指着用户那条）排在被回那条正下方；被回那条删了就按时间留在原处
 function displayOrder() {
   const all = data.annotations;
-  const ids = new Set(all.map(a => a.id).filter(Boolean));
+  const ids = new Set(all.map(akey));
   const replies = new Map();
   for (const a of all) if (a.reply_to && ids.has(a.reply_to)) { if (!replies.has(a.reply_to)) replies.set(a.reply_to, []); replies.get(a.reply_to).push(a); }
   const out = [];
   for (const a of all) {
     if (a.reply_to && ids.has(a.reply_to)) continue;
     out.push(a);
-    for (const r of replies.get(a.id) || []) out.push(r);
+    for (const r of replies.get(akey(a)) || []) out.push(r);
   }
   return out;
 }
 function renderList() {
   list.empty();
   for (const a of displayOrder()) {
-    const el = list.createEl('div', { cls: 'lba-annot-item' + (a.to_fable ? ' is-fable' : '') + (a.reply_to ? ' is-reply' : '') });
-    const who = a.author || (a.to_fable ? '' : nickname());
+    const ai = /^ai(?::|$)/i.test(String(a.by || ''));
+    const el = list.createEl('div', { cls: 'lba-annot-item' + (ai ? ' is-ai' : '') + (a.to_fable ? ' is-fable' : '') + (a.reply_to ? ' is-reply' : '') });
+    const who = ai ? a.author || String(a.by).slice(3) || 'AI' : a.author || (a.to_fable ? '' : nickname());
     const ts = el.createEl('span', { cls: 'lba-ts', text: (who ? who + ' · ' : '') + fmtTs(a.ts) });
     if (a.to_fable) ts.createEl('span', { cls: 'lba-fable-tag', text: mention() ? '给 ' + mention() : '留言' });
     if (a.edited) ts.createEl('span', { cls: 'lba-edited', text: '· 已编辑' });

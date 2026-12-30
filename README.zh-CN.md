@@ -8,9 +8,9 @@
 
 另有可选的 **B 站收藏**、**个人 Wiki** 和 **目录编排**，默认关闭，在设置「03 目录与批注 → ＋ 其他功能」里打开。归档保存在本机，不配任何 AI key 也能归档、浏览、搜索。
 
-> **Windows x64 桌面预览版 · 0.2.8**　[下载插件 ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.8/link-brain-actions-0.2.8.zip) · [版本说明和已知问题](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.8)
+> **Windows x64 桌面预览版 · 0.2.9**　[下载插件 ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.9/link-brain-actions-0.2.9.zip) · [版本说明和已知问题](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.9)
 
-已有用户直接在第三方插件中更新到 0.2.8，无需重装。插件会联网更新旧的托管后端。源码安装和自定义 Python 环境也要同步更新到 0.2.8。升级后请重连常驻 MCP 客户端。
+已有用户直接在第三方插件中更新到 0.2.9，无需重装。插件会联网更新旧的托管后端。源码安装和自定义 Python 环境也要同步更新到 0.2.9。升级后请重连常驻 MCP 客户端。
 
 ## 安装插件
 
@@ -165,13 +165,19 @@ if ($LASTEXITCODE -eq 0) { .\LinkBrain\scripts\install-windows.ps1 }
 
 ### 7. 让别的 AI 读你的收藏（LWA MCP）
 
-任何支持 MCP 的 AI 都能接（Claude Code / Claude 桌面版 / Codex / ChatGPT、claude.ai 网页版，或你自己的机器人）。B 站收藏和小红书收藏一样能搜、能读机读版。一份工具定义（`link_brain/mcp_tools.py`），两个入口共用：**本机 stdio**（不开端口、不要口令）和**远程**（自备网址 + 口令授权，默认关）。本机可编辑主题与选集，也能使用模型。远程连接默认只读，编辑主题与选集、调用模型分别授权。旧连接保持只读，增加权限需重新授权或生成新令牌。要设置的东西都在设置页「连接其他 AI」一栏。
+任何支持 MCP 的 AI 都能接（Claude Code / Claude 桌面版 / Codex / ChatGPT、claude.ai 网页版，或你自己的机器人）。B 站收藏和小红书收藏一样能搜、能读机读版。一份工具定义（`link_brain/mcp_tools.py`），两个入口共用：**本机 stdio**（不开端口、不要口令）和**远程**（自备网址 + 口令授权，默认关）。本机可编辑主题与选集，也能使用模型。远程连接默认只读。编辑主题与选集、调用模型、留评论和弹幕分别授权。要增加批注写入权限，请重新走网页授权。各功能在设置 **05 CLI 与外接 MCP → AI 能做什么** 单独控制。先选「查资料」（只搜和读收藏，看不到你的批注）或「一起看」（还能看批注、留评论和弹幕、看视频画面），预览后确认生效，想细调就点开对应的场景。个人 Wiki、其他文件夹、搜索历史和会花钱的功能两种都不含，要单独打开，客户端还显示旧工具时请重连。
 
 | 工具 | 做什么 | 花钱 / 写入 |
 |---|---|---|
 | `search` | 搜收藏 + 开放的文件夹（和问收藏同一套召回）：id · 标题 · 一句概要 · 日期 · agent.md 路径；开放收藏库时搜索会记入库内搜索历史（按日期分节） | 关键词免费，语义检索可能产生向量费用 |
 | `ask` | 问收藏：检索后调文本模型写带出处的回答（远程需授权，与自动扩词共享每小时次数上限，默认 30 次） | **花模型钱** |
-| `read` | 按 id（或原文链接）读一篇的机读版：概要 / 原文 / 图片 OCR / 视频文字稿 / 评论 / 附件全文；头部给本机 raw 包目录和文件清单；`part` 只取一段 | 不花钱 |
+| `read` / `browse` | 读收藏的机读版与本机批注，或随便翻一篇。 `read` 可用 `part` 只读一段，用 `next_offset` 续读。 | 免费 |
+| `annotations` | 按篇列批注；按 AI 名字找没回的 @，连原帖打开；留评论、发 B 站弹幕、回复、删除自己的批注。 | 本机批注，免费。写入需启用对应开关。 |
+| `timeline` | 用 `start` / `end` 读取指定秒数内已有的字幕、画面文字、原弹幕或对齐语音。 | 免费 |
+| `frame` | `second` 看单帧，`start` / `end` 看最多九格的拼图。 | 本机 ffmpeg 截帧免费。`describe: true` 调用识图模型，可能收费，远程还须有模型授权。 |
+| `media_job` | 带名字的本机连接可排队转写或收一条链接。按 `job_id` 查询状态。 | 写入归档。使用付费转写或识图配置时可能收费。 |
+| `whats_new` | 看用户新写的评论和弹幕，带题材、概要和日期，再推几篇没看过的。读过的收藏记在本机 `ai-visits.json`。 | 免费。 |
+| `media_job` 的 `cowatch` | 把 10 分钟以内的视频从头到尾写成「共看稿」，画面、声音、字幕、弹幕和批注按秒排好，`read` 就能读到。也会在夜里自动给你留过言或标星的视频做，每晚最多 3 个。 | 用本机 Antigravity 的额度，默认关。 |
 | `image` | 看一张原图（`read` 结果里的 images 路径），OCR 有错以原图为准 | 不花钱 |
 | `files` | 浏览 / 读开放的文件夹：库里的勾选，库外的本机文件夹也能开放（以 `@ext/<文件夹名>/…` 出现）；越界、隐藏目录、程序内部文件一律拒 | 只读 |
 | `topics` | 星标主题 list / get / create / update（改名、加减关键词、加减钉住的文章）/ delete；改完后台重算目录 | 写 `topics.json`；create 不给关键词时用模型扩词 |
@@ -182,7 +188,11 @@ if ($LASTEXITCODE -eq 0) { .\LinkBrain\scripts\install-windows.ps1 }
 | `pwiki` | 搜索和阅读个人 Wiki。须开启个人 Wiki，远程还需单独开放 PersonalWiki 文件夹 | 只读 |
 | `guide` | 「收藏深度报告 / 节点 wiki」的方法全文（`docs/deep-report.md`），让别的 AI 照着自己整理一个主题 | 只读 |
 
-写入一律「线程锁 + 跨进程文件锁 + 临时文件原子替换」，不会和插件、夜跑、另一个入口并发写坏。旧工具名（`lb_search` / `lb_ask` / `read_asset` / `list` / `read_selection` …）不再列出，但照样能调。
+选「一起看」后可以填「TA 的名字」，留空就署「AI」。批注开头写 `@名字`，它就能查到给自己的未回批注。同时接了几个 AI、想分开署名时，在各自连接的环境变量里填 `LINK_BRAIN_AI_NAME`，它比设置里的名字优先。AI 的评论、回复和弹幕都存在本机，绝不会发到 B 站或小红书。远程连接要写批注时，在网页授权页勾选「允许留评论和弹幕」名字可以留空。这项默认不勾，旧令牌保持原权限。在已连接列表点「断开」后立即撤权。
+
+语音时间轴需要 CapsWriter 安装 **Qwen3-ForcedAligner-0.6B** 对齐模型。已有转写可先运行 `python -m link_brain video-timing --dry-run` 查看补时间清单。
+
+旧工具名（`lb_search` / `lb_ask` / `read_asset` / `list` / `read_selection` 等）仍能调用，同样受开关和授权约束。
 
 **本机接入**：设置「连接其他 AI」勾 **Claude Code** 或 **Claude Desktop**，点「一键接上」——写进它的配置前先备份，只动 `lwa` 这一项，随时「撤销」；Claude Code 重开、Claude Desktop 完全退出再打开就能用。Codex、Cursor 等其他本机软件：勾「其他 AI 软件」→「复制设置（JSON）」，或照下面这段手写：
 

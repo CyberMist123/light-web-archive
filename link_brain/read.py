@@ -211,7 +211,9 @@ def run(args) -> int:
             if not agent_md_path.exists():
                 print(f"还没渲染过 agent.md（先跑 render {meta['item_id']}）", file=sys.stderr)
                 return EXIT_ERROR
-            text = agent_md_path.read_text(encoding="utf-8")
+            from .render import export_text
+            from .agentmd import public_links
+            text = public_links(export_text(agent_md_path))
             if as_json:
                 dump_json(
                     {

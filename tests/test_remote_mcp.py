@@ -39,6 +39,7 @@ AGENT = "_archive/xiaohongshu/abc12345/derived/agent.md"
 ATT = "_archive/xiaohongshu/abc12345/derived/attachments/7650000000000000001.md"
 NOTES = "_archive/xiaohongshu/abc12345/notes.json"
 OTHER = "其他资料/蒜香私房笔记.md"
+READS = dict.fromkeys(("annotations", "browse", "timeline", "frame"), True)   # 1230 起默认关，测功能时打开
 DATA_JSON = ".obsidian/plugins/link-brain-actions/data.json"
 
 
@@ -75,7 +76,7 @@ def write_settings(vault: Path, port: int, *, enabled=True, folders=("@xhs",), d
     p = vault / DATA_JSON
     p.parent.mkdir(parents=True, exist_ok=True)
     (p.parent / "manifest.json").write_text('{"id": "link-brain-actions"}', encoding="utf-8")   # 1218：像真装好的插件
-    data = {"textAI": {"apiKey": "sk-in-data-json-should-never-leak"},
+    data = {"mcpFeatures": READS, "textAI": {"apiKey": "sk-in-data-json-should-never-leak"},
             "remote": {"enabled": enabled, "domain": domain, "port": port, "folders": list(folders)}}
     p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     # mtime 精度：保证热重载看得到变化
@@ -178,9 +179,15 @@ def test_oauth_full_flow_with_sdk_client_then_three_tools(remote):
         async with remote_probe.oauth_session(remote.base, PASS) as s:
             names = sorted(t.name for t in (await s.list_tools()).tools)
             assert names == sorted(["search", "read", "image", "files", "topics", "selections", "recent", "history",
-                                    "index", "guide", "skills"])
+                                    "index", "guide", "skills", "annotations", "browse", "timeline", "frame"])
             ro = {t.name: t.annotations.readOnlyHint for t in (await s.list_tools()).tools}
             assert ro["read"] and ro["files"] and ro["topics"] and ro["selections"]
+            err, denied = await remote_probe.call(s, "annotations", {"action": "comment", "id": "abc12345", "text": "sample"})
+            assert err and denied["error"] == "INSUFFICIENT_SCOPE"
+            err, denied = await remote_probe.call(s, "media_job", {"action": "transcribe", "id": "abc12345"})
+            assert err and denied["error"] == "INSUFFICIENT_SCOPE"
+            err, denied = await remote_probe.call(s, "frame", {"id": "abc12345", "second": 0, "describe": True})
+            assert err and denied["error"] == "INSUFFICIENT_SCOPE"
             err, roots = await remote_probe.call(s, "files", {})
             assert not err and [e["path"] for e in roots["entries"]] == ["Web/Xiaohongshu", "_archive/xiaohongshu"]
             err, found = await remote_probe.call(s, "search", {"query": "蒜香鱼片"})
@@ -198,8 +205,16 @@ def test_oauth_full_flow_with_sdk_client_then_three_tools(remote):
             assert page["total_chars"] > 20000
             err, last = await remote_probe.call(s, "read", {"path": AGENT, "offset": page["total_chars"] - 30})
             assert not err and last["next_offset"] is None and "END-OF-AGENT" in last["text"]
-            err, notes = await remote_probe.call(s, "read", {"path": NOTES})
-            assert not err and "下次试试" in notes["text"]
+            notes_path = remote.vault / NOTES
+            doc = json.loads(notes_path.read_text(encoding="utf-8"))
+            doc["draft"] = "synthetic unsent draft"
+            doc["deleted"] = ["old"]
+            doc.setdefault("annotations", []).append({"id": "old", "text": "synthetic deleted annotation"})
+            notes_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+            for name in ("read", "files", "list"):
+                err, notes = await remote_probe.call(s, name, {"path": NOTES})
+                assert not err and "下次试试" in notes["text"]
+                assert "synthetic unsent draft" not in notes["text"] and "synthetic deleted annotation" not in notes["text"]
     remote.run(go())
     log = (remote.state / "access.log").read_text("utf-8")
     assert '"tool": "oauth.approve"' in log and '"tool": "read"' in log
@@ -409,6 +424,8 @@ def test_outside_default_unreadable_until_folder_added(remote):
     assert err                                                                    # 像密钥的文件名照样拒
     # 去掉收藏库只留别的文件夹：收藏的机读版也跟着读不到，search 也不再回收藏
     remote.set_folders(["其他资料"])
+    visible = {t["name"] for t in mcp_post(remote, t).json()["result"]["tools"]}
+    assert not visible.intersection({"annotations", "browse", "timeline", "frame"})
     err, data = tool(remote, t, "read", {"path": AGENT})
     assert err
     err, found = tool(remote, t, "search", {"query": "蒜香"})
@@ -504,3 +521,92 @@ def test_folder_only_search_never_reads_archive_suggestions_or_records_history(r
         err, result = tool(remote, token, "search", {arg:"sample","query":"sample"})
         assert not err and result["found"] == 0 and "note" not in result
     assert calls == []
+
+
+def test_remote_annotation_grant_names_the_actor_and_revokes_immediately(remote, monkeypatch):
+    import re
+    from link_brain import ai_config, mcp_tools, storage
+
+    settings = ai_config.data_json_path()
+    old_settings = storage.read_json(settings)
+    flags = {**READS, "comment": True, "danmaku": True, "mention": True, "delete_annotation": True, "transcribe": True, "catch": True}
+    storage.write_json(settings, {**old_settings, "mcpFeatures": flags})
+    cid = httpx.post(remote.base + "/oauth/register", json={"redirect_uris": [remote_probe.CALLBACK]}).json()["client_id"]
+
+    def approval(scope):
+        verifier, challenge = _pkce()
+        page = httpx.get(remote.base + "/oauth/authorize", params={"client_id": cid, "response_type": "code",
+            "redirect_uri": remote_probe.CALLBACK, "code_challenge": challenge, "code_challenge_method": "S256",
+            "scope": scope})
+        assert page.status_code == 200, page.text
+        req = re.search(r'name="request_id" value="([^"]+)"', page.text)[1]
+        return verifier, req, page.text
+
+    def approve(req, **grants):
+        return httpx.post(remote.base + "/oauth/approve", data={"request_id": req, "passphrase": PASS, **grants},
+                          follow_redirects=False)
+
+    def tokens(response, verifier):
+        assert response.status_code == 302, response.text
+        code = parse_qs(urlsplit(response.headers["location"]).query)["code"][0]
+        result = exchange(remote, cid, verifier, code)
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    def actions(token):
+        data = mcp_post(remote, token).json()["result"]["tools"]
+        schema = next(t["inputSchema"] for t in data if t["name"] == "annotations")
+        assert "media_job" not in {t["name"] for t in data}
+        return set(schema["properties"]["action"]["enum"])
+
+    verifier, req, page = approval("read annotate")
+    checkbox = re.search(r'<input type="checkbox" name="annotate"[^>]*>', page)[0]
+    assert "checked" not in checkbox and "TA 的名字" in page
+    old = tokens(approve(req), verifier)["access_token"]
+    assert actions(old) == {"list"}
+
+    verifier, req, _ = approval("read annotate")
+    unnamed = tokens(approve(req, annotate="1"), verifier)["access_token"]   # 留空也行，署名就是 AI
+    assert "comment" in actions(unnamed)
+
+    verifier, req, _ = approval("read annotate")
+    c = tokens(approve(req, annotate="1", annotation_actor="ReviewBot"), verifier)
+    token = c["access_token"]
+    assert c["scope"] == "read annotate"
+    assert actions(token) == {"list", "pending", "open", "comment", "danmaku", "reply", "delete"}
+    assert actions(old) == {"list"}
+    args = {"id": "abc12345", "action": "comment", "text": "remote annotation sample"}
+    assert tool(remote, old, "annotations", args)[1]["error"] == "INSUFFICIENT_SCOPE"
+    assert tool(remote, token, "ask", {"question": "test"})[1]["error"] == "INSUFFICIENT_SCOPE"
+    assert tool(remote, token, "topics", {"action": "create", "name": "test"})[1]["error"] == "INSUFFICIENT_SCOPE"
+    err, created = tool(remote, token, "annotations", args)
+    assert not err and created["annotation"]["author"] == "ReviewBot" and created["annotation"]["by"] == "ai:reviewbot"
+    for action in ("catch", "transcribe"):
+        assert tool(remote, token, "media_job", {"action": action})[1]["error"] == "INSUFFICIENT_SCOPE"
+    verifier, req, page = approval("read model")
+    assert 'name="annotate"' not in page
+    desc = {"id": "abc12345", "second": 0, "describe": True}
+    model = tokens(approve(req, model="1"), verifier)["access_token"]
+    monkeypatch.setitem(mcp_tools.HANDLERS, "frame", lambda *a: {"description": "offline model stand-in"})
+    storage.write_json(settings, {**old_settings, "mcpFeatures": {**flags, "frame_describe": True}})
+    assert tool(remote, token, "frame", desc)[1]["error"] == "INSUFFICIENT_SCOPE"
+    assert tool(remote, model, "frame", desc) == (False, {"description": "offline model stand-in"})
+    for action in ("catch", "transcribe"):
+        assert tool(remote, model, "media_job", {"action": action})[1]["error"] == "INSUFFICIENT_SCOPE"
+    storage.write_json(settings, {**old_settings, "mcpFeatures": {**flags, "frame_describe": False}})
+    assert tool(remote, model, "frame", desc)[1]["error"] == "DISABLED"
+    frame_tool = next(t for t in mcp_post(remote, model).json()["result"]["tools"] if t["name"] == "frame")
+    assert "describe" not in frame_tool["inputSchema"]["properties"]
+    storage.write_json(settings, {**old_settings, "mcpFeatures": {**flags, "comment": False}})
+    assert "comment" not in actions(token)
+    assert tool(remote, token, "annotations", args)[1]["error"] == "DISABLED"
+    storage.write_json(settings, {**old_settings, "mcpFeatures": flags})
+    assert "comment" in actions(token)
+    renewed = httpx.post(remote.base + "/oauth/token", data={"grant_type": "refresh_token", "client_id": cid,
+                         "refresh_token": c["refresh_token"]}).json()
+    assert renewed["scope"] == "read annotate"
+    err, deleted = tool(remote, renewed["access_token"], "annotations",
+                        {"action": "delete", "id": "abc12345", "annot_id": created["annotation"]["id"]})
+    assert not err and deleted["annotation"]["id"] == created["annotation"]["id"]
+    assert remote.app.store.revoke_client(cid)
+    assert mcp_post(remote, renewed["access_token"], "tools/call", {"name": "annotations", "arguments": args}).status_code == 401

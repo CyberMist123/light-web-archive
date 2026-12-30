@@ -156,10 +156,12 @@ class RemoteApp:
             req = mcp.request_context.request
             return (req.scope.get("lb_ident") if req is not None else None) or {}
 
-        def tool_defs():   # 1218：每次现算——开关关着的功能（个人 Wiki）不列，设置页改了不用重启服务
+        def tool_defs():   # 每次列出当前连接可用的动作，开关即时生效
+            ident = identity()
             return [types.Tool(name=t["name"], description=t["description"], inputSchema=t["inputSchema"],
                                annotations=types.ToolAnnotations(**t["annotations"]))
-                    for t in tools_mod.remote_tools(identity().get("scope", SCOPE), self.policy())]
+                    for t in tools_mod.remote_tools(ident.get("scope", SCOPE), self.policy(),
+                                                    actor=ident.get("annotation_actor", ""))]
 
         @mcp.list_tools()
         async def _list_tools():
@@ -210,36 +212,20 @@ class RemoteApp:
         if name == "read" and isinstance(args.get("id"), str):
             path = "id:" + args["id"]
         entry = {"client": who, "tool": name, "path": path[:300] if path else None}
-        handler = self.tools_mod.HANDLERS.get(name) or self.tools_mod.LEGACY.get(name)
-        grants = ident.get("scope", SCOPE).split()
-        action = str(args.get("action") or "list").strip() or "list"
-        edit = name in ("topics", "selections") and action not in ("list", "get")
-        ask = name in ("ask", "lb_ask")
-        if (edit and "edit" not in grants) or (ask and "model" not in grants):
-            self.log({**entry, "status": "denied", "code": "INSUFFICIENT_SCOPE"})
-            permission = "编辑主题和选集" if edit else "调用模型"
-            return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(
-                {"error": "INSUFFICIENT_SCOPE", "message": f"当前连接未获准{permission}，请重新授权。"}, ensure_ascii=False))], isError=True)
-        expand = False
-        if name == "topics" and action == "create" and "model" in grants:
-            try:
-                expand = not self.tools_mod._str_list(args.get("keywords"), "keywords")
-            except Denied:
-                pass  # 参数由下方 handler 报错
-        if ask or expand:
+        def model_quota():
             key = (ident.get("kind") or "?") + ":" + (ident.get("id") or "?")
             if not self.ask_calls.hit(key):
-                self.log({**entry, "status": "denied", "code": "RATE_LIMITED"})
-                return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(
-                    {"error": "RATE_LIMITED", "message": f"问收藏与主题扩词合计每小时最多 {ASK_PER_HOUR} 次（可能收费）"}, ensure_ascii=False))], isError=True)
-        if handler is None:
+                raise Denied("RATE_LIMITED", f"问收藏、主题扩词与画面描述合计每小时最多 {ASK_PER_HOUR} 次（可能收费）")
+
+        try:
+            ctx = self.tools_mod.remote_context(ident.get("scope", SCOPE), self.policy(),
+                                                actor=ident.get("annotation_actor", ""), who=str(who or ""))
+            from functools import partial
+            result = await anyio.to_thread.run_sync(partial(self.tools_mod.call, ctx, name, args, model_quota=model_quota))
+        except KeyError:
             self.log({**entry, "status": "denied", "code": "UNKNOWN_TOOL"})
             return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(
-                {"error": "UNKNOWN_TOOL", "message": f"没有这个工具：{name}（只有 {' / '.join(t['name'] for t in self.tools_mod.remote_tools(ident.get('scope', SCOPE), self.policy()))}）"}, ensure_ascii=False))], isError=True)
-        policy = self.policy()
-        try:
-            ctx = self.tools_mod.Ctx(policy=policy, local=False, allow_model="model" in grants, who="远程·" + str(who or "?"))
-            result = await anyio.to_thread.run_sync(handler, ctx, args)
+                {"error": "UNKNOWN_TOOL", "message": "没有这个工具，请刷新工具列表"}, ensure_ascii=False))], isError=True)
         except Denied as d:
             self.log({**entry, "status": "denied", "code": d.code})
             return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(
@@ -470,25 +456,37 @@ class RemoteApp:
             self.pending.pop(next(iter(self.pending)))
 
     def _approval_body(self, req_id: str, req: dict[str, Any], error: str = "") -> str:
+        from .. import mcp_tools
         labels = []
         ext = self.policy().ext_map
         for f in self.policy().folders:
             if f == config_mod.XHS:
-                labels.append("小红书收藏库（可见笔记 + 每篇的机读版、附件全文、批注）")
+                notes = "、你的批注" if mcp_tools.tool_enabled("annotations", "list") else "；不含批注"
+                labels.append(f"收藏库（可见笔记 + 每篇的机读版、附件全文{notes}）")
             elif f.startswith("@ext/") and f[5:] in ext:
                 labels.append(f"本机文件夹「{ext[f[5:]]}」")
             else:
                 labels.append(f"库内文件夹「{f}」")
+        on = mcp_tools._mcp_features()
+        # 后台任务只给本机连接，网页端用不了，不列
+        allowed = "、".join(n for k, n in mcp_tools.FEATURE_NAMES.items() if on[k] and k not in ("transcribe", "cowatch", "catch")) or "没有"
         shown = "".join(f"<li>{html.escape(x)}</li>" for x in labels) or "<li>（现在没有开放任何文件夹）</li>"
         err = f"<p class=\"err\">{html.escape(error)}</p>" if error else ""
-        perms = "<li>默认只读。可搜索和阅读开放的内容、查看图片。共享收藏库时，搜索会记入库内搜索历史，也可查看该历史。</li>"
+        log = "搜索词会记在本机" + ("，这个连接也能看以前的搜索记录" if on["history"] else "") if on["search"] and self.policy().xhs else ""
+        perms = (f"<li>默认只读{'。' + log if log else ''}。</li>"
+                 f"<li>这台电脑总共允许网页端用：{html.escape(allowed)}。留言、改整理、用插件的模型，要这里允许、下面也勾上才能用。</li>"
+                 "<li>总的允许在 Obsidian → Light Web Archive 设置 → 05 CLI 与外接 MCP →「AI 能做什么」里改，改完立即生效。</li>")
         options = ""
         if "edit" in req["offered"]:
             options += '<p><label><input type="checkbox" name="edit" value="1"> 允许编辑星标主题和选集（可删除主题或覆盖选集）</label></p>'
         if "model" in req["offered"]:
             limit = f"每个连接合计每小时最多 {ASK_PER_HOUR} 次" if ASK_PER_HOUR else "未设置每小时次数上限"
             options += ('<p><label><input type="checkbox" name="model" value="1"> 允许使用模型，可能收费</label>'
-                        f'<br>包括问收藏、语义检索和主题扩词。问收藏和自动扩词{limit}。</p>')
+                        f'<br>包括问收藏、语义检索、主题扩词和画面描述。问收藏、自动扩词与画面描述{limit}。</p>')
+        if "annotate" in req["offered"]:
+            options += ('<p><label><input type="checkbox" name="annotate" value="1"> 允许留评论和弹幕</label>'
+                        '<br>也可回复 @ 并删除自己写的批注。只写入本机收藏。'
+                        '<br><label>TA 的名字 <input type="text" name="annotation_actor" maxlength="64" placeholder="留空就用设置里的名字，都没填就是 AI"></label></p>')
         return (f"<p><b>{html.escape(req['client_name'])}</b> 请求连接你的 LWA 收藏库。</p>"
                 f"<h2>能看到的内容</h2><ul>{shown}</ul>"
                 f"<h2>将授予的权限</h2><ul>{perms}</ul>"
@@ -564,10 +562,13 @@ class RemoteApp:
             self.log({"tool": "oauth.approve", "client": req["client_name"], "status": "denied", "code": "BAD_PASSPHRASE"})
             return await self._send_page(send, 403, "授权连接 LWA 收藏库", self._approval_body(req_id, req, "口令不对。"),
                                          req["redirect_origin"])
+        edit, model, annotate = [key in req["offered"] and form.get(key) == "1" for key in ("edit", "model", "annotate")]
+        actor = self.tools_mod.annotation_name(form.get("annotation_actor", "")) if annotate else ""
         self.pending.pop(req_id, None)
         code = secrets.token_urlsafe(32)
-        granted = store_mod.granted_scope(*(key in req["offered"] and form.get(key) == "1" for key in ("edit", "model")))
-        self.codes[code] = {"scope": granted, "client_id": req["client_id"], "redirect_uri": req["redirect_uri"], "challenge": req["challenge"],
+        granted = store_mod.granted_scope(edit, model, annotate)
+        self.codes[code] = {"scope": granted, "annotation_actor": actor,
+                            "client_id": req["client_id"], "redirect_uri": req["redirect_uri"], "challenge": req["challenge"],
                             "client_name": req["client_name"], "expires": time.monotonic() + CODE_TTL}
         self.log({"tool": "oauth.approve", "client": req["client_name"], "status": "ok"})
         params = {"code": code}
@@ -601,7 +602,8 @@ class RemoteApp:
             if not (43 <= len(verifier) <= 128) or not hmac.compare_digest(_b64url_sha256(verifier), code["challenge"]):
                 self.log({"tool": "oauth.token", "client": code["client_name"], "status": "denied", "code": "BAD_PKCE"})
                 return await bad("PKCE 校验没过")
-            issued = self.store.issue_oauth(code["client_id"], scope=code["scope"])
+            issued = self.store.issue_oauth(code["client_id"], scope=code["scope"],
+                                            annotation_actor=code.get("annotation_actor", ""))
             who = code["client_name"]
         elif grant == "refresh_token":
             rt = form.get("refresh_token", "")

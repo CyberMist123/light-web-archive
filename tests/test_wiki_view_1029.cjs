@@ -244,12 +244,15 @@ const tocPage = (A, title) => A.qa('.lbw-tpage').find(b => b.textContent === tit
   // ── 点一段 → 编辑框 + 层级条；Esc → wikiCall('save') 带 base_hash（= Python content_hash）；下次用返回的 hash ──
   A.qa('.lbw-blk')[0].click();
   let ta = A.q('.lbw-ed');
-  assert.ok(ta && A.q('.lbw-edbar'), '点一段出编辑框和层级工具条');
+  assert.ok(ta && !A.q('.lbw-edbar'), '1230 作者：只点进去、没选中文字，不出工具条');
+  { ta.focus(); ta.setSelectionRange(0, 2); ta.ownerDocument.dispatchEvent(new A.window.Event('selectionchange')); }
   assert.deepEqual(A.qa('.lbw-edbar [data-lv]').map(b => b.textContent), ['列表', '待办'], '11-10 作者：工具条只留列表 / 待办（标题打「# 」）');
-  assert.deepEqual(A.qa('.lbw-edbar [data-fmt]').map(b => b.dataset.fmt), ['b', 'i', 'u', 'hl', 'clear'], '11-10：B / I / U / 高亮 / 清除格式');
+  assert.deepEqual(A.qa('.lbw-edbar [data-fmt]').map(b => b.dataset.fmt), ['hl', 'b', 'i', 'u', 'clear'], '11-10：高亮 / B / I / U / 清除格式');
   assert.equal(A.qa('.lbw-edbar [data-color]').length, 0, '色点去掉了');
   assert.ok(!A.q('.lbw-edbar [data-ai]'));
   assert.ok(!A.q('.lbw-edbar button[disabled]'));
+  ta.setSelectionRange(1, 1); ta.ownerDocument.dispatchEvent(new A.window.Event('selectionchange'));
+  assert.ok(!A.q('.lbw-edbar'), '选区没了就收起');
   assert.equal(ta.parentElement.tagName, 'P', '原地改：编辑框套在和阅读时同一个元素里');
   assert.equal(ta.value, '为什么记：每次订酒店都从头翻收藏。');
   ta.value = '为什么记：订酒店前先看这页。';

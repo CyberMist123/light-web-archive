@@ -311,9 +311,18 @@ def shaky(image: dict[str, Any]) -> str:
     return "，".join(doubt_reasons(image))
 
 
+def public_links(text: str) -> str:
+    """分享链接去掉访问凭证，保留其他参数和片段。"""
+    return re.sub(r"(\?|&amp;|&)xsec\\?_token=[A-Za-z0-9%+_./=~\\-]*(&amp;|&)?",
+                  lambda m: m[1] if m[2] else "", text, flags=re.I)
+
+
 def doubt_note(image: dict[str, Any], path: str) -> str:
     """机读版里存疑图的一句提示（一图一句；识别失败的那张前面已写原因，这里只给原图）。"""
     why = shaky(image)
+    if not why and (image.get("layout") in ("table", "diagram") or any(
+            (image.get(k) or {}).get("kind") in ("diagram", "table") for k in ("visual", "refined"))):
+        why = "复杂图表，连线或单元格可能识别有误"
     if not why:
         return ""
     if image.get("status") != "ok":
@@ -495,11 +504,14 @@ def select_comments(labeled: list[tuple[str, dict[str, Any]]], *, author_id: str
         return len(said(c)) + 10
 
     first, rest, dropped = [], [], 0
+    replies = set()
     for label, c in labeled:
         own = bool(author_id) and str((c.get("author") or {}).get("user_id") or "") == author_id
         empty = chatter(said(c))
-        # 作者回复过的楼：楼主那句留；作者自己的回复不是水话才算优先
-        priority = (label in valuable or label in with_text or (own and not empty)
+        # 作者回复和所在楼保留，短回复也可能是重要确认。
+        if own and "." in label:
+            replies.add(label)
+        priority = (label in valuable or label in with_text or label in replies or (own and not empty)
                     or ("." not in label and label in replied and not (own and empty)))
         if priority:
             first.append((label, c))
@@ -510,8 +522,8 @@ def select_comments(labeled: list[tuple[str, dict[str, Any]]], *, author_id: str
     chosen: set[str] = set()
     used = 0
     for i, (label, c) in enumerate(first + rest):
-        if len(chosen) >= max_count:
-            break
+        if len(chosen) >= max_count and label not in replies:
+            continue
         # 字数上限只拦普通楼；优先的楼（值得看 / 作者 / 带图片文字）照留，只占额度
         if i >= len(first) and used + size(label, c) > max_chars:
             continue
@@ -521,7 +533,7 @@ def select_comments(labeled: list[tuple[str, dict[str, Any]]], *, author_id: str
     by_label = dict(labeled)
     for label in list(chosen):
         top = label.split(".")[0]
-        if top != label and top not in chosen and top not in noise and not chatter(said(by_label[top])):
+        if top != label and top not in chosen and (label in replies or (top not in noise and not chatter(said(by_label[top])))):
             chosen.add(top)
     over = len(labeled) - dropped - len(chosen)
     return chosen, {"chatter": dropped, "over": max(0, over)}

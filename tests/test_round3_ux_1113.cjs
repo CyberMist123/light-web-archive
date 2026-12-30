@@ -158,6 +158,9 @@ async function openWiki(files = {}, pre = null) {
     assert.equal(createCalls.length, 1, '第一次点「日记」直接新建今日日记，零弹窗');
     assert.deepEqual(createCalls[0].args, [expectTitle], '日记落在未归类（不传 --folder / --parent）');
     assert.equal(W.A.q('.lbw-ptitle')?.value, expectTitle, '建好直接打开今日日记');
+    // 1230 作者：日记页干干净净——没有快捷键提示、右栏大纲 / 引用、「AI 整理本页」、「让 AI 搭框架」
+    assert.ok(!W.A.q('.lbw-hint') && !W.A.q('[data-ai="open"]') && !W.A.q('[data-ai="draft"]') && W.A.q('.lbw-rail').hidden && W.A.q('[data-railbtn]').hidden, '日记页只有标题、日期和正文');
+    assert.ok(W.A.q('.lbw-meta'));
     assert.ok(W.A.q('.lbw-ed'), '建好直接落光标进第一段');
     assert.equal(W.A.q('.lbw-modal'), null, '不弹新建弹窗');
 
@@ -281,11 +284,13 @@ async function openWiki(files = {}, pre = null) {
     // 工具栏「列表」点一下变列表，再点一下切回普通段落；[[ 弹页面补全
     W.A.qa('.lbw-blk')[0].click();
     await tick(2);
-    const ulBtn = W.A.qa('.lbw-edbar button').find(b => b.dataset.lv === 'ul');
-    ulBtn.click();
-    assert.equal(ulBtn.classList.contains('is-on'), true, '点「列表」切为列表');
-    ulBtn.click();
-    assert.equal(ulBtn.classList.contains('is-on'), false, '再点激活的「列表」切回普通段落');
+    const ulBtn = () => W.A.qa('.lbw-edbar button').find(b => b.dataset.lv === 'ul');
+    assert.ok(!ulBtn(), '没选中文字不出工具条');
+    { const f = W.A.q('.lbw-ed'); f.focus(); f.setSelectionRange(0, 2); f.ownerDocument.dispatchEvent(new W.A.window.Event('selectionchange')); }
+    ulBtn().click();
+    assert.equal(ulBtn().classList.contains('is-on'), true, '点「列表」切为列表');
+    ulBtn().click();
+    assert.equal(ulBtn().classList.contains('is-on'), false, '再点激活的「列表」切回普通段落');
 
     const ta = W.A.q('.lbw-ed');
     ta.value = '参见 [[前';

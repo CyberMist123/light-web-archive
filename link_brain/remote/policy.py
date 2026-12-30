@@ -67,6 +67,9 @@ class Denied(Exception):
         self.message = message
 
 
+MEDIA_FILE = re.compile(r"raw/v\d{4}/assets/[^/\\]+")   # 一篇收藏自己的归档媒体（任一版本）
+
+
 def canonical(rel: object, *, allow_root: bool = False) -> str:
     """第一道：只认规范形，返回原样字符串；不合格抛 Denied。"""
     if not isinstance(rel, str):
@@ -273,7 +276,7 @@ class Policy:
         return any(rel == f or rel.startswith(f + "/") for f in self.user_folders)
 
     # —— 第三道：文件系统 ——
-    def _real_ok(self, rel: str, want_dir: bool) -> Path:
+    def _real_ok(self, rel: str, want_dir: bool, *, hardlinks: bool = False) -> Path:
         cand = self.abspath(rel)
         try:
             st = os.lstat(cand)
@@ -286,7 +289,7 @@ class Policy:
         if not want_dir:
             if not stat.S_ISREG(st.st_mode):
                 raise Denied("NOT_FOUND", "不是普通文件")
-            if getattr(st, "st_nlink", 1) > 1:
+            if not hardlinks and getattr(st, "st_nlink", 1) > 1:
                 raise Denied("FORBIDDEN", "不读有多个硬链接的文件")
         try:
             real = os.path.realpath(cand, strict=True)
@@ -302,6 +305,14 @@ class Policy:
         rel = canonical(rel)
         self.file_rule(rel)
         return self._real_ok(rel, want_dir=False)
+
+    def collection_input(self, source: str, source_id: str, relative: str) -> Path:
+        """内部媒体工具使用校验过的归档文件；不把这些路径开放给 files/read。"""
+        if not self.xhs or not re.fullmatch(_SRC, source) or not re.fullmatch(_ID, source_id):
+            raise Denied("FORBIDDEN", "没有这篇收藏的读取权限")
+        rel = canonical(f"{self.archive_name}/{source}/{source_id}/{relative}")
+        # 归档自己会把各版本里相同的媒体转成硬链接（storage 去重），正式库的视频几乎都是多链接；只对 raw 媒体放开，其余规则不变
+        return self._real_ok(rel, want_dir=False, hardlinks=MEDIA_FILE.fullmatch(relative) is not None)
 
     def resolve_asset(self, rel: object) -> Path:
         rel = canonical(rel)

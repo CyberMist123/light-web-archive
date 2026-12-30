@@ -1,6 +1,7 @@
 """回收站：恢复归档和批注；彻底删除仍保留同步屏蔽记录。"""
 from __future__ import annotations
 
+from functools import partial
 import json
 import os
 import shutil
@@ -98,14 +99,14 @@ def _leftovers(vault: Path, obj: Path, files: list[dict]) -> list[str]:
     return left + [f['original'] for f in files if (vault / f['original']).exists()]
 
 
-def delete_item(conn, item_id: str) -> dict[str, Any]:
+def delete_item(conn, item_id: str, *, batch=None) -> dict[str, Any]:
     """删一篇进回收站（整段在这篇的单篇锁里：1025 第二波 PR④——和同样整段拿锁的 videos backfill、以及所有改 meta 的
     update_json 互斥；ingest 整段拿锁在 PR⑤。等不到（LockBusy）由 _one 报成这一条失败，原因给用户看）。顺序见 _delete_item。"""
     with storage.file_lock(storage.obj_lock_name(item_id), wait_s=30, owner="remove"):
-        return _delete_item(conn, item_id)
+        return _delete_item(conn, item_id, batch)
 
 
-def _delete_item(conn, item_id: str) -> dict[str, Any]:
+def _delete_item(conn, item_id: str, batch=None) -> dict[str, Any]:
     """删一篇进回收站。顺序（1024 p0-tomb）：
     ① 写 restore.json（续删时沿用上次那份，不重算——已挪走的文件不在原处了，重算会把它们从恢复清单里丢掉）
     ② 写屏蔽 state=pending（先 tombstones.jsonl 再 index.db）——从这一刻起同步不会再把它拉回来
@@ -142,9 +143,15 @@ def _delete_item(conn, item_id: str) -> dict[str, Any]:
         files = []
         candidates = [vault / visible] if visible else []
         # 1001（审计 render-8）：用户改过名 / 挪过位置的、以前同步冒出来的重复份，按 frontmatter 的 item_id 一起收进回收站
-        from .render import find_visible_by_item_id
+        from .render import find_visible_by_item_id, owner_item_id
         seen = {p.resolve() for p in candidates}
-        for extra in find_visible_by_item_id(item_id):
+        paths = batch[0].get(item_id, []) if batch else []
+        # 批量扫描后才拿到这篇的锁。改名、移动时按当前路径重新核对。
+        if not batch or not visible or vault / visible not in paths or any(
+            not p.is_file() or owner_item_id(p) != item_id for p in paths
+        ):
+            paths = find_visible_by_item_id(item_id)
+        for extra in paths:
             if extra.resolve() not in seen:
                 seen.add(extra.resolve())
                 candidates.append(extra)
@@ -163,7 +170,9 @@ def _delete_item(conn, item_id: str) -> dict[str, Any]:
                 files.append({'original': file.relative_to(vault).as_posix(), 'saved': saved})
         cover = ''
         data = storage.archive_root(vault) / 'catalog-data.json'
-        if data.exists():
+        if batch:
+            cover = storage.rel_in_layout(batch[1].get(item_id) or '', vault)
+        elif data.exists():
             entry = next((x for x in storage.read_json(data).get('items', []) if x['id'] == item_id), {})
             cover = storage.rel_in_layout(entry.get('cover') or '', vault)
         original_prefix = obj.relative_to(vault).as_posix()
@@ -405,7 +414,18 @@ def _summary(outcome: dict, verb: str, ok_status: str) -> dict:
 def delete_items(item_ids: list[str]) -> dict[str, Any]:
     conn = index_mod.connect()
     try:
-        results = [_one(delete_item, conn, i) for i in item_ids]
+        action = delete_item
+        if len(item_ids) > 1:
+            from .render import visible_by_ids
+            data = storage.archive_root(storage.vault_root()) / 'catalog-data.json'
+            # 共享预读不能绕开 _one 的逐条结果。遇到文件移动仍按原来的单篇路径处理。
+            try:
+                rows = storage.read_json(data).get('items', []) if data.exists() else []
+                covers = {it['id']: it.get('cover') for it in rows}
+                action = partial(delete_item, batch=(visible_by_ids(set(item_ids)), covers))
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                action = delete_item
+        results = [_one(action, conn, i) for i in item_ids]
         leftover = finish_pending(conn, skip=item_ids)
     finally:
         conn.close()
@@ -452,8 +472,16 @@ def run(args) -> int:
             from . import catalog
             done = [r.get('item_id') for r in (outcome.get('results') or []) + (outcome.get('finished') or [])
                     if r.get('status') == 'deleted']
-            if args.command == 'delete' and outcome.get('ok') and catalog.drop_items(done):
-                publish_trash()  # 1019：删除只摘目录数据里这几篇 + 刷回收站，不整份重建（快十几秒）
+            results = outcome.get('results', [])
+            restored = {r['item_id'] for r in results if r['status'] == 'restored'}
+            # purge 可能顺带完成上次的 pending。已从目录摘掉的无需重写。
+            done.extend(r['item_id'] for r in results if r['status'] == 'purged')
+            if not outcome.get('ok') or outcome.get('unfinished'):
+                catalog.build()
+            elif restored:
+                catalog.build(restored=restored, removed=set(done))
+            elif not done or catalog.drop_items(done):
+                publish_trash()
             else:
                 catalog.build()
         except Exception as exc:  # noqa: BLE001

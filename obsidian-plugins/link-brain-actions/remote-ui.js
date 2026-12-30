@@ -41,11 +41,12 @@ function scopeLabel(scope) {
   const extra = [];
   if (granted.includes('edit')) extra.push('可编辑主题和选集');
   if (granted.includes('model')) extra.push('可用模型（可能收费）');
+  if (granted.includes('annotate')) extra.push('可留评论和弹幕');
   return extra.length ? extra.join(' · ') : '只读';
 }
 function webGuideText(url) {
   const list = a => a.map((x, k) => `${k + 1}. ${x}`).join('\n');
-  return ['LWA 收藏库（远程 MCP 默认只读，可分别授权编辑主题与选集、使用模型）',
+  return ['LWA 收藏库（远程 MCP 默认只读，可分别授权编辑主题与选集、使用模型、留评论与弹幕）',
     '连接地址：' + (url || '还没填网址——先在 LWA 设置「CLI 与外接 MCP → 网页端」里填'),
     '', ...CLIENTS.filter(c => c[2] === 'web').flatMap(([id, name]) => [name + '：', list(WEB_STEPS[id]), '']),
     '用的时候说「在我的收藏里搜……」。'].join('\n');
@@ -415,7 +416,7 @@ module.exports = function remoteUI(obsidian, plugin) {
           main.lbState = st;
           if (status && status.unreadable) fail(st, '', new Error(status.error || ''), async () => { status = null; redraw(); await loadStatus(); redraw(); });
           if (status && status.state === 'error') st.addClass?.('mod-warning');
-          if (!r.enabled) { web.createDiv({ cls: 'setting-item-description', text: '打开右上角的开关并填写网址和口令后，远程连接默认只读。编辑主题与选集、使用模型需分别授权。' }); return; }
+          if (!r.enabled) { web.createDiv({ cls: 'setting-item-description', text: '打开右上角的开关并填写网址和口令后，远程连接默认只读。编辑主题与选集、使用模型、留评论与弹幕需分别授权。' }); return; }
         } else {
           const svc = new Setting(web).setName('远程访问').setDesc(statusText());
           svc.settingEl.addClass('lb-remote-svc');

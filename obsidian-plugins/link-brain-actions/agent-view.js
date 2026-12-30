@@ -235,7 +235,8 @@ module.exports = function createAgentView(obsidian, plugin, deps = {}) {
 
       let md = '';
       try {
-        md = String((await adapter.read(fullPath)) || '');
+        md = String((await adapter.read(fullPath)) || '')
+          .replace(/(\?|&amp;|&)xsec\\?_token=[A-Za-z0-9%+_.\/=~\\-]*(&amp;|&)?/gi, (_, sep, next) => next ? sep : '');
       } catch (e) {
         if (seq !== this._renderSeq) return false;
         this._paintEmpty(box, '机读版读取失败：' + ((e && e.message) || e), fullPath);
@@ -293,15 +294,26 @@ module.exports = function createAgentView(obsidian, plugin, deps = {}) {
           left.appendChild(button);
         };
         const fileName = (resolvedTitle || '机读版').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim().slice(0, 80) + '.md';
-        if (typeof plugin.copyTextAsFile === 'function' && !obsidian?.Platform?.isMobile) action('复制文件', COPY_ICONS.file, () => plugin.copyTextAsFile(fileName, md));
+        const exportMarkdown = async () => {
+          const sourceId = fullPath.match(/\/xiaohongshu\/([^/]+)\/derived\//)?.[1];
+          const id = sourceId && ('xhs-' + sourceId);
+          if (!id || !plugin.runPy || obsidian?.Platform?.isMobile) return md;
+          try {
+            const result = await plugin.runPy(['-m', 'link_brain', 'read', id, '--full', '--json'], { label: '导出机读版' });
+            if (result?.json?.markdown) return result.json.markdown;
+          } catch {}
+          plugin.notify?.('未能更新评论和识图提示，使用当前机读版');
+          return md;
+        };
+        if (typeof plugin.copyTextAsFile === 'function' && !obsidian?.Platform?.isMobile) action('复制文件', COPY_ICONS.file, async () => plugin.copyTextAsFile(fileName, await exportMarkdown()));
         action('复制文字', COPY_ICONS.text, async () => {
-          await D.defaultView.navigator.clipboard.writeText(mdToText(md));
+          await D.defaultView.navigator.clipboard.writeText(mdToText(await exportMarkdown()));
           plugin.notify?.('已复制纯文字');
         });
-        action('导出', COPY_ICONS.save, () => {
+        action('导出', COPY_ICONS.save, async () => {
           const link = D.createElement('a');
           link.download = fileName;
-          link.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
+          link.href = URL.createObjectURL(new Blob([await exportMarkdown()], { type: 'text/markdown;charset=utf-8' }));
           link.click();
           setTimeout(() => URL.revokeObjectURL(link.href), 1000);
         });

@@ -17,7 +17,8 @@
         "comments": "",
         "ocr": "",
         "attachments": "",
-        "notes": ""
+        "notes": "",
+        "ai_notes": ""
       },
       "agent_md": "_archive/xiaohongshu/sample/derived/agent.md",
       "attachment_files": [],

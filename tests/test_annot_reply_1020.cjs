@@ -39,5 +39,16 @@ const CODE = asset('lb-page-lib.js') + '\n' + asset('annotate-view.js');
   assert.ok(reply.classList.contains('is-reply'), '回复带 is-reply');
   assert.ok(reply.querySelector('.lba-ts').textContent.startsWith('Fable · '), '显示回复者名字');
   assert.ok(!box.querySelectorAll('.lba-annot-item')[0].classList.contains('is-reply'));
+  // A desktop user who changes the text now owns the edit; keep its place in the thread.
+  await reply.querySelector('.lba-edit').onclick();
+  const editor = box.querySelector('.lba-edit-input');
+  editor.value = '我改写了这条回复';
+  await editor.onblur();
+  await tick(5);
+  const revised = JSON.parse(made.V.get(NOTE)).annotations.find(a => a.id === 'r1');
+  assert.equal(revised.text, '我改写了这条回复');
+  assert.equal(revised.reply_to, 'a1');
+  assert.equal(revised.by, undefined, "AI cannot delete the user's revised text");
+  assert.ok(!box.querySelectorAll('.lba-annot-item')[1].classList.contains('is-ai'));
   console.log('PASS annot reply (1020): AI reply sits under the annotation it answers, marked is-reply with its name; survives her next save');
 })().catch(e => { console.error(e); process.exit(1); });

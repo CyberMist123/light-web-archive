@@ -3,29 +3,14 @@
 //   ② 数字连字符字体（LB Digits Inline 覆盖 U+0030-0039, U+002D）真加载上，2026-11-14 连字符不退回系统粗黑横杠
 //   ③ 收起右栏大纲后，段落编辑工具条 .lbw-edbar 完全在视口内（right ≤ innerWidth，0 横向溢出）
 //   ④ 目录树真指针拖拽：拖到行中腰（28%–72%）变成子页面（sub/<id>）、拖到上沿调整顺序、拖进自己的后代被拦下
+//   ⑥ 1229 目录收起 + 右栏打开、右上角多一个外部入口时，「AI 整理本页」给那排按钮让位、不叠字（作者截图）
 //   ⑤ 右环绕图片（![图|右|180](...)）的像素中心 elementFromPoint 命中图片本身（不被相邻段落遮挡）
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const shell = require('../_obsidian_shell.cjs');
-
-function makePage(id, title, { role = 'page', tags = [], order = null, index_tag = '', created = '2026-11-01T10:00:00+11:00', body = '' } = {}) {
-  return [
-    '---',
-    `id: ${id}`,
-    `title: ${title}`,
-    `role: ${role}`,
-    index_tag ? `index_tag: ${index_tag}` : null,
-    order && order.length ? `order: ${JSON.stringify(order)}` : null,
-    `tags: ${JSON.stringify(tags)}`,
-    `created: ${created}`,
-    'updated: 2026-11-13T20:00:00+11:00',
-    '---',
-    '',
-    body,
-  ].filter(x => x != null).join('\n');
-}
+const { makePage, pluginInit } = require('../_wiki_rig.cjs');
 
 (async () => {
   shell.requirePlaywright();
@@ -47,101 +32,6 @@ function makePage(id, title, { role = 'page', tags = [], order = null, index_tag
     'PersonalWiki/2026-11-12.md': makePage('pw-num', '2026-11-12', { created: '2026-11-12T09:00:00+11:00', body: '数字标题测试页。\n' }),
   };
   const data = shell.makeCatalogData({ n: 8 });
-
-  // 在浏览器侧挂真实可读写 PersonalWiki/*.md 的假 wikiCall（含 SHA-1 前 16 位 hash）
-  const pluginInit = p => {
-    let seq = 0;
-    const sha16 = async text => {
-      const bytes = new TextEncoder().encode(String(text ?? '').replace(/\r\n?/g, '\n'));
-      if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
-        const dig = await crypto.subtle.digest('SHA-1', bytes);
-        return [...new Uint8Array(dig)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
-      }
-      const ml = bytes.length, len = ((ml + 9 + 63) >> 6) << 6;
-      const buf = new Uint8Array(len); buf.set(bytes); buf[ml] = 0x80;
-      const view = new DataView(buf.buffer);
-      view.setUint32(len - 4, (ml * 8) >>> 0); view.setUint32(len - 8, Math.floor(ml * 8 / 4294967296));
-      let h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
-      const w = new Uint32Array(80);
-      for (let o = 0; o < len; o += 64) {
-        for (let i = 0; i < 16; i++) w[i] = view.getUint32(o + i * 4);
-        for (let i = 16; i < 80; i++) { const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]; w[i] = (x << 1) | (x >>> 31); }
-        let a = h0, b = h1, c = h2, d = h3, e = h4;
-        for (let i = 0; i < 80; i++) {
-          const f = i < 20 ? (b & c) | (~b & d) : i < 40 ? b ^ c ^ d : i < 60 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
-          const k = i < 20 ? 0x5A827999 : i < 40 ? 0x6ED9EBA1 : i < 60 ? 0x8F1BBCDC : 0xCA62C1D6;
-          const t = (((a << 5) | (a >>> 27)) + f + e + k + w[i]) >>> 0;
-          e = d; d = c; c = ((b << 30) | (b >>> 2)) >>> 0; b = a; a = t;
-        }
-        h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
-      }
-      return [h0, h1, h2, h3, h4].map(x => x.toString(16).padStart(8, '0')).join('').slice(0, 16);
-    };
-    const parseFm = text => {
-      const t = String(text).replace(/\r\n?/g, '\n');
-      const m = /^---\n([\s\S]*?)\n---\n?/.exec(t);
-      const meta = {};
-      if (m) for (const line of m[1].split('\n')) {
-        const mm = /^([\w-]+):\s*(.*)$/.exec(line);
-        if (mm && mm[2].trim()) {
-          const v = mm[2].trim();
-          try { meta[mm[1]] = /^["[]/.test(v) ? JSON.parse(v) : v; } catch { meta[mm[1]] = v; }
-        }
-      }
-      return { meta, body: m ? t.slice(m[0].length).replace(/^\n+/, '') : t };
-    };
-    const buildMd = pg => [
-      '---', `id: ${pg.id}`, `title: ${pg.title}`, `role: ${pg.role || 'page'}`,
-      pg.index_tag ? `index_tag: ${pg.index_tag}` : null,
-      pg.order && pg.order.length ? `order: ${JSON.stringify(pg.order)}` : null,
-      `tags: ${JSON.stringify(pg.tags || [])}`,
-      `created: ${pg.created || '2026-11-14T00:00:00+11:00'}`,
-      `updated: 2026-11-14T00:10:00+11:00`, '---', '', pg.body || '',
-    ].filter(x => x != null).join('\n');
-    const findPath = async id => {
-      const list = await window.app.vault.adapter.list('PersonalWiki');
-      for (const f of list.files) {
-        if (!f.endsWith('.md')) continue;
-        const raw = await window.app.vault.adapter.read(f);
-        if (parseFm(raw).meta.id === id) return { path: f, raw };
-      }
-      return null;
-    };
-    p.wikiCall = async (op, { args = [], input = null } = {}) => {
-      window.calls.push(['wikiCall', op, args, input]);
-      if (op === 'create') {
-        const topic = args.includes('--topic');
-        const fi = args.indexOf('--folder');
-        const title = args[0];
-        const pg = {
-          id: 'pw-new-' + (++seq), title, role: topic ? 'topic' : 'page',
-          index_tag: topic ? title : '', order: [],
-          tags: topic ? [title] : (fi >= 0 ? [args[fi + 1]] : []),
-          created: `2026-11-14T00:00:0${seq}+11:00`, body: '',
-        };
-        const md = buildMd(pg);
-        const rel = `PersonalWiki/${title}.md`;
-        await window.app.vault.adapter.write(rel, md);
-        return { ok: true, message: `已新建《${title}》`, page: { ...pg, file: `${title}.md`, hash: await sha16(md) } };
-      }
-      if (op === 'save') {
-        const hit = await findPath(input.id);
-        if (!hit) throw new Error('NOT_FOUND ' + input.id);
-        const { meta, body } = parseFm(hit.raw);
-        const pg = {
-          id: input.id, title: input.title ?? meta.title, role: meta.role || 'page',
-          index_tag: meta.index_tag || '', order: input.order ?? meta.order ?? [],
-          tags: input.tags ?? meta.tags ?? [], created: meta.created, body: input.body ?? body,
-        };
-        const md = buildMd(pg);
-        const nextPath = `PersonalWiki/${pg.title}.md`;
-        if (hit.path !== nextPath) await window.app.vault.adapter.remove(hit.path);
-        await window.app.vault.adapter.write(nextPath, md);
-        return { ok: true, message: '已保存', changed: true, page: { ...pg, file: `${pg.title}.md`, hash: await sha16(md) } };
-      }
-      return { ok: true };
-    };
-  };
 
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -179,6 +69,9 @@ function makePage(id, title, { role = 'page', tags = [], order = null, index_tag
     await S.settle(60);
     assert.equal(await page.isVisible('[data-railbtn="1"]'), true, '收起右栏后顶部露出「展开大纲」');
     await page.locator('.lbw-doc .lbw-blk').last().click();
+    await S.settle(80);
+    assert.equal(await page.locator('.lbw-edbar').count(), 0, '没选中文字不出工具条');
+    await page.keyboard.press('Home'); await page.keyboard.press('Shift+End');
     await S.settle(80);
     const barGeo = await page.evaluate(() => {
       const bar = document.querySelector('.lbw-edbar');
@@ -233,6 +126,17 @@ function makePage(id, title, { role = 'page', tags = [], order = null, index_tag
     await S.settle(100);
     const creates = await page.evaluate(() => window.calls.filter(c => c[0] === 'wikiCall' && c[1] === 'create').length);
     assert.equal(creates, 1, '再次点「日记」直接跳回今天这篇，不重复新建');
+
+    // ⑥ 页头按钮不叠：另开一页，带外部入口，目录收起、右栏开着，从窄到宽量一遍
+    const p2 = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const S2 = await shell.page(p2, { host: 'page-reading', kind: 'wiki', theme: 'light', data, files, resources, plugin: { settings: { features: { personalWiki: true }, portalUrl: 'https://example.com', portalLabel: '外部小站' } }, pluginInit });
+    await p2.evaluate(() => document.querySelectorAll('.lbw-tfold:not(.is-open) .lbw-tw').forEach(x => x.click())); await S2.settle(40); await p2.click('.lbw-tpage[data-page="pw-a"]'); await S2.settle(60); await p2.click('.lbw-lfold'); await S2.settle(60);
+    for (const w of [840, 1000, 1160, 1280, 1480]) {
+      await p2.setViewportSize({ width: w, height: 800 }); await S2.settle(40);
+      const g = await p2.evaluate(() => { const a = document.querySelector('.lbw-hbtn.is-ai').getBoundingClientRect(), c = document.querySelector('.lbw-corner').getBoundingClientRect(); return { rail: document.querySelector('.lbw').className.includes('has-rail'), ai: [Math.round(a.left), Math.round(a.right)], corner: Math.round(c.left), sameRow: c.top < a.bottom && c.bottom > a.top }; });
+      assert.ok(g.rail && (!g.sameRow || g.ai[1] <= g.corner), `宽 ${w}：「AI 整理本页」不和右上角按钮叠 ${JSON.stringify(g)}`);
+    }
+    await p2.close();
 
     const shot = await S.screenshot('wiki-smoke-1114');
     assert.deepEqual(await S.pageErrors(), []);

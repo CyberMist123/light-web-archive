@@ -48,6 +48,12 @@ function subwordHit(fs, parts) {
   return total ? {score: total, field: best.field, variant: best.part} : null;
 }
 let searchCache = new WeakMap();
+const joinedFields = new WeakMap();
+function fieldText(fs) {
+  let text = joinedFields.get(fs);
+  if (text == null) { text = Object.values(fs).join(' '); joinedFields.set(fs, text); }
+  return text;
+}
 function searchFields(it) {
   let fs = searchCache.get(it);
   if (!fs) {
@@ -195,11 +201,11 @@ function matchItem(it, query, chars = {}, aliases = [], opts = {}) {
     if (!latinShort && fuzzyContains(fs.title, term)) { total += 3; hits.push({term, kind: 'typo', field: 'title'}); continue; }
     if (pinyinMatch(itemSyllables(it), pinyinUnits(term, chars))) { total += 2; hits.push({term, kind: 'pinyin', field: 'pinyin'}); continue; }
     // 漏字/不连续输入仅允许短距离跨越，避免从整篇不同位置拼出结果。
-    const hay = Object.values(fs).join(' ');
+    const hay = fieldText(fs);
     let gap = false;
     for (let start = hay.indexOf(term[0]); start >= 0 && term.length >= 2 && !latinShort; start = hay.indexOf(term[0], start + 1)) {
       let p = start;
-      for (const c of term) { p = hay.indexOf(c, p); if (p < 0) break; p++; }
+      for (const c of term) { p = hay.indexOf(c, p); if (p < 0 || p - start >= term.length * 2) { p = -1; break; } p++; }
       if (p >= 0 && p-start <= term.length*2) { gap = true; break; }
     }
     if (gap) { total += 1; hits.push({term, kind: 'gap', field: ''}); continue; }
@@ -258,7 +264,7 @@ function rankItems(list, query, chars = {}, aliases = []) {
 let corpusCache = new WeakMap();
 function corpusText(list) {
   let text = corpusCache.get(list);
-  if (text == null) { text = list.map(it => Object.values(searchFields(it)).join(' ')).join('\n'); corpusCache.set(list, text); }
+  if (text == null) { text = list.map(it => fieldText(searchFields(it))).join('\n'); corpusCache.set(list, text); }
   return text;
 }
 function splitPhrase(term, list) {
@@ -269,14 +275,21 @@ function splitPhrase(term, list) {
   if (hay.includes(term)) return term;
   // 中英混写（「AI做梦」）先按字母 / 汉字分开，汉字那段再按下面的规则拆
   if (mixed) return scripts.map(p => /^[一-鿿]/.test(p) ? splitPhrase(p, list) : p).join(' ');
-  const seen = new Map(), has = s => { if (!seen.has(s)) seen.set(s, hay.includes(s)); return seen.get(s); };
+  // 一个起点只找一次双字前缀；最长命中的所有前缀也必然命中。
   // 段数最少的拆法；每段至少两个字、并且库里出现过（单字一拆就到处都中，宁可不拆）。
   const best = Array(term.length + 1).fill(null); best[0] = [];
   for (let i = 0; i < term.length; i++) {
-    if (!best[i]) continue;
-    for (let j = i + 2; j <= Math.min(term.length, i + 8); j++) {
-      const part = term.slice(i, j);
-      if (has(part) && (!best[j] || best[i].length + 1 < best[j].length)) best[j] = [...best[i], part];
+    if (!best[i] || i + 2 > term.length) continue;
+    const end = Math.min(term.length, i + 8), prefix = term.slice(i, i + 2);
+    let last = i;
+    for (let at = hay.indexOf(prefix); at >= 0; at = hay.indexOf(prefix, at + 1)) {
+      let j = i + 2;
+      while (j < end && hay[at + j - i] === term[j]) j++;
+      last = Math.max(last, j);
+      if (last === end) break;
+    }
+    for (let j = i + 2; j <= last; j++) {
+      if (!best[j] || best[i].length + 1 < best[j].length) best[j] = [...best[i], term.slice(i, j)];
     }
   }
   const got = best[term.length];

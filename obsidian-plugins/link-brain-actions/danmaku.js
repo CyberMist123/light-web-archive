@@ -14,6 +14,9 @@ const archiveLayout = require('./archive-layout.js');
 const DEFAULTS = Object.freeze({ on: true, opacity: 0.9, scale: 1, area: 0.5, speed: 1, block: Object.freeze({ scroll: false, top: false, bottom: false }) });
 const AREAS = [[0.25, '1/4 屏'], [0.5, '半屏'], [1, '全屏']];
 const SPEEDS = [[0.7, '慢'], [1, '标准'], [1.35, '快'], [1.7, '很快']];
+// AI 弹幕样式：auto = 用 AI 发的时候自己选的（批注里的 dm_style，没选就蓝底）；选了别的就全部换成那一种，只改显示不改批注
+const AI_STYLES = [['auto', '随 TA'], ['blue', '蓝底'], ['warm', '暖底'], ['rainbow', '彩虹'], ['neon', '霓虹'], ['bounce', '跳动']];
+function aiStyle(v, d) { return AI_STYLES.some(([k]) => k === v) ? v : d; }
 const BLOCKS = [['scroll', '滚动'], ['top', '顶部'], ['bottom', '底部']];
 const SCROLL_SEC = 8;     // 标准速度：一条滚动弹幕从右边进、左边出要 8 秒（和 B 站网页端差不多）
 const FIX_SEC = 4;        // 顶部 / 底部弹幕停 4 秒
@@ -22,7 +25,9 @@ const LATE_SEC = 1;       // 播放中晚到超过 1 秒的不补（卡了一下
 const GAP = 12;           // 同一行前后两条至少隔开这么多像素
 const POOL_MAX = 200;
 const NOTES_FILE = 'notes.json';
-const MINE_TEXT_MAX = 40;  // 批注当弹幕飘：只飘前 40 个字（批注常是一整段话），多的用「…」
+const MINE_TEXT_MAX = 40;
+const MINE_PARTS_MAX = 5;
+const MINE_PART_STEP = 1.35;
 const ADV_MAX = 15;        // 高级弹幕最多停 15 秒
 const ADV_W = 672, ADV_H = 438;   // 高级弹幕的像素坐标按 B 站旧播放器舞台算（填小数 ≤1 的是比例）
 const AWAKE_MS = 2000;     // （保留导出给旧用例）1104 起画面上不再浮「弹」字开关
@@ -55,6 +60,7 @@ function normalizeSettings(raw) {
     speed: nearest(r.speed, SPEEDS, DEFAULTS.speed),
     ...(r.rules?.length ? { rules: r.rules } : {}),
     ...(r.cc === false ? { cc: false } : {}),
+    aiStyle: aiStyle(r.aiStyle, 'auto'),
     block: { scroll: !!b.scroll, top: !!b.top, bottom: !!b.bottom },
   };
 }
@@ -180,11 +186,11 @@ class Engine {
   // 放一条：找一行不会撞车的；没有就丢（force = 用户刚发的那条，挤也要挤上去）。visibleNow = 一出来就整条在画面里（暂停时发也看得见）
   emit(d, start, { force = false, visibleNow = false } = {}) {
     const s = this.settings;
-    if (!force && (s.block[d.mode] || this.live.length >= MAX_LIVE)) return null;
+    if (!force && (s.block[d.mode] || (this.live.length >= MAX_LIVE && !d.mine))) return null;
     if (!d.mine && this.filters?.some(match => match(d.text))) return null;
     const px = this.fontPx(d);
     if (d.mode === 'adv') return this.emitAdv(d, start, px);
-    const w = this.measure(d.text, px, this.doc) + (d.mine ? 10 : 0);
+    const w = this.measure(d.text, px, this.doc) + (d.mine ? 10 : 0) + (d.ai ? 2 : 0);
     let lane = -1, v = 0;
     if (d.mode === 'scroll') {
       v = (this.W + w) / this.dur;
@@ -201,6 +207,18 @@ class Engine {
         if (room > bestRoom) { bestRoom = room; best = i; }
       }
       if (lane < 0 && force) lane = best;
+      // 用户和 AI 自己的弹幕不能被原弹幕挤没（长弹幕要几段都出来）：挑挡路最少的一行，撤下会撞上的原弹幕；每行都有自己的挡着才叠
+      if (lane < 0 && d.mine) {
+        const hits = L.map(() => []);
+        for (const r of this.live) {
+          if (r.dead || r.mode !== 'scroll') continue;
+          const tail = this.W - (start - r.start) * r.v + r.w, room = this.W - tail;
+          if (tail > 0 && !(room >= GAP && (v <= r.v || room / (v - r.v) >= tail / r.v))) hits[r.lane].push(r);
+        }
+        const rows = hits.map((h, i) => i).filter(i => !hits[i].some(r => r.d.mine)).sort((a, b) => hits[a].length - hits[b].length);
+        lane = rows.length ? rows[0] : best;
+        for (const r of hits[lane]) if (!r.d.mine) this.drop(r);
+      }
     } else {
       const L = this.lanes[d.mode];
       for (let i = 0; i < L.length; i++) { const r = L[i]; if (!r || r.dead || start - r.start >= FIX_SEC) { lane = i; break; } }
@@ -210,6 +228,8 @@ class Engine {
     let el = this.pool.pop();
     if (!el) { el = this.doc.createElement('div'); this.stats.created++; }
     el.className = 'lb-dm-item' + (d.mode === 'scroll' ? '' : ' is-fixed') + (d.mine ? ' is-mine' : '');
+    el.classList.toggle('is-ai', !!d.ai);
+    this.paintStyle(el, d);
     el.textContent = d.text;
     el.style.color = colorCss(d.color);
     el.style.fontSize = px + 'px';
@@ -222,6 +242,10 @@ class Engine {
     this.layer.appendChild(el);
     this.stats.emitted++;
     return rec;
+  }
+  paintStyle(el, d) {
+    if (d.ai) el.setAttribute('data-style', this.settings.aiStyle === 'auto' ? d.style : this.settings.aiStyle);
+    else el.removeAttribute('data-style');
   }
   // 高级弹幕：不占行，按 XML 里的位置（画面比例）放，起始透明度，停 d.dur 秒
   emitAdv(d, start, px) {
@@ -291,11 +315,11 @@ class Engine {
     this.place(t);
   }
   // 用户刚发的一条：插进时间线（已经播过的位置，不会被指针再放一次），立刻挤上画面
-  insertNow(d, t) {
+  insertNow(d, t, visibleNow = true) {
     const idx = upperBound(this.items, d.time);
     this.items.splice(idx, 0, d);
     if (idx <= this.next) this.next++;
-    const rec = this.emit(d, t, { force: true, visibleNow: true });
+    const rec = this.emit(d, t, { force: true, visibleNow });
     this.place(this.t);
     return rec;
   }
@@ -317,16 +341,67 @@ function sourceIdOf(itemId, src) {
   return SID_RE.test(info.sourceId) ? info.sourceId : '';
 }
 async function readJson(adapter, p) { try { const v = JSON.parse(await adapter.read(p)); return v && typeof v === 'object' ? v : null; } catch { return null; } }
-function cleanText(s, max = MINE_TEXT_MAX) {
-  const t = String(s == null ? '' : s).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
-  const chars = [...t];
-  return chars.length > max ? chars.slice(0, max).join('') + '…' : t;
+function splitAnnotation(text) {
+  const raw = String(text ?? '').trim();
+  const graphemes = typeof Intl.Segmenter === 'function'
+    ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(raw), g => g.segment)
+    : Array.from(raw);
+  if (!graphemes.length) return [];
+  const blocked = new Set();
+  const offsets = [0];
+  for (const g of graphemes) offsets.push(offsets[offsets.length - 1] + g.length);
+  const atoms = raw.matchAll(/(?:https?:\/\/|www\.)[^\s，。！？；、]+|[A-Za-z0-9]+(?:[.,_'-][A-Za-z0-9]+)*/giu);
+  for (const atom of atoms) {
+    const body = atom[0].replace(/[,.!?;]+$/, '');
+    const end = atom.index + body.length;
+    for (let i = 1; i < offsets.length && offsets[i] < end; i++) if (offsets[i] > atom.index) blocked.add(i);
+  }
+  const normalize = part => part.join('').replace(/\s+/gu, ' ').trim();
+  const parts = [];
+  let start = 0;
+  while (start < graphemes.length && parts.length < MINE_PARTS_MAX) {
+    let end = Math.min(start + MINE_TEXT_MAX, graphemes.length);
+    if (end === graphemes.length) { parts.push(normalize(graphemes.slice(start))); break; }
+    const lastPart = parts.length === MINE_PARTS_MAX - 1;
+    if (lastPart) end--;
+    const following = MINE_PARTS_MAX - parts.length - 1;
+    const first = lastPart ? start + 1 : Math.max(start + 18,
+      graphemes.length - start <= MINE_TEXT_MAX * (following + 1) ? graphemes.length - following * MINE_TEXT_MAX : start);
+    const boundaries = [];
+    for (let n = end; n >= first; n--) {
+      if (!blocked.has(n) && !/^[。！？；，、,.!?;]/u.test(graphemes[n] || '')) boundaries.push(n);
+    }
+    const enoughTail = boundaries.filter(n => graphemes.length - n >= 8);
+    const cuts = enoughTail.length && !lastPart ? enoughTail : boundaries;
+    const best = lastPart ? cuts[0] : cuts.find(n => /[。！？；!?;\n\r]/u.test(graphemes[n - 1])) ||
+      cuts.find(n => /[，、,\s]/u.test(graphemes[n - 1])) || cuts[0];
+    if (!best && blocked.has(end)) {
+      // 超过一屏的单个网址或单词整块略去，全文仍在批注里。
+      let after = end;
+      while (blocked.has(after)) after++;
+      let cut = end;
+      while (cut > start && blocked.has(cut)) cut--;
+      if (cut > start && after - cut <= MINE_TEXT_MAX && !lastPart) {
+        parts.push(normalize(graphemes.slice(start, cut)));
+        start = cut;
+      } else {
+        parts.push(normalize(graphemes.slice(start, cut)) + '…');
+        start = after;
+      }
+      continue;
+    }
+    end = best || end;
+    parts.push(normalize(graphemes.slice(start, end)) + (lastPart ? '…' : ''));
+    start = end;
+    while (/^\s+$/u.test(graphemes[start] || '')) start++;
+  }
+  return parts.filter(Boolean);
 }
 // 批注的 key：和 annotate-view.js 的 akey 同一认法（老批注没 id 按 时间 + 原文认），删除墓碑 deleted[] 按它算
 function annotKey(a) { return a.id || ('ts:' + (a.ts || '') + '|' + (a.text || '')); }
 // notes.json（或批注框发来的 {annotations, deleted}）→ 用户的弹幕：没删的、非空的、带视频时间 video_t（≥0 的数）的批注，按时间排好。
 // 不带时间的不播；草稿不算。一律白色滚动、带细框（is-mine）。
-function annotationItems(doc) {
+function annotationItems(doc, duration) {
   if (!doc || typeof doc !== 'object' || !Array.isArray(doc.annotations)) return [];
   const tomb = new Set(Array.isArray(doc.deleted) ? doc.deleted : []);
   const out = [];
@@ -334,9 +409,19 @@ function annotationItems(doc) {
     if (!a || typeof a !== 'object' || typeof a.video_t !== 'number' || !Number.isFinite(a.video_t) || a.video_t < 0) continue;
     const key = annotKey(a);
     if (tomb.has(key)) continue;
-    const text = cleanText(a.text);
-    if (!text) continue;
-    out.push({ time: a.video_t, mode: 'scroll', size: 25, color: 0xffffff, text, mine: true, id: key });
+    const parts = splitAnnotation(a.text);
+    const ai = /^ai(?::|$)/i.test(String(a.by || ''));
+    const author = ai ? String(a.author || String(a.by).slice(3) || '') : '';
+    const style = ai && a.dm_style !== 'auto' ? aiStyle(a.dm_style, 'blue') : 'blue';
+    const tail = parts.length > 1 ? Math.min(2.4, duration / 3) : 0.15;
+    const last = Number.isFinite(duration) ? Math.max(0, duration - tail) : Infinity;
+    const step = parts.length > 1 ? Math.min(MINE_PART_STEP, last / (parts.length - 1)) : 0;
+    const anchor = Math.max(0, Math.min(a.video_t, last - step * (parts.length - 1)));
+    for (const [index, text] of parts.entries()) {
+      out.push({ time: anchor + step * index, mode: 'scroll', size: 25, color: 0xffffff,
+        text, mine: true, ai, author, style, annotId: key, segment: index, segments: parts.length, delay: step * index,
+        id: parts.length === 1 ? key : JSON.stringify([key, index]) });
+    }
   }
   out.sort((x, y) => x.time - y.time);
   return out;
@@ -346,7 +431,7 @@ async function readNotes(adapter, file) {
   try {
     if (typeof adapter.exists === 'function' && !(await adapter.exists(file))) return { items: [], broken: false };
     const doc = JSON.parse(String(await adapter.read(file)).replace(/^\uFEFF/, ''));
-    return { items: annotationItems(doc), broken: !doc || typeof doc !== 'object' || Array.isArray(doc) };
+    return { doc, items: annotationItems(doc), broken: !doc || typeof doc !== 'object' || Array.isArray(doc) };
   } catch { return { items: [], broken: true }; }
 }
 
@@ -362,6 +447,37 @@ function withNotesLock(targetApp, file, fn) {
   const tracked = next.finally(() => { if (map.get(key) === tracked) map.delete(key); });
   map.set(key, tracked);
   return tracked;
+}
+
+async function withNotesDiskLock(adapter, file, fn) {
+  const base = adapter?.getBasePath?.();
+  if (!base) return fn();
+  const fs = require('fs').promises;
+  const path = require('path');
+  const lock = path.join(base, path.dirname(file), '.notes-write.lock');
+  const until = Date.now() + 10000;
+  let fd;
+  while (!fd) {
+    try { fd = await fs.open(lock, 'wx'); }
+    catch (e) {
+      if (e.code !== 'EEXIST' || Date.now() >= until) throw e;
+      const info = await fs.readFile(lock, 'utf8').then(raw => JSON.parse(raw)).catch(() => null);
+      if (info?.pid && info.pid !== process.pid) {
+        try { process.kill(info.pid, 0); }
+        catch (err) { if (err.code === 'ESRCH') await fs.unlink(lock).catch(() => {}); }
+      }
+      await waitMs(50);
+    }
+  }
+  try {
+    await fd.writeFile(JSON.stringify({ pid: process.pid, owner: 'Obsidian', heartbeat_ts: Date.now() / 1000 }));
+    await fd.close();
+    fd = null;
+    return await fn();
+  } finally {
+    if (fd) await fd.close();
+    await fs.unlink(lock);
+  }
 }
 
 // 收藏由后台整份读改写 notes.json：跑的时候把这几篇的锁都占住，别和发弹幕 / 写批注互相盖掉。几把锁在同一拍里排队，不会互等
@@ -401,7 +517,7 @@ function appendNoteDanmaku({ adapter, plugin, app: explicitApp = null, notesPath
     return Promise.reject(new Error('当前环境不支持写入批注文件'));
   }
   const targetApp = explicitApp || (plugin && plugin.app) || null;
-  return withNotesLock(targetApp, notesPath, async () => {
+  const write = async () => {
     let disk = await readNotesDisk(adapter, notesPath);
     if (!disk.ok) {
       await waitMs(400);
@@ -443,7 +559,10 @@ function appendNoteDanmaku({ adapter, plugin, app: explicitApp = null, notesPath
     await adapter.write(notesPath, JSON.stringify(doc, null, 2) + '\n');
     try { plugin?.dataWatcher?.pollOnce?.()?.catch?.(() => {}); } catch {}
     return { entry, doc };
-  });
+  };
+  return withNotesLock(targetApp, notesPath, () => plugin?.withNotesDiskLock
+    ? plugin.withNotesDiskLock(notesPath, write)
+    : write());
 }
 
 function ensureStyle(doc) {
@@ -480,7 +599,17 @@ const CSS = [
   '.lb-dm-layer[hidden]{display:none!important;}',
   '.lb-dm-item{position:absolute;left:0;top:0;white-space:pre;will-change:transform;user-select:none;text-shadow:1px 0 1px #000,-1px 0 1px #000,0 1px 1px #000,0 -1px 1px #000;}',
   '.lb-dm-item.is-fixed{left:50%;}',
-  '.lb-dm-item.is-mine{box-shadow:0 0 0 1px rgb(255 255 255 / .9);border-radius:3px;padding:0 4px;}',
+  '.lb-dm-item.is-mine{box-shadow:0 0 0 1px rgb(255 255 255 / .9);border-radius:3px;padding:0 4px;z-index:1;}',
+  '.lb-dm-item.is-ai{box-shadow:0 0 0 1px #a6ddff;background:#13263adb;border-radius:5px;padding:0 6px;}',
+  '.lb-dm-item.is-ai[data-style=warm]{background:#ffe4bef0;box-shadow:none;color:#2e211a!important;text-shadow:none;}',
+  // 彩虹：字是渐变色（行内 color 是白的，要盖掉），描边换成 drop-shadow，不然黑描边会糊住渐变
+  '.lb-dm-item.is-ai[data-style=rainbow]{box-shadow:none;background:linear-gradient(90deg,#ff8fa3,#ffd166,#9bf6a5,#7cd8ff,#d3a4ff,#ff8fa3) 0 0/200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent!important;text-shadow:none;filter:drop-shadow(0 0 1px #000) drop-shadow(0 1px 1px #000);animation:lb-dm-flow 4s linear infinite;}',
+  '.lb-dm-item.is-ai[data-style=neon]{box-shadow:none;background:none;color:#d9f8ff!important;text-shadow:1px 0 1px #000,-1px 0 1px #000,0 1px 1px #000,0 -1px 1px #000,0 0 5px #0a84c9,0 0 9px #38d6ff,0 0 18px #b45cff;animation:lb-dm-glow 1.6s ease-in-out infinite alternate;}',
+  '.lb-dm-item.is-ai[data-style=bounce]{animation:lb-dm-hop .7s ease-in-out infinite alternate;}',
+  '@keyframes lb-dm-flow{to{background-position:-200% 0}}',
+  '@keyframes lb-dm-glow{to{filter:brightness(1.35) saturate(1.3)}}',
+  '@keyframes lb-dm-hop{to{translate:0 .22em}}',
+  '@media (prefers-reduced-motion:reduce){.lb-dm-item.is-ai{animation:none!important}}',
   '.lb-dm-flash{position:absolute;left:12px;bottom:56px;z-index:5;pointer-events:none;padding:2px 10px;border-radius:var(--lb-radius-pill);background:rgb(0 0 0 / .6);color:#fff;font-family:var(--lb-font-body);font-size:var(--lb-fs-small);opacity:0;transition:opacity .2s;}',
   '.is-lb-fullscreen .lb-dm-flash{bottom:68px;left:16px;}',
   '.lb-dm-flash.is-on{opacity:1;}',
@@ -496,6 +625,7 @@ const CSS = [
   '.lb-dm-val{min-width:3em;font-weight:400;color:#ddd;text-align:right;font-variant-numeric:tabular-nums}',
   '.lb-dm-seg{display:flex;gap:2px;flex:1;background:#ffffff14;border-radius:5px;padding:2px}',
   '.lb-dm-panel button:not(.lb-dm-x){height:25px;min-width:0;flex:1;box-shadow:none;border:0;padding:0 4px;border-radius:4px;font:inherit;color:#dedfe2;cursor:pointer;background:transparent}',
+  '.lb-dm-seg.is-many{min-width:0;gap:0}.lb-dm-panel .lb-dm-seg.is-many button{padding:0;font-size:12px;white-space:nowrap}',
   '.lb-dm-panel button:hover{color:white;background:#ffffff1a}',
   '.lb-dm-panel button[aria-pressed=true]{background:#ffffff1c;color:var(--dm-blue)}',
   '.lb-dm-panel button.lb-dm-close{flex:none;font-size:21px;height:22px;line-height:1;color:#ddde}',
@@ -647,7 +777,7 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
   const itemKey = String(meta.item_id || ('bili-' + sid));
   const notesDoc = await readNotes(adapter, notesPath);
   if (notesDoc.broken) console.error('[lb] ' + notesPath + ' 读不懂，先不播批注弹幕');
-  const mine = notesDoc.items;
+  const mine = annotationItems(notesDoc.doc, video.duration);
   if (media.isConnected === false || video.isConnected === false) return null;   // 读的工夫里这篇被重画了
   if (media.__lbDanmakuPending !== attachToken) return null;                     // 读盘期间已切到下一集或被显式卸载：直接放弃，绝不碰当前控制器
   if (media.__lbDanmaku) return media.__lbDanmaku.sid === sid ? media.__lbDanmaku : null;
@@ -725,7 +855,7 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
     return { sync: s => { input.value = String(toVal(s[key])); input.style?.setProperty?.('--fill', (Number(input.value)-min)/(max-min)*100 + '%'); val.textContent = Math.round(s[key] * 100) + '%'; }, input };
   };
   const seg = (label, list, key) => {
-    const r = row(label), box = div(doc, 'lb-dm-seg'); r.appendChild(box);
+    const r = row(label), box = div(doc, 'lb-dm-seg' + (list.length > 4 ? ' is-many' : '')); r.appendChild(box);
     const bs = list.map(([v, text]) => { const b = btn(doc, 'lb-dm-opt', text); b.addEventListener('click', () => setSetting({ [key]: v }, true)); box.appendChild(b); return [v, b]; });
     return { sync: s => { for (const [v, b] of bs) b.setAttribute('aria-pressed', String(s[key] === v)); }, buttons: bs };
   };
@@ -739,6 +869,7 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
   const ctlOpacity = range('不透明度', 10, 100, 5, 'opacity', v => Math.round(v * 100), x => Number(x) / 100);
   const ctlScale = range('弹幕字号', 50, 200, 10, 'scale', v => Math.round(v * 100), x => Number(x) / 100);
   const ctlSpeed = seg('弹幕速度', SPEEDS, 'speed');
+  const ctlAi = seg('AI 弹幕', AI_STYLES, 'aiStyle');
   const editor = div(doc, 'lb-dm-rule');
   const modeRow = div(doc, 'lb-dm-rule-mode');
   modeRow.appendChild(div(doc, '', '全局屏蔽词'));
@@ -850,9 +981,10 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
     clearTimeout(flashTimer); flashTimer = setTimeout(() => flash.classList.remove('is-on'), 1400);
   };
   const updateCount = () => {
-    const nMine = engine.items.reduce((n, d) => n + (d.mine ? 1 : 0), 0);
+    const nMine = new Set(engine.items.filter(d => d.mine && !d.ai).map(d => d.annotId || d.id)).size;
+    const nAI = new Set(engine.items.filter(d => d.ai).map(d => d.annotId)).size;
     const head = origState === 'ok' ? `原弹幕 ${orig.length} 条` : origState === 'failed' ? `原弹幕没读出来（${origError}）` : '这条视频没存下原弹幕';
-    count.textContent = `${head} · 我的 ${nMine} 条` + (notesDoc.broken ? `（${NOTES_FILE} 读不懂，先没播）` : '');
+    count.textContent = `${head} · 我的 ${nMine} 条${nAI ? ` · AI ${nAI} 条` : ''}` + (notesDoc.broken ? `（${NOTES_FILE} 读不懂，先没播）` : '');
   };
 
   const placePanel = () => {
@@ -897,7 +1029,8 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
     engine.setSettings(preview ? previewSettings(s) : s);
     if (s.on) { if (!wasOn) syncTo(); startLoop(); }
     else { stopLoop(); engine.clear(); }
-    ctlOpacity.sync(s); ctlScale.sync(s); ctlArea.sync(s); ctlSpeed.sync(s);
+    ctlOpacity.sync(s); ctlScale.sync(s); ctlArea.sync(s); ctlSpeed.sync(s); ctlAi.sync(s);
+    for (const r of engine.live) if (r.d.ai) engine.paintStyle(r.el, r.d);   // 正飘着的也当场换
     for (const [k, b] of blockBtns) b.setAttribute('aria-pressed', String(s.block[k]));
     updateCount();
   }
@@ -935,19 +1068,28 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
     const cur = new Map(engine.items.filter(d => d.mine).map(d => [d.id, d]));
     const now = curTime(), on = settingsOf(plugin).on;
     const fresh = [];
+    const forcedIds = new Set(justSentIds);
     for (const d of next) {
-      const forced = justSentIds.has(d.id);
-      if (forced) justSentIds.delete(d.id);
+      const forced = forcedIds.has(d.annotId || d.id);
+      if (forced) justSentIds.delete(d.annotId || d.id);
       const old = cur.get(d.id);
-      if (old && old.text === d.text && old.time === d.time) { cur.delete(d.id); continue; }
+      if (old && old.text === d.text && old.time === d.time && old.author === d.author && old.ai === d.ai && old.style === d.style) { cur.delete(d.id); continue; }
       if (old) { engine.removeItem(old); cur.delete(d.id); }
-      else if (on && (forced || Math.abs(d.time - now) <= 3)) { fresh.push(d); continue; }
+      else if (on && (forced || (d.segment ?? 0) === 0 && Math.abs(d.time - now) <= 3)) { fresh.push(d); continue; }
       const idx = upperBound(engine.items, d.time); engine.items.splice(idx, 0, d); if (idx <= engine.next) engine.next++;
       // 改了字的那条如果此刻本该在画面上：按原出发时间放回去
       if (on && old && d.time <= engine.t && engine.t - d.time < engine.dur) engine.emit(d, d.time);
     }
     for (const old of cur.values()) engine.removeItem(old);
-    for (const d of fresh) { if (Math.abs(engine.t - now) > 0.25) engine.reset(now); engine.insertNow(d, now); }
+    if (fresh.length && Math.abs(engine.t - now) > 0.25) engine.reset(now);
+    for (const d of fresh) {
+      if (d.delay > 0) {
+        const remaining = Number.isFinite(video.duration) ? Math.max(0, video.duration - now - .05) : Infinity;
+        engine.insertNow(d, now + Math.min(d.delay, remaining * d.segment / (d.segments - 1)), false);
+      } else {
+        engine.insertNow(d, now);
+      }
+    }
     if (on && video.paused) engine.place(engine.t);
     updateCount();
   }
@@ -956,7 +1098,7 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
   if (ws && typeof ws.on === 'function') {
     wsRef = ws.on(ANNOT_EVENT, (id, data) => {
       if (String(id || '') !== itemKey || !alive()) return;
-      try { setMine(annotationItems(data)); } catch (e) { console.error('[lb] 批注弹幕没换上', e); }
+      try { notesDoc.doc = data; setMine(annotationItems(data, video.duration)); } catch (e) { console.error('[lb] 批注弹幕没换上', e); }
     });
   }
 
@@ -972,7 +1114,7 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
     if (ws && typeof ws.trigger === 'function') {
       try { ws.trigger(ANNOT_EVENT, itemKey, payload); } catch (e) { console.error('[lb] 弹幕事件广播出错', e); }
     }
-    if (justSentIds.has(res.entry.id)) setMine(annotationItems(payload));
+    if (justSentIds.has(res.entry.id)) { notesDoc.doc = payload; setMine(annotationItems(payload, video.duration)); }
     showFlash(settingsOf(plugin).on ? '已发送弹幕' : '已发送弹幕（当前隐藏，按 D 显示）');
     return res.entry;
   }
@@ -1163,13 +1305,16 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
   const onPlay = () => { lastVt = -1; startLoop(); };
   const onPause = () => { stopLoop(); if (settingsOf(plugin).on) engine.place(engine.t); };
   const onSeeked = () => { syncTo(); if (!video.paused) startLoop(); };
+  const onDuration = () => { setMine(annotationItems(notesDoc.doc, video.duration)); syncTo(); };
   const onReset = () => { engine.t = 0; syncTo(); };
   video.addEventListener('play', onPlay);
   video.addEventListener('playing', onPlay);
   video.addEventListener('pause', onPause);
-  video.addEventListener('ended', onPause);
+  const onEnded = () => { stopLoop(); engine.clear(); };
+  video.addEventListener('ended', onEnded);
   video.addEventListener('seeked', onSeeked);
   video.addEventListener('emptied', onReset);
+  video.addEventListener('durationchange', onDuration);
   const RO = win && win.ResizeObserver;
   if (typeof RO === 'function') { try { ro = new RO(() => measureLayer()); ro.observe(slide); } catch { ro = null; } }
 
@@ -1195,7 +1340,7 @@ async function attach({ plugin, media, video, note = null, bar = null, itemId = 
       video.removeEventListener('play', markActive);
       if (doc.__lbActiveMedia === media) doc.__lbActiveMedia = null;
       doc.removeEventListener('pointerdown', onDocDown, true);
-      for (const [t, fn] of [['play', onPlay], ['playing', onPlay], ['pause', onPause], ['ended', onPause], ['seeked', onSeeked], ['emptied', onReset]]) video.removeEventListener(t, fn);
+      for (const [t, fn] of [['play', onPlay], ['playing', onPlay], ['pause', onPause], ['ended', onEnded], ['seeked', onSeeked], ['emptied', onReset], ['durationchange', onDuration]]) video.removeEventListener(t, fn);
       engine.clear();
       for (const el of [layer, flash, panel, fsBox, toggleBtn, menuBtn]) { try { if (el) el.remove(); } catch {} }
       media.classList.remove('lb-dm-off');
@@ -1224,7 +1369,7 @@ function broadcast() {
 function destroyAll() { for (const c of [...live]) c.destroy(); xmlCache.clear(); }
 
 module.exports = {
-  withNotesLocks,
+  withNotesLocks, withNotesDiskLock,
   attach, appendNoteDanmaku, previewSettings, PREVIEW_K_MIN, destroyAll, broadcast, normalizeSettings, parseXml, parseAdv, sourceIdOf, annotationItems, readNotes, Engine,
-  controllers: live, DEFAULTS, AREAS, SPEEDS, NOTES_FILE, ANNOT_EVENT, ADV_MAX, AWAKE_MS, SCROLL_SEC, FIX_SEC, MAX_LIVE, estimateWidth, lowerBound, upperBound,
+  controllers: live, DEFAULTS, AREAS, SPEEDS, AI_STYLES, NOTES_FILE, ANNOT_EVENT, ADV_MAX, AWAKE_MS, SCROLL_SEC, FIX_SEC, MAX_LIVE, estimateWidth, lowerBound, upperBound,
 };

@@ -34,14 +34,20 @@ from . import mcp_tools  # noqa: E402
 
 TOOLS = mcp_tools.TOOLS
 _POLICY: dict[str, Any] = {}
+_LOCAL_CONTEXT = None
 
 
 def _ctx() -> "mcp_tools.Ctx":
+    global _LOCAL_CONTEXT
     import time
     now = time.monotonic()
     if not _POLICY or now - _POLICY["at"] > 5:   # 设置里改了开放的文件夹：5 秒内生效
         _POLICY.update(at=now, policy=mcp_tools.local_policy())
-    return mcp_tools.Ctx(policy=_POLICY["policy"], local=True, who="本机")
+    if _LOCAL_CONTEXT is None:
+        _LOCAL_CONTEXT = mcp_tools.local_context(policy=_POLICY["policy"])
+    _LOCAL_CONTEXT.policy = _POLICY["policy"]
+    _LOCAL_CONTEXT.actor = mcp_tools.local_context(policy=_POLICY["policy"]).actor   # 设置里改了名字，不重连也跟上
+    return _LOCAL_CONTEXT
 
 
 def _log(*parts: Any) -> None:
@@ -105,7 +111,7 @@ def _handle_initialize(request_id: Any, params: dict[str, Any]) -> None:
 
 
 def _handle_tools_list(request_id: Any, params: dict[str, Any]) -> None:
-    _result(request_id, {"tools": mcp_tools.listed_tools()})   # 1218：开关关着的功能（个人 Wiki）不列
+    _result(request_id, {"tools": mcp_tools.listed_tools(_ctx())})   # 1218：开关关着的功能（个人 Wiki）不列
 
 
 def _handle_tools_call(request_id: Any, params: dict[str, Any]) -> None:

@@ -91,6 +91,64 @@ const settle = async () => { for (let i = 0; i < 6; i++) await tick(1); };
 const key = (E, target, k, extra = {}) => { const e = E.dom.event('keydown', { key: k, bubbles: true, ...extra }); target.dispatchEvent(e); return e; };
 
 (async () => {
+  {
+    const lines = [
+      ('先看左上角。再看右下角；那里有移动的色块。'.repeat(3)).slice(0, 50),
+      '甲乙丙丁戊己庚辛壬癸'.repeat(12),
+      '长'.repeat(600),
+      '甲'.repeat(31) + ' https://example.invalid/clip 12,345 👩‍💻 ' + '乙'.repeat(42),
+    ];
+    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    const counts = lines.map((text, i) => {
+      const id = 'synthetic-' + i;
+      const doc = { annotations: [{ id, text, video_t: 29, by: 'ai:reviewbot', author: 'ReviewBot' }] };
+      const items = DM.annotationItems(doc, 30);
+      assert.equal(doc.annotations[0].text, text);
+      assert.ok(items.every((d, j) => d.time < 30 && d.ai && d.annotId === id &&
+        [...segmenter.segment(d.text)].length <= 40 && (!j || d.time > items[j - 1].time)));
+      assert.equal(new Set(items.map(d => d.id)).size, items.length);
+      assert.deepEqual(DM.annotationItems({ ...doc, deleted: [id] }, 30), []);
+      const merged = items.map(d => d.text).join('').replace(/\s/gu, '');
+      if (i === 2) {
+        assert.equal(merged, text.slice(0, 199) + '…', 'only the planned display tail is omitted');
+      } else {
+        assert.equal(merged, text.replace(/\s/gu, ''), 'punctuation and visible text survive splitting');
+      }
+      if (i === 0) assert.equal(items.length, 2);
+      if (i === 2) assert.ok(items.length === 5 && items.at(-1).text.endsWith('…'));
+      if (i === 3) for (const token of ['https://example.invalid/clip', '12,345', '👩‍💻']) assert.ok(items.some(d => d.text.includes(token)));
+      return items.length;
+    });
+    // 1230 真库实测：原弹幕一多，用户 / AI 的弹幕整条或后几段被挤没。每行都塞满时也要全部出来，挡路的原弹幕让开、不叠字
+    const wall = [];
+    for (let t = 0; t < 14; t += 0.1) wall.push({ time: +t.toFixed(1), mode: 'scroll', size: 25, color: 0xffffff, text: '哈哈哈哈哈哈哈哈', mine: false });
+    const own = DM.annotationItems({ annotations: [
+      { id: 'me', text: '一二三四五六七八九十'.repeat(12), video_t: 5 },
+      { id: 'ai', text: '看这里', video_t: 6, by: 'ai:reviewbot', author: 'ReviewBot', dm_style: 'rainbow' },
+      { id: 'ai2', text: '没选样式', video_t: 11, by: 'ai:reviewbot', author: 'ReviewBot', dm_style: 'nope' },
+    ] }, 60);
+    const busy = new DM.Engine(makeDom().document.body.createEl('div'), { measure: (s, px) => String(s).length * px });
+    busy.resize(492, 277); busy.setItems([...wall, ...own].sort((a, b) => a.time - b.time)); busy.reset(0);
+    const shown = new Set();
+    for (let t = 0; t <= 14; t += 0.05) {
+      busy.frame(t);
+      for (const r of busy.live) if (r.d.mine) shown.add(r.d.id);
+      for (const r of busy.live.filter(x => x.d.mine)) for (const q of busy.live) {
+        if (q === r || q.dead || q.lane !== r.lane) continue;
+        const xr = busy.W - (t - r.start) * r.v, xq = busy.W - (t - q.start) * q.v;
+        assert.ok(xq + q.w <= xr + 1 || xr + r.w <= xq + 1, '自己的弹幕从进来到出去都不和同一行的别条叠字');
+      }
+    }
+    assert.equal(shown.size, own.length, '满屏原弹幕时，自己的每一段、AI 的每一条都要飘出来');
+    // 样式：AI 自己选的 → 播放器里统一改 → 拨回；不认识的当蓝底；用户自己的弹幕不受影响
+    assert.deepEqual(own.filter(d => d.ai).map(d => d.style), ['rainbow', 'blue']);
+    const el = makeDom().document.body.createEl('div'), aiItem = own.find(d => d.id === 'ai');
+    busy.paintStyle(el, aiItem); assert.equal(el.getAttribute('data-style'), 'rainbow');
+    busy.setSettings({ aiStyle: 'neon' }); busy.paintStyle(el, aiItem); assert.equal(el.getAttribute('data-style'), 'neon');
+    busy.paintStyle(el, own.find(d => !d.ai)); assert.equal(el.getAttribute('data-style'), null);
+    assert.equal(DM.normalizeSettings({ aiStyle: 'x' }).aiStyle, 'auto');
+    console.log('长弹幕分段：50 字、120 字无标点、600 字、网址数字表情 ' + counts.join(' / ') + '；墓碑撤下全部分段');
+  }
   // ── ① 解析 ──
   {
     const items = DM.parseXml(xmlOf([
@@ -131,14 +189,14 @@ const key = (E, target, k, extra = {}) => { const e = E.dom.event('keydown', { k
   }
   // ── 设置：缺的补默认、越界夹住、不认识的就近取档 ──
   {
-    assert.deepEqual(DM.normalizeSettings(undefined), { on: true, opacity: 0.9, scale: 1, area: 0.5, speed: 1, block: { scroll: false, top: false, bottom: false } });
+    assert.deepEqual(DM.normalizeSettings(undefined), { on: true, opacity: 0.9, scale: 1, area: 0.5, speed: 1, block: { scroll: false, top: false, bottom: false }, aiStyle: 'auto' });
     const filter = new DM.Engine({ownerDocument:{},clientWidth:720,clientHeight:405});
     filter.setSettings({rules:[{text:'[unclosed',regex:true},{text:'高级.*两行',regex:true},{text:'普通 词',regex:false}]});
     assert.equal(filter.filters.length,2);
     assert.ok(filter.filters[0]('高级弹幕\n静态两行'));
     assert.ok(filter.filters[1]('普通\r\n词'));
     const s = DM.normalizeSettings({ on: false, opacity: 5, scale: 0.1, area: 0.3, speed: 9, block: { top: 1 } });
-    assert.deepEqual(s, { on: false, opacity: 1, scale: 0.5, area: 0.25, speed: 1.7, block: { scroll: false, top: true, bottom: false } });
+    assert.deepEqual(s, { on: false, opacity: 1, scale: 0.5, area: 0.25, speed: 1.7, block: { scroll: false, top: true, bottom: false }, aiStyle: 'auto' });
     assert.equal(DM.sourceIdOf('bili-BV1aa4a1a7a1', ''), 'BV1aa4a1a7a1');
     assert.equal(DM.sourceIdOf('bili-BV1x_p2', ''), 'BV1x_p2');
     assert.equal(DM.sourceIdOf('xhs-abc', 'app://x/_archive/bilibili/BV1/raw/v0001/assets/video.mp4'), '', '有 item_id 而且不是 bili-：不认');
@@ -310,10 +368,13 @@ const key = (E, target, k, extra = {}) => { const e = E.dom.event('keydown', { k
     assert.ok(mineRec && mineRec.el.classList.contains('is-mine'), '立刻飘出来、带 is-mine 细框');
     assert.equal(mineRec.d.text, '刚写的 一条批注', '换行压成空格');
     assert.match(c.panel.textContent, /我的 2 条/);
-    // 很长的批注只飘前 40 个字
+    // 只在播放层拆成多段，原批注不截断。
     const long = '长'.repeat(60);
     W.trigger('link-brain:annotations', 'bili-' + SID, { annotations: [...notes1.annotations, { id: 'a6', ts: 'x', text: long, video_t: 100 }], deleted: [] });
-    assert.equal(c.engine.items.find(d => d.id === 'a6').text, '长'.repeat(40) + '…');
+    const parts = c.engine.items.filter(d => d.annotId === 'a6');
+    assert.ok(parts.length > 1 && parts.length <= 5);
+    assert.equal(new Set(parts.map(d => d.id)).size, parts.length);
+    assert.ok(parts.every((d, i) => [...d.text].length <= 40 && (!i || d.time > parts[i - 1].time)));
     // 删掉 a5（墓碑）、改 a2 的字：撤下 / 换字
     W.trigger('link-brain:annotations', 'bili-' + SID, { annotations: [notes1.annotations[0], { ...notes1.annotations[1], text: '改过的' }, notes1.annotations[2]], deleted: ['a3', 'a5'] });
     assert.ok(!c.engine.items.some(d => d.id === 'a5') && !c.engine.live.some(r => r.d.id === 'a5'), '删掉的撤下');

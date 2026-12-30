@@ -95,10 +95,15 @@ def find_visible_by_item_id(item_id: str, root: Path | None = None) -> list[Path
     `_` / `.` 开头的子目录（_media 之类）不看；每个文件只读开头一段，frontmatter 就在那。
     1029：默认从各来源共用的上层 `Web/` 扫（B 站笔记在 `Web/Bilibili`）。
     """
+    return visible_by_ids({item_id}, root).get(item_id, []) if item_id else []
+
+
+def visible_by_ids(ids: set[str], root: Path | None = None) -> dict[str, list[Path]]:
+    """批量删除共用一次遍历。只解析可能命中的 YAML，保留改名和重复笔记。"""
     root = root or storage.visible_root()
-    if not root.is_dir() or not item_id:
-        return []
-    hits = []
+    hits: dict[str, list[Path]] = {}
+    if not root.is_dir():
+        return hits
     for p in root.rglob("*.md"):
         if any(part.startswith(("_", ".")) for part in p.relative_to(root).parts[:-1]):
             continue
@@ -107,9 +112,13 @@ def find_visible_by_item_id(item_id: str, root: Path | None = None) -> list[Path
                 head = fh.read(16384)
         except OSError:
             continue
-        if item_id in head and frontmatter_item_id(head) == item_id:
-            hits.append(p)
-    return sorted(hits, key=lambda p: p.stat().st_mtime, reverse=True)
+        if any(key in head for key in ids):
+            key = frontmatter_item_id(head)
+            if key in ids:
+                hits.setdefault(key, []).append(p)
+    for paths in hits.values():
+        paths.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return hits
 
 
 def resolve_visible_path(visible_dir: Path, title: str, source_id: str, item_id: str) -> Path:
@@ -776,6 +785,44 @@ def _find_in_text(html_text: str, needle: str, start: int = 0, end: int | None =
     return -1
 
 
+_READ_BLOCK = re.compile(r'<(?:p|p data-p="\d+"|h2 class="lb-note-title"|div class="lb-comment-(?:text|asr)")>(.*?)</(?:p|h2|div)>', re.S)
+
+
+def _phrase_hits(layer: str, esc: str):
+    """与插件的正文、标题、评论和语音文本节点顺序一致。已划的也计数。"""
+    for block in _READ_BLOCK.finditer(layer):
+        for part in re.finditer(r'<mark[^>]*>.*?</mark>|<[^>]+>|[^<]+', block[1], re.S):
+            start = block.start(1) + part.start()
+            mark = ANY_MARK_RE.fullmatch(part[0])
+            if mark and mark[2] == esc:
+                yield start, start + len(part[0]), True
+            elif not part[0].startswith("<"):
+                for m in re.finditer(re.escape(esc), part[0]):
+                    yield start + m.start(), start + m.end(), False
+
+
+def _restore_marks(content: str, old: str | None) -> str:
+    # 先按所在段和原文匹配，避免新补的转写或楼中楼改变全篇序号。
+    from collections import defaultdict, deque
+    if not old or ("<mark" not in old and "==" not in old):
+        return content
+    blocks = defaultdict(deque)
+    preserved = set()
+    for m in _READ_BLOCK.finditer(old or ""):
+        clean = ANY_MARK_RE.sub(r"\2", m[0])
+        blocks[clean].append(m[0])
+    def restore_block(m):
+        if not blocks.get(m[0]):
+            return m[0]
+        previous = blocks[m[0]].popleft()
+        if previous != m[0]:
+            preserved.update(collect_highlights(previous))
+        return previous
+    content = _READ_BLOCK.sub(restore_block, content)
+    missing = [p for p in collect_highlights(old) if p not in preserved]
+    return reapply_highlights(content, missing, collect_highlight_colors(old)) if missing else content
+
+
 def reapply_highlights(content: str, highlights: list[str], colors: dict[str, str] | None = None) -> str:
     """重渲染后把重点贴回去，包成 `<mark>`。
 
@@ -795,7 +842,7 @@ def reapply_highlights(content: str, highlights: list[str], colors: dict[str, st
     return content
 
 
-def set_highlights(item_id: str, phrases: list[str], *, remove: bool = False, color: str | None = None) -> dict[str, Any]:
+def set_highlights(item_id: str, phrases: list[str], *, remove: bool = False, color: str | None = None, occurrences: list[int] | None = None) -> dict[str, Any]:
     """给一篇笔记正文加 / 去几处高亮，一次读、全部改完再原子写一次（批次 D · N10）。
 
     返回 {changed: [...], missing: [...], already: [...], visible: Path}。加 = 只在 content 层的标签外文字里找；
@@ -811,13 +858,35 @@ def set_highlights(item_id: str, phrases: list[str], *, remove: bool = False, co
     text = visible.read_text(encoding="utf-8")
     out: dict[str, Any] = {"changed": [], "missing": [], "already": [], "visible": visible}
     new = text
-    for raw in phrases:
+    if occurrences is not None and len(occurrences) != len(phrases):
+        out["missing"] = list(phrases)
+        return out
+    # 选区按文档顺序传入，倒序落笔，避免先包住长句改变后面短句的序号。
+    positions = reversed(range(len(phrases))) if occurrences else range(len(phrases))
+    for pos in positions:
+        raw = phrases[pos]
         phrase = (raw or "").strip()
         if not phrase:
             continue
         esc = _safe(phrase)
         marked = mark_open(color) + esc + "</mark>"
         any_marked = re.compile(r'<mark(?:\s+class="lb-hl-[a-z]+")?>' + re.escape(esc) + "</mark>")
+        if occurrences:
+            layer = existing_content_layer(new) or ""
+            hits = list(_phrase_hits(layer, esc))
+            ordinal = occurrences[pos]
+            if not 0 <= ordinal < len(hits) or (remove and not hits[ordinal][2]):
+                out["missing"].append(phrase)
+                continue
+            a, b, _ = hits[ordinal]
+            base = new.index(layer)
+            replacement = esc if remove else marked
+            if layer[a:b] == replacement:
+                out["already"].append(phrase)
+                continue
+            new = new[:base+a] + replacement + new[base+b:]
+            out["changed"].append(phrase)
+            continue
         if remove:
             if not any_marked.search(new):
                 out["missing"].append(phrase)
@@ -843,10 +912,16 @@ def set_highlights(item_id: str, phrases: list[str], *, remove: bool = False, co
             continue
         new = new[:idx] + marked + new[idx + len(esc):]
         out["changed"].append(phrase)
+    if occurrences:
+        for key in ("changed", "already", "missing"):
+            out[key].reverse()
     if new != text:
         try:
-            _record_highlight_times(source, src_id, out["changed"], remove=remove)
-        except OSError as exc:   # 1101 自查：时刻只是批注区显示用，notes.json 写不进去也照样把重点划上
+            changes = out["changed"]
+            if remove:
+                changes = [p for p in changes if p not in collect_highlights(existing_content_layer(new))]
+            _record_highlight_times(source, src_id, changes, remove=remove)
+        except (OSError, storage.LockBusy) as exc:   # 1101 自查：时刻只是批注区显示用，notes.json 写不进去也照样把重点划上
             print(f"[highlight] 划的时刻没记上：{exc}", file=sys.stderr)
         storage.atomic_write_text(visible, new)
     return out
@@ -856,30 +931,31 @@ def _record_highlight_times(source: str, src_id: str, phrases: list[str], *, rem
     """1031 作者：批注区里的摘录要写「人 · 时间」——划的时刻记进 notes.json 的 highlights（[{text, ts}]，FORMAT 里已有这个字段）。
     换色不改时刻；取消就把那条抹掉。notes.json 读坏了就不记（时间只是显示，不为它动坏文件），重点照样划上。"""
     from . import note as note_mod
-    try:
-        data = note_mod.load_notes(source, src_id)
-    except note_mod.NotesCorrupt:
-        return
-    raw = data.get("highlights")
-    rows = [h for h in raw if isinstance(h, dict) and h.get("text")] if isinstance(raw, list) else []
-    texts = {str(h["text"]) for h in rows}
-    if remove:
-        gone = set(phrases)
-        kept = [h for h in rows if str(h["text"]) not in gone]
-        if len(kept) == len(rows):
+    with note_mod.notes_lock(source, src_id):
+        try:
+            data = note_mod.load_notes(source, src_id)
+        except note_mod.NotesCorrupt:
             return
-        rows = kept
-    else:
-        now = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
-        new_rows = [{"text": p, "ts": now} for p in phrases if p not in texts]
-        if not new_rows:
-            return
-        rows += new_rows
-    if rows:
-        data["highlights"] = rows
-    else:
-        data.pop("highlights", None)
-    note_mod.save_notes(source, src_id, data)
+        raw = data.get("highlights")
+        rows = [h for h in raw if isinstance(h, dict) and h.get("text")] if isinstance(raw, list) else []
+        texts = {str(h["text"]) for h in rows}
+        if remove:
+            gone = set(phrases)
+            kept = [h for h in rows if str(h["text"]) not in gone]
+            if len(kept) == len(rows):
+                return
+            rows = kept
+        else:
+            now = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+            new_rows = [{"text": p, "ts": now} for p in phrases if p not in texts]
+            if not new_rows:
+                return
+            rows += new_rows
+        if rows:
+            data["highlights"] = rows
+        else:
+            data.pop("highlights", None)
+        note_mod.save_notes(source, src_id, data)
 
 
 def set_highlight(item_id: str, phrase: str, *, remove: bool = False) -> tuple[Path, bool]:
@@ -1221,7 +1297,7 @@ def render_visible_md(
     content = render_content_block(source=source, manifest=manifest, meta=meta, object_rel=object_rel)
     # Owner 在正文里划的 ==重点== 要跨重渲染活下来（2026-09-05 定的）
     _layer = existing_content_layer(existing_text)
-    content = reapply_highlights(content, collect_highlights(_layer), collect_highlight_colors(_layer))
+    content = _restore_marks(content, _layer)
     # 原文 · 机读版 放**正文之上**（Owner 2026-09-17：这条入口该在顶上，不该沉到底）。
     # 包一层无框 callout [!lb-topbar] 只为能上样式（内部链接在 callout 里照样解析）——
     # 否则纯 markdown 链接吃主题默认色，Owner 反馈"发灰"。
@@ -1292,6 +1368,8 @@ def suggested_link_url(raw: Any) -> str:
 
 def link_label(url: str, limit: int = 60) -> str:
     """链接的显示文字：去掉 http(s):// 和结尾的 /，太长截断；转义会被当成强调的 * _。"""
+    from .agentmd import public_links
+    url = public_links(url)
     text = re.sub(r"^https?://", "", url, flags=re.I).rstrip("/") or url
     if len(text) > limit:
         text = text[: limit - 1] + "…"
@@ -1556,7 +1634,31 @@ def render_agent_md(
         if len(text) <= AGENT_SOFT_LIMIT or squeezable <= max(AGENT_SOFT_LIMIT - (len(text) - squeezable), AGENT_MIN_ROOM):
             break
     # 1001 审计 C-2：正文/评论/识图都是别人写的，机读版整份过清洗，别让 Dataview 当代码执行
-    return mdsafe.neutralize(text) + "\n"
+    return mdsafe.neutralize(agentmd.public_links(text)) + "\n"
+
+
+def export_text(agent: Path) -> str:
+    """旧机读版可能已截掉作者回复，用存档原文重新排版，不调用模型。"""
+    saved = agent.read_text(encoding="utf-8")
+    obj = agent.parent.parent
+    if obj.parent.name == "xiaohongshu" and (obj / "meta.json").is_file():
+        meta = storage.read_json(obj / "meta.json")
+        raw = obj / "raw" / f"v{meta['current_version']:04d}" / "source.json"
+        if raw.is_file():
+            vision = agent.with_name("vision.json")
+            fresh = render_agent_md(source=storage.read_json(raw), meta=meta,
+                vision=storage.read_json(vision) if vision.is_file() else {},
+                extracted=llm_mod.extracted_data(llm_mod.load_extracted(obj.parent.name, obj.name)))
+            # 转写、画面文字和附件由归档阶段另行载入，保留原机读版的其他节。
+            for heading in ("图片 OCR", "评论"):
+                section = re.compile(rf"^## {heading}\n.*?(?=^## |\Z)", re.M | re.S)
+                match = section.search(fresh)
+                if match:
+                    if section.search(saved):
+                        saved = section.sub(lambda _: match[0].rstrip() + "\n\n", saved, count=1)
+                    else:
+                        saved += "\n\n" + match[0]
+    return saved
 
 
 def all_comments_section(source_key: str, source_id: str, label: str = "") -> str:

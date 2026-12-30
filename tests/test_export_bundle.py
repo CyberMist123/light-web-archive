@@ -17,7 +17,7 @@ def fixture(tmp_path, monkeypatch):
         {"role": "note_image", "file": "raw/v0001/assets/a.webp"},
         {"role": "note_image", "file": "raw/v0001/assets/missing.webp"},
     ]}))
-    item = {"id": "example", "title": "测试资料", "agent_md": "_archive/xiaohongshu/example/derived/agent.md", "note": "Web/a.md", "url": "https://example.org/note"}
+    item = {"id": "example", "title": "测试资料", "agent_md": "_archive/xiaohongshu/example/derived/agent.md", "note": "Web/a.md", "published": "2026-12-01", "summary": "一行概要", "url": "https://example.org/note?xsec_token=secret"}
     (tmp_path / "_archive/catalog-data.json").write_text(json.dumps({"items": [item]}))
     return item, obj
 
@@ -28,7 +28,10 @@ def test_portable_images_and_text_only(tmp_path, monkeypatch):
     assert result["images"] == 1 and len(result["missing"]) == 1
     with ZipFile(result["path"]) as archive:
         assert archive.read("images/01-0001.webp") == b"original image bytes"
-        assert "images/01-0001.webp" in archive.read("测试资料_未知作者_小红书.md").decode()
+        idx = archive.read("索引.md").decode()
+        assert "2026-12-01" in idx and "一行概要" in idx and "example" in idx
+        assert b"secret" not in archive.read("01-测试资料_未知作者_小红书.md")
+        assert "images/01-0001.webp" in archive.read("01-测试资料_未知作者_小红书.md").decode()
         assert "未能打包" in archive.read("索引.md").decode()
         assert archive.read("回答与摘录.md").decode() == "答案及证据"
     result = export_bundle(["example"], False)
@@ -49,7 +52,7 @@ def test_export_bundle_includes_attachments_and_fulltext(tmp_path, monkeypatch):
         assert archive.read("attachments/01-指南.pdf") == b"%PDF-1.4 demo"
         assert "附件正文" in archive.read("attachments/01-指南.md").decode()
         assert not any(n.endswith("meta.json") for n in archive.namelist())
-        md = archive.read("测试资料_未知作者_小红书.md").decode()
+        md = archive.read("01-测试资料_未知作者_小红书.md").decode()
         assert "## 附件" in md and "指南.pdf" in md
 
 
@@ -96,6 +99,7 @@ def full(obj, monkeypatch):
     (obj["dir"] / "derived" / "agent.md").write_text("# 正文\n```dataviewjs\nboom()\n```\n", encoding="utf-8")
     note_mod.save_notes(obj["source"], obj["source_id"], {"starred": True, "annotations": [
         {"id": "a1", "text": "活着的批注", "ts": "2026-10-01T10:00:00"},
+        {"id": "ai-entry", "text": "模型留下的批注", "by": "ai:reviewbot", "author": "ReviewBot"},
         {"id": "a2", "text": "墓碑批注", "ts": "2026-10-02T10:00:00"},
         {"id": "a3", "text": "  ", "ts": "2026-10-03T10:00:00"}], "deleted": ["a2"]})
     return obj, files
@@ -120,6 +124,11 @@ def test_note_zip_full(full):
         assert f"{top}/attachments/速查表.pdf" in names and f"{top}/attachments/速查表.md" in names
         ann = z.read(f"{top}/批注.md").decode()
         assert "活着的批注" in ann and "墓碑批注" not in ann
+        assert "ReviewBot · 模型留下的批注" in ann and "AI · " not in ann
+        notes = note_mod.load_notes(obj["source"], obj["source_id"])
+        printable = note_print._annots_html(notes)
+        assert 'ReviewBot</span>模型留下的批注' in printable
+        assert "墓碑批注" not in printable
         assert "```dataviewjs" not in z.read(f"{top}/正文与识图.md").decode()
         idx = z.read(f"{top}/索引.md").decode()
         assert "笔记页.pdf 没生成" in idx

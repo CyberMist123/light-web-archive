@@ -147,7 +147,27 @@ def note_floors(state: dict[str, Any] | None, setting: int | None = None) -> int
     复核：不再取 min(它, 现在的设置)——设置怎么改（调低再调高）都不改变旧任务的资格，不重新放出 / 收回旧缺口；
     这篇真被读到（新入库 / 补评论）时按 max(它, 现在的设置) 读并记下。已存的评论一条不删。setting 只为老调用方保留。"""
     del setting
-    return recorded_floors(state)
+    return max(recorded_floors(state), _full_depth(state))
+
+
+def _full_depth(state):
+    # 手动已翻到底的帖，补齐已读楼内的回复，不再向下翻新楼。
+    full = (state or {}).get("full") or {}
+    return _int(full.get("floors")) if full.get("reached_end") else 0
+
+
+def _auto_scope(source, floors, state, cap):
+    sc = scope(source, floors, state)
+    if cap > 0 and _full_depth(state) and sc["missing"] > cap:
+        # 已到末页的长帖按楼分批。整楼装不进时仍走原热帖限制。
+        used = 0
+        for gap in sc["gaps"]:
+            if used + gap["missing"] > cap:
+                if used:
+                    return scope(source, gap["floor"] - 1, state)
+                break
+            used += gap["missing"]
+    return sc
 
 
 def recorded_floors(state: dict[str, Any] | None) -> int:
@@ -221,6 +241,7 @@ def scope(source: dict[str, Any], floors: int, state: dict[str, Any] | None = No
     cl = (source.get("capture") or {}).get("comment_load") or {}
     reasons = {str(g.get("comment_id")): str(g.get("reason") or "") for g in cl.get("gaps") or [] if g.get("comment_id")}
     gone = set(str(x) for x in state.get("gone_floors") or [])
+    uid = ((source.get("note") or {}).get("author") or {}).get("user_id")
     gaps, settled = [], []
     for idx, c in enumerate(comments[:floors], start=1):
         shown, have = _int(c.get("sub_comment_count")), len(c.get("sub_comments") or [])
@@ -229,6 +250,8 @@ def scope(source: dict[str, Any], floors: int, state: dict[str, Any] | None = No
         cid = str(c.get("comment_id") or "")
         reason = "gone" if cid in gone else (reasons.get(cid) or ("old_reader" if not cl else "not_expanded"))
         g = {"comment_id": cid, "floor": idx, "shown": shown, "loaded": have, "missing": shown - have, "reason": reason}
+        if uid and any((r.get("author") or {}).get("user_id") == uid for r in [c, *(c.get("sub_comments") or [])]):
+            g["author_thread"] = True
         (settled if reason in SETTLED_REASONS or reason == "gone" or not cid else gaps).append(g)
     more = (len(comments) < floors and may_have_more_floors(source)
             and _int(state.get("floors_done")) < floors)
@@ -250,7 +273,7 @@ def plan_fill(sc: dict[str, Any]) -> tuple[str | None, list[str]]:
     if sc["gaps"]:
         first = min(g["floor"] for g in sc["gaps"])
         window = [g for g in sc["gaps"] if g["floor"] < first + EXPAND_WINDOW]
-        return "expand", [g["comment_id"] for g in sorted(window, key=lambda g: -g["missing"])]
+        return "expand", [g["comment_id"] for g in sorted(window, key=lambda g: (not g.get("author_thread"), -g["missing"]))]
     if sc.get("media_gaps"):
         return "media", []
     return None, []
@@ -598,10 +621,14 @@ def _fill_priority(now: datetime):
 
     def key(e: dict[str, Any]):
         new = bool(e.get("archived_at")) and str(e["archived_at"]) >= cutoff
+        if e.get("full_at"):
+            return (-2, 0, _neg_iso(e["full_at"]), e["attempts"], e["item_id"])
+        if e.get("author_thread"):
+            return (-1, 0, _neg_iso(e.get("archived_at")), e["attempts"], e["item_id"])
+        if new:
+            return (0, 0, _neg_iso(e.get("archived_at")), e["attempts"], e["item_id"])
         if e.get("mode") == "floors":
-            tier = 0 if new else 1
-            # 一级楼：新的先（入库时间倒序），同时刻按 item_id 稳定
-            return (tier, 0, _neg_iso(e.get("archived_at")), e["attempts"], e["item_id"])
+            return (1, 0, _neg_iso(e.get("archived_at")), e["attempts"], e["item_id"])
         return (2, e["missing"] if e["missing"] else 1_000_000, "", e["attempts"], e["item_id"])
 
     return key
@@ -643,7 +670,7 @@ def survey(floors: int | None = None, now: datetime | None = None, gap_min: int 
         if is_skipped(state) and not manual:
             continue
         target = note_floors(state, floors) if per_note else floors
-        sc = scope(source, target, state)
+        sc = _auto_scope(source, target, state, cap_missing) if per_note else scope(source, target, state)
         mode, targets = plan_fill(sc)
         if mode is None:
             # 1212（审计 P1-3）：评论齐了、只有媒体没下成 / 文件不见了的，也排进来（fill_one 先不开页直接重下）
@@ -655,6 +682,10 @@ def survey(floors: int | None = None, now: datetime | None = None, gap_min: int 
                  "title": (source.get("note") or {}).get("title") or meta.get("title") or "",
                  "mode": mode, "targets": targets, "missing": sc["missing"], "more_floors": sc["more_floors"],
                  "attempts": _int(state.get("attempts")), "archived_at": str(meta.get("first_archived_at") or "")}
+        if mode == "expand" and state.get("full_at"):
+            entry["full_at"] = state["full_at"]
+        if mode == "expand" and any(g.get("author_thread") and g["comment_id"] in targets for g in sc["gaps"]):
+            entry["author_thread"] = True
         if mode == "media":
             entry["media"] = len(sc["media_gaps"])
         if is_stuck(state, target):
@@ -692,9 +723,7 @@ def survey(floors: int | None = None, now: datetime | None = None, gap_min: int 
             cooling.append(entry)
         else:
             ready.append(entry)
-    # 1218 作者定的顺序：新收藏的前 N 楼（一级评论）→ 积压的一级评论 → 楼中楼。以前只按「缺得少的先」，
-    # 一级楼没读够的（missing 记 0）反而排在最后，新收藏的楼数缺口要等旧帖的回复全补完才轮得到。
-    # 同一档里：一级楼新的在前；楼中楼照 1202 缺得少的在前（小缺口几分钟一篇先清完）
+    # 已知作者参与的缺口优先；新收藏的楼中楼和一级楼同批，之后清旧帖。
     ready.sort(key=_fill_priority(now))
     cooling.sort(key=lambda e: e["eligible_at"])
     media.sort(key=lambda e: (e["attempts"], e["item_id"]))
@@ -738,9 +767,12 @@ def fill_one(item_id: str, *, floors: int | None = None, verbose: bool = False, 
     before_view = view_for_render(source, state)
     # 1213：后台先按这篇自己的楼数判有没有缺口（改设置不让没缺口的旧收藏开页）；真要开页了就按现在的设置读，读完记下
     floors = read_floors if manual else note_floors(state, read_floors)
-    sc = scope(source, floors, state)
+    sc = scope(source, floors, state) if manual else _auto_scope(source, floors, state, AUTO_SKIP_MISSING)
+    floors = sc["floors"]
     mode, targets = plan_fill(sc)
     capped = False
+    if not manual and mode == "expand":
+        read_floors = floors if _full_depth(state) else read_floors
     if not manual and mode in ("floors", "expand") and read_floors != floors:
         # 二次复核：排队资格按这篇记下的楼数；真要开页时，实际请求的楼数服从现在的设置（50 → 10 后就按 10 读），已存的照并集保留
         capped = read_floors < floors

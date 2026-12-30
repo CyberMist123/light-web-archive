@@ -137,6 +137,18 @@ def read(policy: Policy, args: dict[str, Any]) -> dict[str, Any]:
     if b"\x00" in raw[:8192]:
         raise Denied("NOT_TEXT", "不是文本文件")
     text = raw.decode("utf-8", errors="replace")
+    if _OBJ.match(path) and path.endswith("/notes.json"):
+        from .. import note
+        if note.HIDDEN.get():   # 真正读文件的地方再查一次：路径怎么写（多个空格之类）都绕不过去
+            raise Denied("DISABLED", "批注现在不让 AI 看，在设置里打开才行")
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            raise Denied("CORRUPT", "批注文件读不了") from None
+        if not isinstance(doc, dict):
+            raise Denied("CORRUPT", "批注文件读不了")
+        visible = {k: v for k, v in doc.items() if k not in ("draft", "deleted", "annotations")}
+        text = json.dumps({**visible, "annotations": note.public_annotations(doc)}, ensure_ascii=False, indent=1)
     offset = _int(args.get("offset"), 0, 0, len(text))
     limit = _int(args.get("max_chars"), READ_DEFAULT, 1, READ_MAX)
     chunk = text[offset:offset + limit]

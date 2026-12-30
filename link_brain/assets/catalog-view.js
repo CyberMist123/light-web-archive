@@ -589,7 +589,7 @@ ${LB.brandCss('.lbc-title', '.lbc-engr')}
 @keyframes lbc-startoast{0%{opacity:0;translate:6px 0;}15%{opacity:1;translate:0 0;}75%{opacity:1;}100%{opacity:0;translate:0 -6px;}}
 .lbc-wrap .lbc-card.is-starring .lbc-star{animation:lbc-pulse .8s ease-in-out infinite;cursor:progress;}
 @keyframes lbc-pulse{0%,100%{transform:scale(1);}50%{transform:scale(1.15);}}
-.lbc-wrap .lbc-card.is-deleting{opacity:.45;pointer-events:none;}
+.lbc-wrap .lbc-card.is-deleting,.lbc-wrap .lbc-lrow.is-deleting{display:none!important;}
 .lbc-card.is-droptarget::after,.lbc-card.is-busy::after{position:absolute;inset:0;display:grid;place-items:center;border-radius:var(--r-card);font-size:13px;color:var(--text-normal);background:color-mix(in srgb,var(--background-primary) 70%,transparent);z-index:3;pointer-events:none;}
 .lbc-card.is-droptarget::after{content:"松手挂到这篇";outline:2px dashed var(--c-ink);outline-offset:-2px;}
 .lbc-card.is-busy::after{content:attr(data-busy);cursor:progress;}
@@ -1063,22 +1063,25 @@ function tagsOf(it) {
   return null;
 }
 // 10-04：刚在卡片上改过标签的那篇，Obsidian 的元数据缓存要过一会儿才跟上——缓存还是旧的时候别把刚存的标签读回去
-let tagsDirty = true;
+const changedNotes = new Set();
 if (app.metadataCache?.on) {
   // 1217（GPT 全天六审 #1）：走 LB.onUnload 摘——这里还没有 cleanups（没 registerEvent 的宿主会 ReferenceError）；
   // 读 catalog-data 时就关了页的，LB.onUnload 当场摘掉，不留一条没人管的监听
-  const ref = app.metadataCache.on('changed', () => { tagsDirty = true; });
+  const ref = app.metadataCache.on('changed', file => changedNotes.add(file?.path || '*'));
   LB.onUnload(() => { try { app.metadataCache.offref?.(ref); } catch {} });
 }
 function refreshTags(force = false) {
-  if (!force && !tagsDirty && !items.some(it => it._pendingTags)) return 0;
-  tagsDirty = false;
+  if (!force && !changedNotes.size && !items.some(it => it._pendingTags)) return 0;
   let changed = 0;
-  for (const it of items) {
+  const all = force || changedNotes.has('*');
+  for (const it of all ? items : allItems) {
+    if (!all && !it._pendingTags && (!it.note || !changedNotes.has(lbPath(it.note)))) continue;
     const tags = tagsOf(it);
     if (it._pendingTags) { if (tags && JSON.stringify(tags) === it._pendingTags) delete it._pendingTags; else continue; }
     if (tags && JSON.stringify(tags) !== JSON.stringify(it.tags || [])) { it.tags = tags; try { searchCache.delete(it); } catch {} changed++; }
   }
+  changedNotes.clear();
+  if (changed) corpusCache.delete(items);
   return changed;
 }
 refreshTags(true);
@@ -1172,6 +1175,7 @@ let activeTopic = '', topicBar = null, activeAlbum = '';   // 1019 专辑：用�
 let selectMode = false; const selected = new Set();
 // 1217（GPT 全天三审 #1）：本页正在提交收藏的 id——放在本页自己这里，不写到共用的数据对象上（别的页共用同一份对象，写上去会让它的按钮一直灰着）
 const starBusy = new Set();
+const pendingDelete = new Set();
 let exportImages = true;
 let dataRev = 0;            // C2：只有拿到新数据 / 删除成功 / 有搜索词时标签变了才 +1
 let stale = false;          // F4：看不见时磁盘上的 catalog-data 变了，露出来再刷新
@@ -2365,7 +2369,7 @@ function paintSelbar() {
   selCount.setText(`已选 ${selected.size} 篇`);
   starSel.setText(list.length && list.every(x => x.starred) ? '取消收藏选中' : '收藏选中');
   delBtn.setText(`删除选中${selected.size ? ' (' + selected.size + ')' : ''}`);
-  for (const b of [starSel, aiBtn, expBtn, moreBtn, delBtn]) b.disabled = !selected.size || deleting;
+  for (const b of [starSel, aiBtn, expBtn, moreBtn, delBtn]) b.disabled = !selected.size || pendingDelete.size > 0;
 }
 // 多选栏显隐：吸顶区变高 / 变矮的那一截补进滚动，下面的卡视觉上不动（C1 / C10）
 // 以顶栏下第一张卡为锚：切换后量它挪了多少就补多少（浏览器自己的滚动锚定已经补过时量出来是 0，不会补两遍）；下一帧再核一次
@@ -3094,6 +3098,7 @@ function renderRecent() {
   const tb = table.createEl('tbody');
   for (const it of all.slice((recentPage - 1) * RECENT_PAGE, recentPage * RECENT_PAGE)) {
     const tr = tb.createEl('tr', { cls: 'lbc-lrow lbc-rrow' }); tr.tabIndex = 0; tr.dataset.id = it.id;
+    if (pendingDelete.has(it.id)) tr.classList.add('is-deleting');
     tr.createEl('td', { cls: 'lbc-lt-date', text: fmtTime(importedAt(it)) });
     const td = tr.createEl('td', { cls: 'lbc-lt-title' }); if (it.starred) td.createEl('span', { cls: 'lbc-lt-star', text: '★' }); td.append(cardTitle(it));
     tr.createEl('td', { cls: 'lbc-lt-cat', text: catNameOf(it) });
@@ -3200,16 +3205,18 @@ if (!LB.isDestroyed()) { keyPages.add(keyPage); LB.onUnload(() => keyPages.delet
 
 // B 站多 P 折叠成的一张卡背后是几篇（foldBiliParts）：收藏、删除都落到每一 P 上
 const partsOf = x => (Array.isArray(x._partIds) && x._partIds.length ? x._partIds : [x.id]);
-// ── 删除收藏（C3）：直接移到回收站（1019 作者：不弹确认） → 只摘后端确认删掉的 ──
-let deleting = false;
+// 先隐藏待删卡片，后端确认才从数据摘除。中途刷新或换视图也看 pendingDelete。
+function showPendingDelete() {
+  for (const id of pendingDelete) cardCache.get(id)?.el?.classList.add('is-deleting');
+  for (const tr of wrap.querySelectorAll('.lbc-lrow')) tr.classList.toggle('is-deleting', pendingDelete.has(tr.dataset.id));
+}
 async function confirmDelete(list) {
-  if (!list.length || deleting) return;
-  const p = await want('deleteItems'); if (!p) return;
-  deleting = true;
+  if (!list.length || pendingDelete.size) return;
+  const p = await want('deleteItems'); if (!p || pendingDelete.size) return;
+  for (const it of list) pendingDelete.add(it.id);
   const restoreBar = setSelbarBusy('');
   if (delBtn) { delBtn.setText('删除中…'); delBtn.disabled = true; }
-  const cards = list.map(x => cardCache.get(x.id)?.el).filter(Boolean);
-  for (const c of cards) c.classList.add('is-deleting');
+  showPendingDelete();
   try {
     // 1221 作者：多 P 的卡删整组（看到的是一张卡）
     const r = await p.deleteItems(list.flatMap(partsOf));
@@ -3222,9 +3229,13 @@ async function confirmDelete(list) {
     for (let i = items.length - 1; i >= 0; i--) if (gone.has(items[i].id)) items.splice(i, 1);
     for (let i = allItems.length - 1; i >= 0; i--) if (gone.has(allItems[i].id)) allItems.splice(i, 1);   // 1020：items 可能只是一个来源的子集
     for (const id of gone) { selected.delete(id); const c = cardCache.get(id); c?.el?.remove(); cardCache.delete(id); }
-    for (const c of cards) c.classList.remove('is-deleting');
     const left = list.filter(x => !gone.has(x.id));
-    if (gone.size) { dataRev++; withAnchor(() => render()); }
+    if (gone.size) {
+      // 后端已发布新目录时一次读回并重排，后续文件通知看到同一版本就跳过。
+      const before = dataRev;
+      await checkFresh();
+      if (dataRev === before) { dataRev++; withAnchor(() => render()); }
+    }
     // 删掉了一部分 P 的卡不留选中：目录一刷新这张卡就换成剩下那一 P 的 id，旧的选中会对不上
     const half = x => partsOf(x).some(id => goneIds.has(id));
     if (left.length && !mobile) { for (const x of left) { if (half(x)) selected.delete(x.id); else selected.add(x.id); paintCard(x.id); } selectMode = true; }
@@ -3237,10 +3248,12 @@ async function confirmDelete(list) {
     }
     if (r?.catalog_error) LB.say('目录没重建上：' + r.catalog_error, { kind: 'error' });
   } catch (e) {
-    for (const c of cards) c.classList.remove('is-deleting');
     LB.say('删除没完成：' + (e?.message || e) + '（后台没回逐条结果，点「…→刷新目录」核对哪些已经进了回收站）', { kind: 'error' });
   } finally {
-    deleting = false; restoreBar(); paintSelbar();
+    for (const id of pendingDelete) cardCache.get(id)?.el?.classList.remove('is-deleting');
+    for (const tr of wrap.querySelectorAll('.lbc-lrow.is-deleting')) tr.classList.remove('is-deleting');
+    pendingDelete.clear();
+    restoreBar(); paintSelbar();
   }
 }
 // ── 右键编辑标签（C13）：存完收起 + 卡上闪「已保存」；失败说原因、字不动；Esc 关掉不动多选 ──
@@ -3724,6 +3737,7 @@ function paintCardState(card, it) {
   const on = selected.has(it.id);
   card.classList.toggle('is-selected', on);
   card.classList.toggle('is-starring', starBusy.has(it.id));
+  card.classList.toggle('is-deleting', pendingDelete.has(it.id));
   const check = card.querySelector('.lbc-check');
   if (check) { check.classList.toggle('is-on', on); check.setAttribute('aria-pressed', String(on)); const h = check.querySelector('.lb-visually-hidden'); const t = on ? '取消选中' : '选中'; if (h && h.textContent !== t) h.textContent = t; }   // 1219：值没变也赋会换掉文字节点，一次刷新白造几千个
   const star = card.querySelector('.lbc-star');
@@ -3927,6 +3941,7 @@ function renderList(r) {
   const row = ({ it }) => {
     const tr = tb.createEl('tr', { cls: 'lbc-lrow' + (selected.has(it.id) ? ' is-selected' : '') });
     tr.tabIndex = 0; tr._lbItem = it; tr.dataset.id = it.id;
+    if (pendingDelete.has(it.id)) tr.classList.add('is-deleting');
     const td = tr.createEl('td', { cls: 'lbc-lt-title' });
     if (it.starred) td.createEl('span', { cls: 'lbc-lt-star', text: '★' });
     td.append(cardTitle(it));

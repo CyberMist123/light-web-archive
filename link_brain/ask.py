@@ -67,6 +67,28 @@ _ITEM_CACHE = {}
 
 def load_items() -> list[dict[str, Any]]:
     """读 catalog-data.json 的 items；没有就空列表（fail-open）。"""
+    from .note import HIDDEN
+    items = _load_items()
+    return _without_notes(items) if HIDDEN.get() else items
+
+
+_BARE_CACHE: dict[str, Any] = {"src": None, "items": None}
+
+
+def _without_notes(items):
+    from .note import PRIVATE_FIELDS
+    if _BARE_CACHE["src"] is not items:
+        bare = []
+        for it in items:
+            fields = it.get("search_fields") or {}
+            if any(fields.get(k) for k in PRIVATE_FIELDS):
+                it = {**it, "search_fields": {k: v for k, v in fields.items() if k not in PRIVATE_FIELDS}}
+            bare.append(it)
+        _BARE_CACHE.update(src=items, items=bare)
+    return _BARE_CACHE["items"]
+
+
+def _load_items() -> list[dict[str, Any]]:
     path = storage.archive_root() / "catalog-data.json"
     try:
         stamp = (str(path), path.stat().st_mtime_ns)
@@ -127,15 +149,18 @@ def _with_live_notes(items):
     out, changed = [], False
     for it in items:
         fields = it.get("search_fields") or {}
-        text = fields.get("notes", "")
+        owner, ai = fields.get("notes", ""), fields.get("ai_notes", "")
         if it.get("id") in have:
             try:
-                text = annotation_text(json.loads((root / it["notes_path"]).read_text(encoding="utf-8")))
+                doc = json.loads((root / it["notes_path"]).read_text(encoding="utf-8"))
+                owner, ai = annotation_text(doc), annotation_text(doc, ai=True)
             except (OSError, ValueError):
                 pass
-        if text != fields.get("notes", ""):
+        elif it.get("notes_path"):
+            owner, ai = "", ""
+        if (owner, ai) != (fields.get("notes", ""), fields.get("ai_notes", "")):
             base = dict(it.get("search_fields") or {"body": it.get("search_text", "")})
-            it = {**it, "search_fields": {**base, "notes": text}}
+            it = {**it, "search_fields": {**base, "notes": owner, "ai_notes": ai}}
             changed = True
         out.append(it)
     result = out if changed else items
@@ -1559,7 +1584,7 @@ def board_images(markdown, sources):
 
 # 1015 第二批：证据 / 目录 / MCP 命中段统一的「来源类型」名（结果标来源类型；用户看得懂的叫法）
 HIT_TYPES = {"body": "正文", "ocr": "图片文字", "comment_ocr": "评论区图片", "comments": "评论区", "transcript": "视频文字稿",
-             "screen": "视频画面文字", "attachments": "附件", "notes": "我的批注", "highlights": "我划的重点",
+             "screen": "视频画面文字", "attachments": "附件", "notes": "我的批注", "ai_notes": "AI 批注", "highlights": "我划的重点",
              "title": "标题", "tags": "标签", "summary": "概要", "author": "作者", "saved": "我保存的"}
 
 
@@ -1955,7 +1980,7 @@ def search_hits(item, terms, sem=None, limit=3, chars=240):
     return out
 
 
-_SUBSTANTIVE = ("title", "tags", "body", "ocr", "transcript", "screen", "attachments", "notes", "highlights")
+_SUBSTANTIVE = ("title", "tags", "body", "ocr", "transcript", "screen", "attachments", "notes", "ai_notes", "highlights")
 
 
 def substantive_hit(item, words, terms):
@@ -2199,7 +2224,9 @@ def _answer_qa(question, items, settings, history=None, source_ids=None, exclude
     else:
         # 答案缓存（Lot D）：只对独立提问撞索引；追问依赖本轮对话，不和历史问题比。任何失败=全新问题。
         qvec = answer_cache.question_vector(question)
-        cache_hit = None if history or excluded or pins else answer_cache.lookup(question, base_terms, qvec=qvec)
+        from .note import HIDDEN
+        # 旧答案可能引用过批注：不让看批注的连接不沿用
+        cache_hit = None if history or excluded or pins or HIDDEN.get() else answer_cache.lookup(question, base_terms, qvec=qvec)
         from .ask_intent import apply_filters
         scope_items, used_filters = apply_filters(items, understood.get("filters"))
         if used_filters:

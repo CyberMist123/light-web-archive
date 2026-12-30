@@ -15,7 +15,7 @@ def _data(vault: Path, data: dict) -> None:
 def test_tool_lists_same_tools_as_mcp(capsys):
     assert cli.main(["tool"]) == 0
     out = capsys.readouterr().out
-    for t in mcp_tools.TOOLS:
+    for t in mcp_tools.listed_tools():
         assert f"- {t['name']}：" in out
 
 

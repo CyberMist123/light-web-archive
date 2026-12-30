@@ -65,7 +65,7 @@ def test_export_bundle_writes_vault_relative_note_path(tmp_path, monkeypatch):
             if name.endswith(".md"):
                 text = data.decode("utf-8")
                 assert vault not in text and vault.replace("\\", "/") not in text, name
-        md = archive.read("测试资料_未知作者_小红书.md").decode("utf-8")
+        md = archive.read("01-测试资料_未知作者_小红书.md").decode("utf-8")
     assert "本地原文（收藏库内）：Web/a.md" in md
 
 
@@ -79,7 +79,7 @@ def test_remote_tool_results_never_carry_vault_absolute_path(vault, monkeypatch)
 
     monkeypatch.setattr(ask_mod, "answer", lambda q, **kw: {"status": "ok", "answer": "答",
                                                             "markdown_path": str(vault / "x.md")})
-    c = mcp_tools.Ctx(policy=Policy.build(vault, ["@xhs"]), local=False, who="测试")
+    c = mcp_tools.Ctx(policy=Policy.build(vault, ["@xhs"]), local=False, who="测试", allow_edit=True, allow_model=True)   # 授权齐的远程连接
     calls = [("search", {"query": "蒜香鱼片"}), ("search", {"detail": "brief"}), ("read", {"id": "abc12345"}),
              ("read", {"path": NOTE}), ("files", {}), ("files", {"path": "_archive"}), ("files", {"path": NOTE}),
              ("topics", {"action": "create", "name": "鱼", "keywords": ["鱼片"]}), ("topics", {"action": "get", "topic": "鱼"}),
@@ -159,7 +159,7 @@ def test_personal_wiki_requires_opt_in_and_category_wiki_stays_hidden(vault, mon
         for local in (False, True):
             ctx = mcp_tools.Ctx(policy=Policy.build(vault, ["@xhs"]), local=local, who="测试")
             for tool in (("wiki",) if enabled else ("wiki", "pwiki")):
-                with pytest.raises(Denied, match="暂未开放" if tool == "wiki" else "已关闭") as exc:
+                with pytest.raises(Denied, match="关闭") as exc:
                     mcp_tools.call(ctx, tool, {})
                 assert exc.value.code == "DISABLED"
 

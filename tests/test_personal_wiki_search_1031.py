@@ -86,7 +86,7 @@ def test_get_by_id_or_title(vault):
 # ---------------------------------------------------------------- MCP pwiki
 
 def ctx(vault, folders=("@xhs",), local=False):
-    return mt.Ctx(policy=Policy.build(vault, list(folders)), local=local, who="测试")
+    return mt.Ctx(policy=Policy.build(vault, list(folders)), local=local, who="测试", allow_model=True)
 
 
 def test_mcp_pwiki_registered_and_described():
@@ -249,7 +249,7 @@ def test_wiki_ids_are_opaque_through_followup_and_revocation(tmp_path, monkeypat
     monkeypatch.setattr(ask, "load_items", lambda: [])
     config = tmp_path / "settings.json"
     monkeypatch.setattr(ai_config, "data_json_path", lambda: config)
-    storage.write_json(config, {"features": {"personalWiki": True}})
+    storage.write_json(config, {"features": {"personalWiki": True}, "mcpFeatures": {"annotations": True}})   # 插件里问的那轮能看批注，AI 也得能看才接得上
     if ident:
         write_pages(tmp_path, [(ident, "私有机场交通", [], "机场交通要坐机场快线")])
     else:

@@ -63,7 +63,7 @@ def test_zero_floors_with_comments_shown_is_not_treated_as_complete():
     assert not comment_fill.may_have_more_floors(src), "读取组件明说翻到底了：不再补"
 
 
-def test_fill_queue_order_new_floors_then_old_floors_then_replies():
+def test_fill_queue_order_new_notes_including_replies_then_old():
     now = datetime(2026, 12, 18, 12, 0).astimezone()
     recent = (now - timedelta(days=1)).isoformat(timespec="seconds")
     newer = (now - timedelta(hours=2)).isoformat(timespec="seconds")
@@ -76,8 +76,8 @@ def test_fill_queue_order_new_floors_then_old_floors_then_replies():
         {"item_id": "xhs-reply-big", "mode": "expand", "missing": 40, "attempts": 0, "archived_at": old},
     ]
     entries.sort(key=comment_fill._fill_priority(now))
-    assert [e["item_id"] for e in entries] == ["xhs-newest-floors", "xhs-new-floors", "xhs-old-floors",
-                                               "xhs-reply-small", "xhs-reply-big"]
+    assert [e["item_id"] for e in entries] == ["xhs-newest-floors", "xhs-reply-small", "xhs-new-floors",
+                                               "xhs-old-floors", "xhs-reply-big"]
 
 
 # ---------------------------------------------------------------- 前台让路后接着跑

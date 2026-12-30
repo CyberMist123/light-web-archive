@@ -15,6 +15,8 @@ const ctx = {};
 vm.createContext(ctx);
 vm.runInContext(SEARCH + '\nthis.S={normalize,score,matchItem,rankItems,resolveQuery,pinyinUnits,pinyinMatch,hitExcerpt,hitSummary,splitPhrase};', ctx);
 const S = ctx.S;
+const weighted = ['body', 'highlights'].map(id => ({id, title:'相同标题', search_fields:{[id]:'梧桐树'}}));
+assert.equal(S.rankItems(weighted, '梧桐树', {}, []).exact[0].it.id, 'highlights');
 
 function check(q, exact, possible) {
   const e = Array.from(exact, r => r.it.id), p = Array.from(possible, r => r.it.id);  // vm 里的数组换成本地数组再比

@@ -110,7 +110,7 @@ t('去重：同一篇只留一条，带口令的压过没口令的，缺的标�
 
 t('扩展脚本：node --check 全过；没有发请求 / 自动滚动 / 读 Cookie 的写法', () => {
   const files = fs.readdirSync(EXT).filter(f => f.endsWith('.js'));
-  assert.deepStrictEqual(files.sort(), ['background.js', 'content.js', 'extract.js', 'page_state.js']);
+  assert.deepStrictEqual(files.sort(), ['background.js', 'bili.js', 'content.js', 'extract.js', 'page_state.js']);
   const banned = /\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|\.scrollTo\s*\(|\.scrollBy\s*\(|scrollIntoView|scrollTop\s*=|document\.cookie|chrome\.cookies|\.click\s*\(\)/;
   for (const f of files) {
     const res = spawnSync(process.execPath, ['--check', path.join(EXT, f)], { encoding: 'utf8' });
@@ -128,6 +128,10 @@ t('扩展脚本：node --check 全过；没有发请求 / 自动滚动 / 读 Coo
 t('rednote.com：两组内容脚本都挂在 xiaohongshu 和 rednote 上；链接保留原域名', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
   for (const cs of manifest.content_scripts) {
+    if (cs.js.includes('bili.js')) {
+      assert.ok(cs.matches.includes('https://www.bilibili.com/*'));
+      continue;
+    }
     for (const host of ['https://www.xiaohongshu.com/*', 'https://www.rednote.com/*', 'https://rednote.com/*']) {
       assert.ok(cs.matches.includes(host), `${cs.js} 没挂在 ${host}`);
     }

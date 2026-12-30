@@ -69,7 +69,7 @@ def test_survey_uses_configured_gap(monkeypatch):
     monkeypatch.setattr(comment_fill, "_objects", lambda: [("xiaohongshu", "abc")])
     monkeypatch.setattr(comment_fill, "current_source", lambda k, i: ({}, src))
     monkeypatch.setattr(comment_fill, "load_state", lambda k, i: {})
-    monkeypatch.setattr(comment_fill, "scope", lambda s, f, st=None: {"missing": 3, "more_floors": False})
+    monkeypatch.setattr(comment_fill, "scope", lambda s, f, st=None: {"missing": 3, "more_floors": False, "gaps": []})
     monkeypatch.setattr(comment_fill, "plan_fill", lambda sc: ("expand", [1]))
     monkeypatch.setattr(comment_fill, "is_stuck", lambda st, f: False)
     monkeypatch.setattr(comment_fill, "last_open", lambda s, st: now - timedelta(minutes=100))

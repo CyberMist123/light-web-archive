@@ -3335,7 +3335,7 @@ function sourceText(src) {
 function safeMd(md) { const p = provider(); return p && typeof p.neutralizeMarkdown === 'function' ? p.neutralizeMarkdown(md) : md; }
 // 证据身份（R2）：评论摘录带楼号，图片文字带图序号
 function partWhere(p) {
-  const label = { body: '作者正文', comments: '评论', ocr: '图片文字', attachments: '附件正文', transcript: '视频转写', notes: '我的批注', saved: '我保存的' }[p.field] || p.field || '';
+  const label = { body: '作者正文', comments: '评论', ocr: '图片文字', attachments: '附件正文', transcript: '视频转写', notes: '我的批注', ai_notes: 'AI 批注', saved: '我保存的' }[p.field] || p.field || '';
   if (p.field === 'comments' && p.comment_labels?.length) return `${label} ${p.comment_labels.join('、')}`;
   if (p.field === 'ocr' && p.images?.length) return `${label}（识别结果） ${p.images.join('、')}`;
   return label;

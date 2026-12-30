@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 from urllib.parse import quote, unquote
-from . import layout, storage
+from . import layout, storage, agentmd
 from .mdsafe import neutralize  # 1001 C-2：导出包里的回答/机读版解压后常被拖回 vault
 
 _ARCHIVE = "(?:" + "|".join(map(re.escape, layout.ARCHIVE_NAMES)) + ")"   # 两种归档布局的目录名
@@ -104,6 +104,7 @@ def _bundle_intro(include_images, has_images, has_attachments):
 
 
 def export_bundle(ids, include_images=True, answer="", question="选中收藏", asked_at=None):
+    from .render import export_text
     vault = storage.vault_root()
     data = json.loads((storage.archive_root(vault) / "catalog-data.json").read_text(encoding="utf-8"))
     by_id = {item["id"]: item for item in data["items"]}
@@ -127,20 +128,24 @@ def export_bundle(ids, include_images=True, answer="", question="选中收藏", 
     try:
         with ZipFile(part, "w", ZIP_DEFLATED) as archive:
             if answer:
-                archive.writestr("回答与摘录.md", neutralize(answer))
+                archive.writestr("回答与摘录.md", neutralize(agentmd.public_links(answer)))
+            digits = max(2, len(str(len(selected))))
             names = set()
             att_names = set()
             for n, item in enumerate(selected, 1):
                 channel = {"xiaohongshu": "小红书"}.get(item.get("source"), item.get("source") or "小红书")
-                base = safe(item["title"]) + "_" + safe(item.get("author") or "未知作者") + "_" + safe(channel)
+                base = f"{n:0{digits}d}-" + safe(item["title"]) + "_" + safe(item.get("author") or "未知作者") + "_" + safe(channel)
                 name = base + ".md"
                 if name in names:
                     name = base + f"_{n}.md"
                 names.add(name)
-                note_links.append(f"- [{item['title']}]({quote(name)})")
+                date = item.get("published") or ("入库 " + item["date"] if item.get("date") else "")
+                info = " · ".join(str(v) for v in (date, item.get("author"), item["id"]) if v)
+                summary = " ".join((item.get("summary") or "").split())
+                note_links.append(f"- [{item['title']}]({quote(name)})\n  {info}" + (f" — {summary}" if summary else ""))
                 agent_path = storage.vault_path(item["agent_md"], vault)
                 obj = agent_path.parent.parent
-                body = agent_path.read_text(encoding="utf-8")
+                body = export_text(agent_path)
                 img_map = {}
                 img_lines = []
                 if include_images:
@@ -161,7 +166,7 @@ def export_bundle(ids, include_images=True, answer="", question="选中收藏", 
                             missing.append(f"{item['title']}：{file or '图片未下载'}")
                             continue
                         count += 1
-                        target = f"images/{n:02d}-{count:04d}{source.suffix}"
+                        target = f"images/{n:0{digits}d}-{count:04d}{source.suffix}"
                         archive.write(source, target)
                         img_map[source.name] = target
                         safe_sname = source.name.replace("]", "")
@@ -181,9 +186,9 @@ def export_bundle(ids, include_images=True, answer="", question="选中收藏", 
                 if att_dir.is_dir():
                     for f in sorted(att_dir.iterdir()):
                         if f.is_file() and not f.name.endswith((".json", ".part")):
-                            target = f"attachments/{n:02d}-{f.name}"
+                            target = f"attachments/{n:0{digits}d}-{f.name}"
                             if target in att_names:
-                                target = f"attachments/{n:02d}-{att_count + 1}-{f.name}"
+                                target = f"attachments/{n:0{digits}d}-{att_count + 1}-{f.name}"
                             att_names.add(target)
                             archive.write(f, target)
                             att_count += 1
@@ -193,9 +198,9 @@ def export_bundle(ids, include_images=True, answer="", question="选中收藏", 
                 dmd = storage.attachments_dir_of(obj, fulltext=True)
                 if dmd.is_dir():
                     for f in sorted(dmd.glob("*.md")):
-                        target = f"attachments/{n:02d}-{f.name}"
+                        target = f"attachments/{n:0{digits}d}-{f.name}"
                         if target in att_names:
-                            target = f"attachments/{n:02d}-全文-{f.name}"
+                            target = f"attachments/{n:0{digits}d}-全文-{f.name}"
                         att_names.add(target)
                         archive.writestr(target, neutralize(f.read_text(encoding="utf-8")))
                         att_files_packed += 1
@@ -222,11 +227,11 @@ def export_bundle(ids, include_images=True, answer="", question="选中收藏", 
                     body += "\n## 附件\n"
                     for fname, target in item_atts:
                         body += f"\n- [{fname}]({quote(target, safe='/.')})\n"
-                archive.writestr(name, neutralize(body))
+                archive.writestr(name, neutralize(agentmd.public_links(body)))
             index = ["# 收藏资料", "", _bundle_intro(include_images, count > 0, att_files_packed > 0), "", *note_links]
             if missing:
                 index.extend(["", "## 未能打包的图片", *[f"- {x}" for x in missing]])
-            archive.writestr("索引.md", "\n".join(index))
+            archive.writestr("索引.md", neutralize(agentmd.public_links("\n".join(index))))
         os.replace(part, destination)
     finally:
         if part.exists():
@@ -372,14 +377,14 @@ def export_note_zip(item_id, *, include_video=True, include_pdf=True):
             agent = obj / "derived" / "agent.md"
             if agent.is_file():
                 body = _rewrite_agent_md_for_export(
-                    agent.read_text(encoding="utf-8"),
+                    render_mod.export_text(agent),
                     image_hint="原图在 `images/`（按图号编号，如 01 对应图1）；评论图在 `comments/`。",
                     img_map=img_map,
                     att_orig_map=att_orig_map,
                     att_md_map=att_md_map,
                 )
                 body += f"\n\n## 来源\n\n{meta.get('canonical_url') or ''}\n"
-                zf.writestr(f"{top}/正文与识图.md", neutralize(body))
+                zf.writestr(f"{top}/正文与识图.md", neutralize(agentmd.public_links(body)))
             # 批注
             lives = sorted(note_mod.live_annotations(d["notes"]), key=lambda a: str(a.get("ts") or ""))
             if lives or d["notes"].get("starred"):
@@ -387,16 +392,16 @@ def export_note_zip(item_id, *, include_video=True, include_pdf=True):
                 if d["notes"].get("starred"):
                     lines += [f"★ 已加星（{d['notes'].get('starred_at') or ''}）", ""]
                 for a in lives:
-                    bits = [str(a.get("ts") or "")[:16].replace("T", " "), str(a.get("author") or a.get("by") or ""),
+                    bits = [str(a.get("ts") or "")[:16].replace("T", " "), note_mod.annotation_author(a),
                             str(a.get("text") or "")]
                     lines.append("- " + " · ".join(x for x in bits if x))
-                zf.writestr(f"{top}/批注.md", neutralize("\n".join(lines) + "\n"))
+                zf.writestr(f"{top}/批注.md", neutralize(agentmd.public_links("\n".join(lines) + "\n")))
             # 留言
             block, _ = render_mod.split_layers(d["visible_text"])
             got = comments_mod.parse_block(block) if block else []
             if got:
                 lines = [f"# 留言 · {title}", ""] + [f"- {c.date} {comments_mod.display_name(c.actor)}：{c.text}" for c in got]
-                zf.writestr(f"{top}/留言.md", neutralize("\n".join(lines) + "\n"))
+                zf.writestr(f"{top}/留言.md", neutralize(agentmd.public_links("\n".join(lines) + "\n")))
             # 渲染版 PDF：有浏览器才有，没有就在索引里写一句，不算失败
             video_note = "这次没放视频（原帖含视频，本次导出未包含）" if excluded_videos else ""
             pdf_note = ""
@@ -412,7 +417,14 @@ def export_note_zip(item_id, *, include_video=True, include_pdf=True):
                     pdf_note = "笔记页.pdf 没生成：这台电脑没找到 Edge / Chrome（或打印失败）"
             else:
                 pdf_note = "这次没放笔记页.pdf"
-            idx = [f"# {title}", "", f"- 作者：{author}", f"- 原文：{meta.get('canonical_url') or ''}",
+            from . import llm
+            extracted = llm.extracted_data(llm.load_extracted(obj.parent.name, obj.name))
+            summary = render_mod.brief_summary({"note": note}, extracted)
+            published = str(note.get("published_at") or "")[:10]
+            idx = [f"# {title}", "", f"- 作者：{author}", f"- 笔记 ID：{item_id}",
+                   *([f"- 发布日期：{published}"] if published else []),
+                   *([f"- 概要：{summary}"] if summary else []),
+                   f"- 原文：{meta.get('canonical_url') or ''}",
                    f"- 导出时间：{datetime.now():%Y-%m-%d %H:%M}", "", "## 包里有什么", "",
                    f"- 原图 {counts['images']} 张（images/）",
                    f"- 评论图 {counts['comment_images']} 张、评论语音 {counts['comment_audio']} 条（comments/）",
@@ -423,7 +435,7 @@ def export_note_zip(item_id, *, include_video=True, include_pdf=True):
                 idx += ["", *extra_notes]
             if missing:
                 idx += ["", "## 缺什么", "", *[f"- {x}" for x in missing]]
-            zf.writestr(f"{top}/索引.md", "\n".join(idx) + "\n")
+            zf.writestr(f"{top}/索引.md", neutralize(agentmd.public_links("\n".join(idx))) + "\n")
         os.replace(part, destination)
     finally:
         if part.exists():

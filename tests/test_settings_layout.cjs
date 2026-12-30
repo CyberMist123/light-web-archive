@@ -346,10 +346,10 @@ async function inventory(p) {
   assert.equal(con.querySelector('input.lb-spend-input').value, '');
   // ⑤ CLI 与外接 MCP
   const cn = group(root, 'g-connect');
-  assert.deepEqual(cn.querySelectorAll('.lb-subhead').map(x => x.textContent), ['让其他 AI 读收藏', '连接 MCP 的 AI 能做什么']);
-  // 1028 作者：MCP 那组把 TG 实际能做的写出来（发链接入库 / 在 TG 里问收藏 / 批注 @ 它），说明露在外面不藏 ⓘ
-  assert.deepEqual(cn.querySelectorAll('.lb-tg-row').map(nameOf), ['发链接就入库要后台对接', '问收藏', '批注里 @ TA']);
-  assert.ok(cn.querySelectorAll('.lb-tg-row').every(r => descText(r).length > 10), 'TG 每行都有一句说明');
+  assert.deepEqual(cn.querySelectorAll('.lb-subhead').map(x => x.textContent), ['AI 能做什么', '让其他 AI 读收藏']);
+  assert.deepEqual(cn.querySelectorAll('.lb-mode-scene .lb-mode-k').map(x => x.textContent), ['找收藏', '看视频', '一起聊', '更私人的', '改我的整理', '花钱或占电脑']);
+  // 1230 作者：接上之前就看得到 AI 能看什么、能改什么，每项都有开关
+  assert.deepEqual(cn.querySelectorAll('.lb-mode-title').map(x => x.textContent), ['查资料', '一起看']);
   assert.deepEqual(cn.querySelectorAll('.lb-twin-card strong').map(x => x.textContent), ['电脑端', '网页端']);
   assert.deepEqual(cn.querySelectorAll('.lb-app').map(r => r.getAttribute('data-app')), ['claude-code', 'claude-desktop', 'codex', 'opencode', 'cursor', 'hermes', 'other']);
   // 1101：没认出来的收在「更多应用」折叠里；复制设置复制的是它自己那种格式（Hermes 是 YAML、OpenCode 是 mcp 段），不是通用 JSON

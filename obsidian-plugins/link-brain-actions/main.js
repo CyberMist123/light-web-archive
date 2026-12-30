@@ -399,6 +399,7 @@ var require_page_host = __commonJS({
         const schedule = (file) => {
           const fp = String(file && file.path || "");
           if (!alive || !file || !/\.md$/i.test(fp)) return;
+          if (block.script === "annotate-view.js" && sourcePath && fp !== sourcePath) return;
           if (/(?:^|\/)PersonalWiki\//i.test(fp) && block.script !== "wiki-view.js") return;
           if (timer) clearTimeout(timer);
           timer = setTimeout(() => {
@@ -3002,6 +3003,10 @@ var require_danmaku = __commonJS({
     var DEFAULTS = Object.freeze({ on: true, opacity: 0.9, scale: 1, area: 0.5, speed: 1, block: Object.freeze({ scroll: false, top: false, bottom: false }) });
     var AREAS = [[0.25, "1/4 屏"], [0.5, "半屏"], [1, "全屏"]];
     var SPEEDS = [[0.7, "慢"], [1, "标准"], [1.35, "快"], [1.7, "很快"]];
+    var AI_STYLES = [["auto", "随 TA"], ["blue", "蓝底"], ["warm", "暖底"], ["rainbow", "彩虹"], ["neon", "霓虹"], ["bounce", "跳动"]];
+    function aiStyle(v, d) {
+      return AI_STYLES.some(([k]) => k === v) ? v : d;
+    }
     var BLOCKS = [["scroll", "滚动"], ["top", "顶部"], ["bottom", "底部"]];
     var SCROLL_SEC = 8;
     var FIX_SEC = 4;
@@ -3011,6 +3016,8 @@ var require_danmaku = __commonJS({
     var POOL_MAX = 200;
     var NOTES_FILE = "notes.json";
     var MINE_TEXT_MAX = 40;
+    var MINE_PARTS_MAX = 5;
+    var MINE_PART_STEP = 1.35;
     var ADV_MAX = 15;
     var ADV_W = 672;
     var ADV_H = 438;
@@ -3044,6 +3051,7 @@ var require_danmaku = __commonJS({
         speed: nearest(r.speed, SPEEDS, DEFAULTS.speed),
         ...r.rules?.length ? { rules: r.rules } : {},
         ...r.cc === false ? { cc: false } : {},
+        aiStyle: aiStyle(r.aiStyle, "auto"),
         block: { scroll: !!b.scroll, top: !!b.top, bottom: !!b.bottom }
       };
     }
@@ -3205,11 +3213,11 @@ var require_danmaku = __commonJS({
       // 放一条：找一行不会撞车的；没有就丢（force = 用户刚发的那条，挤也要挤上去）。visibleNow = 一出来就整条在画面里（暂停时发也看得见）
       emit(d, start, { force = false, visibleNow = false } = {}) {
         const s = this.settings;
-        if (!force && (s.block[d.mode] || this.live.length >= MAX_LIVE)) return null;
+        if (!force && (s.block[d.mode] || this.live.length >= MAX_LIVE && !d.mine)) return null;
         if (!d.mine && this.filters?.some((match) => match(d.text))) return null;
         const px = this.fontPx(d);
         if (d.mode === "adv") return this.emitAdv(d, start, px);
-        const w = this.measure(d.text, px, this.doc) + (d.mine ? 10 : 0);
+        const w = this.measure(d.text, px, this.doc) + (d.mine ? 10 : 0) + (d.ai ? 2 : 0);
         let lane = -1, v = 0;
         if (d.mode === "scroll") {
           v = (this.W + w) / this.dur;
@@ -3234,6 +3242,17 @@ var require_danmaku = __commonJS({
             }
           }
           if (lane < 0 && force) lane = best;
+          if (lane < 0 && d.mine) {
+            const hits = L.map(() => []);
+            for (const r of this.live) {
+              if (r.dead || r.mode !== "scroll") continue;
+              const tail = this.W - (start - r.start) * r.v + r.w, room = this.W - tail;
+              if (tail > 0 && !(room >= GAP && (v <= r.v || room / (v - r.v) >= tail / r.v))) hits[r.lane].push(r);
+            }
+            const rows = hits.map((h, i) => i).filter((i) => !hits[i].some((r) => r.d.mine)).sort((a, b) => hits[a].length - hits[b].length);
+            lane = rows.length ? rows[0] : best;
+            for (const r of hits[lane]) if (!r.d.mine) this.drop(r);
+          }
         } else {
           const L = this.lanes[d.mode];
           for (let i = 0; i < L.length; i++) {
@@ -3255,6 +3274,8 @@ var require_danmaku = __commonJS({
           this.stats.created++;
         }
         el.className = "lb-dm-item" + (d.mode === "scroll" ? "" : " is-fixed") + (d.mine ? " is-mine" : "");
+        el.classList.toggle("is-ai", !!d.ai);
+        this.paintStyle(el, d);
         el.textContent = d.text;
         el.style.color = colorCss(d.color);
         el.style.fontSize = px + "px";
@@ -3267,6 +3288,10 @@ var require_danmaku = __commonJS({
         this.layer.appendChild(el);
         this.stats.emitted++;
         return rec;
+      }
+      paintStyle(el, d) {
+        if (d.ai) el.setAttribute("data-style", this.settings.aiStyle === "auto" ? d.style : this.settings.aiStyle);
+        else el.removeAttribute("data-style");
       }
       // 高级弹幕：不占行，按 XML 里的位置（画面比例）放，起始透明度，停 d.dur 秒
       emitAdv(d, start, px) {
@@ -3348,11 +3373,11 @@ var require_danmaku = __commonJS({
         this.place(t);
       }
       // 用户刚发的一条：插进时间线（已经播过的位置，不会被指针再放一次），立刻挤上画面
-      insertNow(d, t) {
+      insertNow(d, t, visibleNow = true) {
         const idx = upperBound(this.items, d.time);
         this.items.splice(idx, 0, d);
         if (idx <= this.next) this.next++;
-        const rec = this.emit(d, t, { force: true, visibleNow: true });
+        const rec = this.emit(d, t, { force: true, visibleNow });
         this.place(this.t);
         return rec;
       }
@@ -3384,15 +3409,67 @@ var require_danmaku = __commonJS({
         return null;
       }
     }
-    function cleanText(s, max = MINE_TEXT_MAX) {
-      const t = String(s == null ? "" : s).replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
-      const chars = [...t];
-      return chars.length > max ? chars.slice(0, max).join("") + "…" : t;
+    function splitAnnotation(text) {
+      const raw = String(text ?? "").trim();
+      const graphemes = typeof Intl.Segmenter === "function" ? Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(raw), (g) => g.segment) : Array.from(raw);
+      if (!graphemes.length) return [];
+      const blocked = /* @__PURE__ */ new Set();
+      const offsets = [0];
+      for (const g of graphemes) offsets.push(offsets[offsets.length - 1] + g.length);
+      const atoms = raw.matchAll(/(?:https?:\/\/|www\.)[^\s，。！？；、]+|[A-Za-z0-9]+(?:[.,_'-][A-Za-z0-9]+)*/giu);
+      for (const atom of atoms) {
+        const body = atom[0].replace(/[,.!?;]+$/, "");
+        const end = atom.index + body.length;
+        for (let i = 1; i < offsets.length && offsets[i] < end; i++) if (offsets[i] > atom.index) blocked.add(i);
+      }
+      const normalize = (part) => part.join("").replace(/\s+/gu, " ").trim();
+      const parts = [];
+      let start = 0;
+      while (start < graphemes.length && parts.length < MINE_PARTS_MAX) {
+        let end = Math.min(start + MINE_TEXT_MAX, graphemes.length);
+        if (end === graphemes.length) {
+          parts.push(normalize(graphemes.slice(start)));
+          break;
+        }
+        const lastPart = parts.length === MINE_PARTS_MAX - 1;
+        if (lastPart) end--;
+        const following = MINE_PARTS_MAX - parts.length - 1;
+        const first = lastPart ? start + 1 : Math.max(
+          start + 18,
+          graphemes.length - start <= MINE_TEXT_MAX * (following + 1) ? graphemes.length - following * MINE_TEXT_MAX : start
+        );
+        const boundaries = [];
+        for (let n = end; n >= first; n--) {
+          if (!blocked.has(n) && !/^[。！？；，、,.!?;]/u.test(graphemes[n] || "")) boundaries.push(n);
+        }
+        const enoughTail = boundaries.filter((n) => graphemes.length - n >= 8);
+        const cuts = enoughTail.length && !lastPart ? enoughTail : boundaries;
+        const best = lastPart ? cuts[0] : cuts.find((n) => /[。！？；!?;\n\r]/u.test(graphemes[n - 1])) || cuts.find((n) => /[，、,\s]/u.test(graphemes[n - 1])) || cuts[0];
+        if (!best && blocked.has(end)) {
+          let after = end;
+          while (blocked.has(after)) after++;
+          let cut = end;
+          while (cut > start && blocked.has(cut)) cut--;
+          if (cut > start && after - cut <= MINE_TEXT_MAX && !lastPart) {
+            parts.push(normalize(graphemes.slice(start, cut)));
+            start = cut;
+          } else {
+            parts.push(normalize(graphemes.slice(start, cut)) + "…");
+            start = after;
+          }
+          continue;
+        }
+        end = best || end;
+        parts.push(normalize(graphemes.slice(start, end)) + (lastPart ? "…" : ""));
+        start = end;
+        while (/^\s+$/u.test(graphemes[start] || "")) start++;
+      }
+      return parts.filter(Boolean);
     }
     function annotKey(a) {
       return a.id || "ts:" + (a.ts || "") + "|" + (a.text || "");
     }
-    function annotationItems(doc) {
+    function annotationItems(doc, duration) {
       if (!doc || typeof doc !== "object" || !Array.isArray(doc.annotations)) return [];
       const tomb = new Set(Array.isArray(doc.deleted) ? doc.deleted : []);
       const out = [];
@@ -3400,9 +3477,32 @@ var require_danmaku = __commonJS({
         if (!a || typeof a !== "object" || typeof a.video_t !== "number" || !Number.isFinite(a.video_t) || a.video_t < 0) continue;
         const key = annotKey(a);
         if (tomb.has(key)) continue;
-        const text = cleanText(a.text);
-        if (!text) continue;
-        out.push({ time: a.video_t, mode: "scroll", size: 25, color: 16777215, text, mine: true, id: key });
+        const parts = splitAnnotation(a.text);
+        const ai = /^ai(?::|$)/i.test(String(a.by || ""));
+        const author = ai ? String(a.author || String(a.by).slice(3) || "") : "";
+        const style = ai && a.dm_style !== "auto" ? aiStyle(a.dm_style, "blue") : "blue";
+        const tail = parts.length > 1 ? Math.min(2.4, duration / 3) : 0.15;
+        const last = Number.isFinite(duration) ? Math.max(0, duration - tail) : Infinity;
+        const step = parts.length > 1 ? Math.min(MINE_PART_STEP, last / (parts.length - 1)) : 0;
+        const anchor = Math.max(0, Math.min(a.video_t, last - step * (parts.length - 1)));
+        for (const [index, text] of parts.entries()) {
+          out.push({
+            time: anchor + step * index,
+            mode: "scroll",
+            size: 25,
+            color: 16777215,
+            text,
+            mine: true,
+            ai,
+            author,
+            style,
+            annotId: key,
+            segment: index,
+            segments: parts.length,
+            delay: step * index,
+            id: parts.length === 1 ? key : JSON.stringify([key, index])
+          });
+        }
       }
       out.sort((x, y) => x.time - y.time);
       return out;
@@ -3411,7 +3511,7 @@ var require_danmaku = __commonJS({
       try {
         if (typeof adapter.exists === "function" && !await adapter.exists(file)) return { items: [], broken: false };
         const doc = JSON.parse(String(await adapter.read(file)).replace(/^\uFEFF/, ""));
-        return { items: annotationItems(doc), broken: !doc || typeof doc !== "object" || Array.isArray(doc) };
+        return { doc, items: annotationItems(doc), broken: !doc || typeof doc !== "object" || Array.isArray(doc) };
       } catch {
         return { items: [], broken: true };
       }
@@ -3429,6 +3529,41 @@ var require_danmaku = __commonJS({
       });
       map.set(key, tracked);
       return tracked;
+    }
+    async function withNotesDiskLock(adapter, file, fn) {
+      const base = adapter?.getBasePath?.();
+      if (!base) return fn();
+      const fs2 = require("fs").promises;
+      const path2 = require("path");
+      const lock = path2.join(base, path2.dirname(file), ".notes-write.lock");
+      const until = Date.now() + 1e4;
+      let fd;
+      while (!fd) {
+        try {
+          fd = await fs2.open(lock, "wx");
+        } catch (e) {
+          if (e.code !== "EEXIST" || Date.now() >= until) throw e;
+          const info = await fs2.readFile(lock, "utf8").then((raw) => JSON.parse(raw)).catch(() => null);
+          if (info?.pid && info.pid !== process.pid) {
+            try {
+              process.kill(info.pid, 0);
+            } catch (err) {
+              if (err.code === "ESRCH") await fs2.unlink(lock).catch(() => {
+              });
+            }
+          }
+          await waitMs(50);
+        }
+      }
+      try {
+        await fd.writeFile(JSON.stringify({ pid: process.pid, owner: "Obsidian", heartbeat_ts: Date.now() / 1e3 }));
+        await fd.close();
+        fd = null;
+        return await fn();
+      } finally {
+        if (fd) await fd.close();
+        await fs2.unlink(lock);
+      }
     }
     async function withNotesLocks(targetApp, itemIds, fn) {
       const files = [...new Set((itemIds || []).map((id) => {
@@ -3478,7 +3613,7 @@ var require_danmaku = __commonJS({
         return Promise.reject(new Error("当前环境不支持写入批注文件"));
       }
       const targetApp = explicitApp || plugin && plugin.app || null;
-      return withNotesLock(targetApp, notesPath, async () => {
+      const write = async () => {
         let disk = await readNotesDisk(adapter, notesPath);
         if (!disk.ok) {
           await waitMs(400);
@@ -3525,7 +3660,8 @@ var require_danmaku = __commonJS({
         } catch {
         }
         return { entry, doc };
-      });
+      };
+      return withNotesLock(targetApp, notesPath, () => plugin?.withNotesDiskLock ? plugin.withNotesDiskLock(notesPath, write) : write());
     }
     function ensureStyle(doc) {
       if (!doc?.head) return;
@@ -3559,7 +3695,17 @@ var require_danmaku = __commonJS({
       ".lb-dm-layer[hidden]{display:none!important;}",
       ".lb-dm-item{position:absolute;left:0;top:0;white-space:pre;will-change:transform;user-select:none;text-shadow:1px 0 1px #000,-1px 0 1px #000,0 1px 1px #000,0 -1px 1px #000;}",
       ".lb-dm-item.is-fixed{left:50%;}",
-      ".lb-dm-item.is-mine{box-shadow:0 0 0 1px rgb(255 255 255 / .9);border-radius:3px;padding:0 4px;}",
+      ".lb-dm-item.is-mine{box-shadow:0 0 0 1px rgb(255 255 255 / .9);border-radius:3px;padding:0 4px;z-index:1;}",
+      ".lb-dm-item.is-ai{box-shadow:0 0 0 1px #a6ddff;background:#13263adb;border-radius:5px;padding:0 6px;}",
+      ".lb-dm-item.is-ai[data-style=warm]{background:#ffe4bef0;box-shadow:none;color:#2e211a!important;text-shadow:none;}",
+      // 彩虹：字是渐变色（行内 color 是白的，要盖掉），描边换成 drop-shadow，不然黑描边会糊住渐变
+      ".lb-dm-item.is-ai[data-style=rainbow]{box-shadow:none;background:linear-gradient(90deg,#ff8fa3,#ffd166,#9bf6a5,#7cd8ff,#d3a4ff,#ff8fa3) 0 0/200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent!important;text-shadow:none;filter:drop-shadow(0 0 1px #000) drop-shadow(0 1px 1px #000);animation:lb-dm-flow 4s linear infinite;}",
+      ".lb-dm-item.is-ai[data-style=neon]{box-shadow:none;background:none;color:#d9f8ff!important;text-shadow:1px 0 1px #000,-1px 0 1px #000,0 1px 1px #000,0 -1px 1px #000,0 0 5px #0a84c9,0 0 9px #38d6ff,0 0 18px #b45cff;animation:lb-dm-glow 1.6s ease-in-out infinite alternate;}",
+      ".lb-dm-item.is-ai[data-style=bounce]{animation:lb-dm-hop .7s ease-in-out infinite alternate;}",
+      "@keyframes lb-dm-flow{to{background-position:-200% 0}}",
+      "@keyframes lb-dm-glow{to{filter:brightness(1.35) saturate(1.3)}}",
+      "@keyframes lb-dm-hop{to{translate:0 .22em}}",
+      "@media (prefers-reduced-motion:reduce){.lb-dm-item.is-ai{animation:none!important}}",
       ".lb-dm-flash{position:absolute;left:12px;bottom:56px;z-index:5;pointer-events:none;padding:2px 10px;border-radius:var(--lb-radius-pill);background:rgb(0 0 0 / .6);color:#fff;font-family:var(--lb-font-body);font-size:var(--lb-fs-small);opacity:0;transition:opacity .2s;}",
       ".is-lb-fullscreen .lb-dm-flash{bottom:68px;left:16px;}",
       ".lb-dm-flash.is-on{opacity:1;}",
@@ -3575,6 +3721,7 @@ var require_danmaku = __commonJS({
       ".lb-dm-val{min-width:3em;font-weight:400;color:#ddd;text-align:right;font-variant-numeric:tabular-nums}",
       ".lb-dm-seg{display:flex;gap:2px;flex:1;background:#ffffff14;border-radius:5px;padding:2px}",
       ".lb-dm-panel button:not(.lb-dm-x){height:25px;min-width:0;flex:1;box-shadow:none;border:0;padding:0 4px;border-radius:4px;font:inherit;color:#dedfe2;cursor:pointer;background:transparent}",
+      ".lb-dm-seg.is-many{min-width:0;gap:0}.lb-dm-panel .lb-dm-seg.is-many button{padding:0;font-size:12px;white-space:nowrap}",
       ".lb-dm-panel button:hover{color:white;background:#ffffff1a}",
       ".lb-dm-panel button[aria-pressed=true]{background:#ffffff1c;color:var(--dm-blue)}",
       ".lb-dm-panel button.lb-dm-close{flex:none;font-size:21px;height:22px;line-height:1;color:#ddde}",
@@ -3748,7 +3895,7 @@ var require_danmaku = __commonJS({
       const itemKey = String(meta.item_id || "bili-" + sid);
       const notesDoc = await readNotes(adapter, notesPath);
       if (notesDoc.broken) console.error("[lb] " + notesPath + " 读不懂，先不播批注弹幕");
-      const mine = notesDoc.items;
+      const mine = annotationItems(notesDoc.doc, video.duration);
       if (media.isConnected === false || video.isConnected === false) return null;
       if (media.__lbDanmakuPending !== attachToken) return null;
       if (media.__lbDanmaku) return media.__lbDanmaku.sid === sid ? media.__lbDanmaku : null;
@@ -3843,7 +3990,7 @@ var require_danmaku = __commonJS({
         }, input };
       };
       const seg = (label, list, key) => {
-        const r = row(label), box = div(doc, "lb-dm-seg");
+        const r = row(label), box = div(doc, "lb-dm-seg" + (list.length > 4 ? " is-many" : ""));
         r.appendChild(box);
         const bs = list.map(([v, text]) => {
           const b = btn(doc, "lb-dm-opt", text);
@@ -3870,6 +4017,7 @@ var require_danmaku = __commonJS({
       const ctlOpacity = range("不透明度", 10, 100, 5, "opacity", (v) => Math.round(v * 100), (x) => Number(x) / 100);
       const ctlScale = range("弹幕字号", 50, 200, 10, "scale", (v) => Math.round(v * 100), (x) => Number(x) / 100);
       const ctlSpeed = seg("弹幕速度", SPEEDS, "speed");
+      const ctlAi = seg("AI 弹幕", AI_STYLES, "aiStyle");
       const editor = div(doc, "lb-dm-rule");
       const modeRow = div(doc, "lb-dm-rule-mode");
       modeRow.appendChild(div(doc, "", "全局屏蔽词"));
@@ -4019,9 +4167,10 @@ var require_danmaku = __commonJS({
         flashTimer = setTimeout(() => flash.classList.remove("is-on"), 1400);
       };
       const updateCount = () => {
-        const nMine = engine.items.reduce((n, d) => n + (d.mine ? 1 : 0), 0);
+        const nMine = new Set(engine.items.filter((d) => d.mine && !d.ai).map((d) => d.annotId || d.id)).size;
+        const nAI = new Set(engine.items.filter((d) => d.ai).map((d) => d.annotId)).size;
         const head = origState === "ok" ? `原弹幕 ${orig.length} 条` : origState === "failed" ? `原弹幕没读出来（${origError}）` : "这条视频没存下原弹幕";
-        count.textContent = `${head} · 我的 ${nMine} 条` + (notesDoc.broken ? `（${NOTES_FILE} 读不懂，先没播）` : "");
+        count.textContent = `${head} · 我的 ${nMine} 条${nAI ? ` · AI ${nAI} 条` : ""}` + (notesDoc.broken ? `（${NOTES_FILE} 读不懂，先没播）` : "");
       };
       const placePanel = () => {
         if (!bar || typeof media.getBoundingClientRect !== "function" || typeof bar.getBoundingClientRect !== "function") return;
@@ -4085,6 +4234,8 @@ var require_danmaku = __commonJS({
         ctlScale.sync(s);
         ctlArea.sync(s);
         ctlSpeed.sync(s);
+        ctlAi.sync(s);
+        for (const r of engine.live) if (r.d.ai) engine.paintStyle(r.el, r.d);
         for (const [k, b] of blockBtns) b.setAttribute("aria-pressed", String(s.block[k]));
         updateCount();
       }
@@ -4118,18 +4269,19 @@ var require_danmaku = __commonJS({
         const cur = new Map(engine.items.filter((d) => d.mine).map((d) => [d.id, d]));
         const now = curTime(), on = settingsOf(plugin).on;
         const fresh = [];
+        const forcedIds = new Set(justSentIds);
         for (const d of next) {
-          const forced = justSentIds.has(d.id);
-          if (forced) justSentIds.delete(d.id);
+          const forced = forcedIds.has(d.annotId || d.id);
+          if (forced) justSentIds.delete(d.annotId || d.id);
           const old = cur.get(d.id);
-          if (old && old.text === d.text && old.time === d.time) {
+          if (old && old.text === d.text && old.time === d.time && old.author === d.author && old.ai === d.ai && old.style === d.style) {
             cur.delete(d.id);
             continue;
           }
           if (old) {
             engine.removeItem(old);
             cur.delete(d.id);
-          } else if (on && (forced || Math.abs(d.time - now) <= 3)) {
+          } else if (on && (forced || (d.segment ?? 0) === 0 && Math.abs(d.time - now) <= 3)) {
             fresh.push(d);
             continue;
           }
@@ -4139,9 +4291,14 @@ var require_danmaku = __commonJS({
           if (on && old && d.time <= engine.t && engine.t - d.time < engine.dur) engine.emit(d, d.time);
         }
         for (const old of cur.values()) engine.removeItem(old);
+        if (fresh.length && Math.abs(engine.t - now) > 0.25) engine.reset(now);
         for (const d of fresh) {
-          if (Math.abs(engine.t - now) > 0.25) engine.reset(now);
-          engine.insertNow(d, now);
+          if (d.delay > 0) {
+            const remaining = Number.isFinite(video.duration) ? Math.max(0, video.duration - now - 0.05) : Infinity;
+            engine.insertNow(d, now + Math.min(d.delay, remaining * d.segment / (d.segments - 1)), false);
+          } else {
+            engine.insertNow(d, now);
+          }
         }
         if (on && video.paused) engine.place(engine.t);
         updateCount();
@@ -4152,7 +4309,8 @@ var require_danmaku = __commonJS({
         wsRef = ws.on(ANNOT_EVENT, (id, data) => {
           if (String(id || "") !== itemKey || !alive()) return;
           try {
-            setMine(annotationItems(data));
+            notesDoc.doc = data;
+            setMine(annotationItems(data, video.duration));
           } catch (e) {
             console.error("[lb] 批注弹幕没换上", e);
           }
@@ -4174,7 +4332,10 @@ var require_danmaku = __commonJS({
             console.error("[lb] 弹幕事件广播出错", e);
           }
         }
-        if (justSentIds.has(res.entry.id)) setMine(annotationItems(payload));
+        if (justSentIds.has(res.entry.id)) {
+          notesDoc.doc = payload;
+          setMine(annotationItems(payload, video.duration));
+        }
         showFlash(settingsOf(plugin).on ? "已发送弹幕" : "已发送弹幕（当前隐藏，按 D 显示）");
         return res.entry;
       }
@@ -4421,6 +4582,10 @@ var require_danmaku = __commonJS({
         syncTo();
         if (!video.paused) startLoop();
       };
+      const onDuration = () => {
+        setMine(annotationItems(notesDoc.doc, video.duration));
+        syncTo();
+      };
       const onReset = () => {
         engine.t = 0;
         syncTo();
@@ -4428,9 +4593,14 @@ var require_danmaku = __commonJS({
       video.addEventListener("play", onPlay);
       video.addEventListener("playing", onPlay);
       video.addEventListener("pause", onPause);
-      video.addEventListener("ended", onPause);
+      const onEnded = () => {
+        stopLoop();
+        engine.clear();
+      };
+      video.addEventListener("ended", onEnded);
       video.addEventListener("seeked", onSeeked);
       video.addEventListener("emptied", onReset);
+      video.addEventListener("durationchange", onDuration);
       const RO = win && win.ResizeObserver;
       if (typeof RO === "function") {
         try {
@@ -4494,7 +4664,7 @@ var require_danmaku = __commonJS({
           video.removeEventListener("play", markActive);
           if (doc.__lbActiveMedia === media) doc.__lbActiveMedia = null;
           doc.removeEventListener("pointerdown", onDocDown, true);
-          for (const [t, fn] of [["play", onPlay], ["playing", onPlay], ["pause", onPause], ["ended", onPause], ["seeked", onSeeked], ["emptied", onReset]]) video.removeEventListener(t, fn);
+          for (const [t, fn] of [["play", onPlay], ["playing", onPlay], ["pause", onPause], ["ended", onEnded], ["seeked", onSeeked], ["emptied", onReset], ["durationchange", onDuration]]) video.removeEventListener(t, fn);
           engine.clear();
           for (const el of [layer, flash, panel, fsBox, toggleBtn, menuBtn]) {
             try {
@@ -4544,6 +4714,7 @@ var require_danmaku = __commonJS({
     }
     module2.exports = {
       withNotesLocks,
+      withNotesDiskLock,
       attach,
       appendNoteDanmaku,
       previewSettings,
@@ -4561,6 +4732,7 @@ var require_danmaku = __commonJS({
       DEFAULTS,
       AREAS,
       SPEEDS,
+      AI_STYLES,
       NOTES_FILE,
       ANNOT_EVENT,
       ADV_MAX,
@@ -4610,12 +4782,13 @@ var require_remote_ui = __commonJS({
       const extra = [];
       if (granted.includes("edit")) extra.push("可编辑主题和选集");
       if (granted.includes("model")) extra.push("可用模型（可能收费）");
+      if (granted.includes("annotate")) extra.push("可留评论和弹幕");
       return extra.length ? extra.join(" · ") : "只读";
     }
     function webGuideText(url) {
       const list = (a) => a.map((x, k) => `${k + 1}. ${x}`).join("\n");
       return [
-        "LWA 收藏库（远程 MCP 默认只读，可分别授权编辑主题与选集、使用模型）",
+        "LWA 收藏库（远程 MCP 默认只读，可分别授权编辑主题与选集、使用模型、留评论与弹幕）",
         "连接地址：" + (url || "还没填网址——先在 LWA 设置「CLI 与外接 MCP → 网页端」里填"),
         "",
         ...CLIENTS.filter((c) => c[2] === "web").flatMap(([id, name]) => [name + "：", list(WEB_STEPS[id]), ""]),
@@ -5175,7 +5348,7 @@ var require_remote_ui = __commonJS({
               });
               if (status && status.state === "error") st.addClass?.("mod-warning");
               if (!r.enabled) {
-                web.createDiv({ cls: "setting-item-description", text: "打开右上角的开关并填写网址和口令后，远程连接默认只读。编辑主题与选集、使用模型需分别授权。" });
+                web.createDiv({ cls: "setting-item-description", text: "打开右上角的开关并填写网址和口令后，远程连接默认只读。编辑主题与选集、使用模型、留评论与弹幕需分别授权。" });
                 return;
               }
             } else {
@@ -6804,7 +6977,7 @@ var require_note_actions = __commonJS({
         el.className = color === "yellow" ? "" : "lb-hl-" + color;
         let res = null;
         try {
-          res = await this.plugin.runPy(["-m", "link_brain", "highlight", ctx.itemId, phrase, "--color", color, "--json"], { okCodes: [0, 1], timeoutMs: 3e4, label: "换颜色", fallback: "颜色没换上" });
+          res = await this.plugin.runPy(["-m", "link_brain", "highlight", ctx.itemId, phrase, ...occurrenceArgs(ctx.scroll, el.firstChild, 0, phrase), "--color", color, "--json"], { okCodes: [0, 1], timeoutMs: 3e4, label: "换颜色", fallback: "颜色没换上" });
         } catch (err) {
           res = { json: null, error: err };
         }
@@ -6817,14 +6990,8 @@ var require_note_actions = __commonJS({
       async highlight(ctx, color = "yellow") {
         const D = this.doc();
         const words = ctx.phrases.map((p) => p.text);
-        const all = String(ctx.scroll.textContent || "");
-        for (const w of words) {
-          const n = all.split(w).length - 1;
-          if (n > 1) {
-            this.notify(`这句出现了 ${n} 次，只会划第一处`);
-            break;
-          }
-        }
+        const positions = ctx.phrases.map((p) => occurrenceArgs(ctx.scroll, p.node, p.start, p.text));
+        const occurrence = positions.every((p) => p.length) ? ["--occurrences", positions.map((p) => p[1]).join(",")] : [];
         const marks = [];
         for (const p of ctx.phrases.slice().reverse()) {
           try {
@@ -6846,7 +7013,7 @@ var require_note_actions = __commonJS({
         let res = null;
         const colorArgs = color && color !== "yellow" ? ["--color", color] : [];
         try {
-          res = await this.plugin.runPy(["-m", "link_brain", "highlight", ctx.itemId, ...words, ...colorArgs, "--json"], { okCodes: [0, 1], timeoutMs: 3e4, label: "划重点", fallback: "划重点没写上" });
+          res = await this.plugin.runPy(["-m", "link_brain", "highlight", ctx.itemId, ...words, ...occurrence, ...colorArgs, "--json"], { okCodes: [0, 1], timeoutMs: 3e4, label: "划重点", fallback: "划重点没写上" });
         } catch (err) {
           res = { json: null, error: err };
         }
@@ -6864,33 +7031,14 @@ var require_note_actions = __commonJS({
       async unhighlight(ctx) {
         const phrase = String(ctx.mark && ctx.mark.textContent || "").trim();
         if (!phrase) return;
-        const el = ctx.mark, parent = el && el.parentNode, next = el && el.nextSibling;
-        unwrap(el);
-        const rewrap = () => {
-          try {
-            if (!parent) return;
-            const D = this.doc();
-            const m = D.createElement("mark");
-            m.className = el.className;
-            m.textContent = phrase;
-            const walker = D.createTreeWalker(parent, 4);
-            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-              const i = n.data.indexOf(phrase);
-              if (i >= 0) {
-                const r = D.createRange();
-                r.setStart(n, i);
-                r.setEnd(n, i + phrase.length);
-                r.surroundContents(m);
-                return;
-              }
-            }
-            parent.insertBefore(m, next && next.parentNode === parent ? next : null);
-          } catch {
-          }
-        };
+        const el = ctx.mark;
+        const occurrence = occurrenceArgs(ctx.scroll, el.firstChild, 0, phrase);
+        const plain = this.doc().createTextNode(el.textContent);
+        el.replaceWith(plain);
+        const rewrap = () => plain.replaceWith(el);
         let res = null;
         try {
-          res = await this.plugin.runPy(["-m", "link_brain", "highlight", ctx.itemId, phrase, "--remove", "--json"], { okCodes: [0, 1], timeoutMs: 3e4, label: "取消重点", fallback: "取消重点没写上" });
+          res = await this.plugin.runPy(["-m", "link_brain", "highlight", ctx.itemId, phrase, ...occurrence, "--remove", "--json"], { okCodes: [0, 1], timeoutMs: 3e4, label: "取消重点", fallback: "取消重点没写上" });
         } catch (err) {
           rewrap();
           this.notify("没取消上：" + (err && err.message || err));
@@ -6903,6 +7051,17 @@ var require_note_actions = __commonJS({
         }
       }
     };
+    function occurrenceArgs(scroll, node, start, phrase) {
+      if (!scroll?.ownerDocument?.createTreeWalker || !node) return [];
+      const walker = scroll.ownerDocument.createTreeWalker(scroll, 4);
+      let count = 0;
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (!n.parentElement?.closest(PHRASE_SCOPE)) continue;
+        if (n === node) return ["--occurrences", String(count + n.data.slice(0, start).split(phrase).length - 1)];
+        if (!n.parentElement.closest("mark") || n.data === phrase) count += n.data.split(phrase).length - 1;
+      }
+      return [];
+    }
     function selectionPhrases(range, scroll) {
       const D = scroll.ownerDocument || (typeof document !== "undefined" ? document : null);
       if (!D || typeof D.createTreeWalker !== "function") return [];
@@ -10287,6 +10446,57 @@ var require_onboarding_ui = __commonJS({
   }
 });
 
+// obsidian-plugins/link-brain-actions/mcp-modes.js
+var require_mcp_modes = __commonJS({
+  "obsidian-plugins/link-brain-actions/mcp-modes.js"(exports2, module2) {
+    "use strict";
+    var MCP_FEATURES = [
+      ["search", "搜收藏", "按关键词找，搜过的词会记在本机。", true, "find"],
+      ["read", "读收藏", "读全文和附件。", true, "find"],
+      ["image", "看原图", "看归档里的图片。", true, "find"],
+      ["recent", "看近期收藏", "最近收了哪些。", true, "find"],
+      ["index", "看分类索引", "按分类翻。", true, "find"],
+      ["topics_read", "看星标主题", "主题和里面的篇目。", true, "find"],
+      ["selections_read", "看选集", "你存过的选集。", true, "find"],
+      ["guide", "读功能说明", "让 AI 知道这些功能怎么用。", true, "find"],
+      ["skills", "读回答模板", "让 AI 按菜谱、攻略这类格式回答。", true, "find"],
+      ["timeline", "看视频时间轴", "第几秒有什么字幕、画面文字和弹幕。", false, "video"],
+      ["frame", "看视频画面", "用这台电脑从视频里截图给 AI 看，不另外花钱。", false, "video"],
+      ["browse", "随便翻一篇", "优先翻你留过言的。", false, "talk"],
+      ["annotations", "看批注", "读收藏时带上你的批注，搜索也会带出批注里的句子。", false, "talk"],
+      ["whats_new", "有什么新的", "本机记下它读过哪些。开了看批注，还会列出你新写的。", false, "talk"],
+      ["comment", "留评论", "只写在本机收藏里，不发回原平台。", false, "talk"],
+      ["danmaku", "发弹幕", "只在本机的视频上飘，不发到 B 站。", false, "talk"],
+      ["mention", "看和回复 @", "写给它的 @，就算没开看批注它也看得到。", false, "talk"],
+      ["delete_annotation", "删自己的批注", "只能删它自己写的。", false, "talk"],
+      ["pwiki", "看个人 Wiki", "里面可能有日记，搜索也能找到。", true, "private"],
+      ["wiki", "看分类 Wiki", "读已生成的分类整理页。", false, "private"],
+      ["files", "读开放文件夹", "搜索和阅读你开放的其他文件夹。", true, "private"],
+      ["history", "看搜索记录", "以前搜过什么词，都看得到。", true, "private"],
+      ["topics_edit", "改星标主题", "可删除主题。没填关键词时可能调用收费模型。", true, "tidy"],
+      ["selections_edit", "保存选集", "可覆盖原来的选集。", true, "tidy"],
+      ["ask", "用插件的问答模型", "把问题和相关收藏交给它回答，可能收费。AI 自己查、自己答不用开这个。", true, "cost"],
+      ["frame_describe", "用插件的识图模型", "把视频截图交给它描述，可能收费。AI 自己能看图就不用开。", false, "cost"],
+      ["transcribe", "把视频里的话转成文字", "在后台跑，用收费服务时按量计费。", false, "cost"],
+      ["cowatch", "做共看稿", "把视频画面和声音写成按秒走的稿子，用本机 Antigravity 的额度。打开后每晚还会自动做最多 3 个。", false, "cost"],
+      ["catch", "帮你收链接", "联网保存一条链接，识图可能收费。", false, "cost"]
+    ];
+    var MCP_SCENES = [
+      ["find", "找收藏", "搜、读全文和附件、看图，翻分类和选集"],
+      ["video", "看视频", "看每一秒的字幕，截一帧画面"],
+      ["talk", "一起聊", "看你的批注和新留言，在本机留评论、发弹幕、回复 @"],
+      ["private", "更私人的", "个人 Wiki（可能有日记）、其他文件夹、搜索记录"],
+      ["tidy", "改我的整理", "改或删星标主题，覆盖选集"],
+      ["cost", "花钱或占电脑", "用插件的模型、转文字、做共看稿、联网收链接"]
+    ];
+    var MCP_KEYS = MCP_FEATURES.map((f) => f[0]);
+    var inScenes = (...ids) => MCP_FEATURES.filter((f) => ids.includes(f[4])).map((f) => f[0]);
+    var LOOKUP = inScenes("find");
+    var TOGETHER = inScenes("find", "video", "talk");
+    module2.exports = { MCP_FEATURES, MCP_SCENES, MCP_KEYS, LOOKUP, TOGETHER, inScenes, mcpFlags: (keys) => Object.fromEntries(MCP_KEYS.map((k) => [k, keys.includes(k)])) };
+  }
+});
+
 // obsidian-plugins/link-brain-actions/settings-v6.js
 var require_settings_v6 = __commonJS({
   "obsidian-plugins/link-brain-actions/settings-v6.js"(exports2, module2) {
@@ -12428,6 +12638,7 @@ var require_settings_v6 = __commonJS({
         n("每篇摘录字数", () => s.retrieval.fragChars, (v) => s.retrieval.fragChars = v, 800, "每篇收藏摘一段，这段最长多少字。", "字");
         n("参考篇数", () => s.retrieval.topK, (v) => s.retrieval.topK = v, 8, "一次至少拿几篇收藏给模型看（字数够时会多拿几篇）。", "篇");
       }
+      const g0 = (el) => el.closest?.(".lb-group")?.querySelector?.('[data-section="mcp-mode"]');
       function appRows(body, tab, { guide = false, onState = null } = {}) {
         const list = body.createDiv({ cls: "lb-apps", attr: { "data-section": "mcp-apps" } });
         list.createDiv({ cls: "setting-item-description lb-loading", text: "正在看这台电脑装了哪些 AI 应用…" });
@@ -12469,6 +12680,25 @@ var require_settings_v6 = __commonJS({
                 t.setValue(!!a.connected).onChange(async (on) => {
                   if (busy) return;
                   busy = true;
+                  if (on && !S().mcpFeatures && !(j.apps || []).some((x) => x.connected)) {
+                    if (!guide) {
+                      t.setValue(false);
+                      busy = false;
+                      plugin.notify("先在上面选「查资料」或「一起看」，再接 AI", { kind: "warn" });
+                      g0(body)?.scrollIntoView?.({ block: "center" });
+                      return;
+                    }
+                    S().mcpFeatures = mcpFlags(LOOKUP);
+                    try {
+                      await plugin.saveSettings();
+                    } catch (e) {
+                      S().mcpFeatures = void 0;
+                      t.setValue(false);
+                      busy = false;
+                      plugin.notify("没保存上，先没接：" + errText(e), { kind: "error" });
+                      return;
+                    }
+                  }
                   r.setDesc(on ? "正在接入…" : "正在断开…");
                   let res = null;
                   try {
@@ -12548,14 +12778,132 @@ var require_settings_v6 = __commonJS({
           "参数写成 k=v，也可以给一整段 JSON；输出是 JSON。" + (where ? `运行时${where}。` : "")
         ].join("\n");
       }
+      const { MCP_FEATURES, MCP_SCENES, MCP_KEYS, LOOKUP, TOGETHER, inScenes, mcpFlags } = require_mcp_modes();
+      const MCP_MODES = [
+        ["lookup", "查资料", LOOKUP, "search", "帮你找收藏、读完回答。", "看不到你的批注、个人 Wiki 和其他文件夹，也不留言。"],
+        ["together", "一起看", TOGETHER, "book-open", "除了找资料，还陪你看视频、聊收藏。", "看得到你的批注，在本机记下读过哪些。评论和弹幕只留在你电脑里，不发回原平台。个人 Wiki 仍然看不到。"]
+      ];
+      const mcpChosen = () => MCP_FEATURES.filter((f) => S().mcpFeatures?.[f[0]] ?? f[3]).map((f) => f[0]);
+      const mcpModeOf = (keys) => MCP_MODES.find((m) => m[2].length === keys.length && m[2].every((k) => keys.includes(k)));
+      function modeBox(g, tab) {
+        const box = g.createDiv({ cls: "lb-mode", attr: { "data-section": "mcp-mode" } });
+        const state = box.createDiv({ cls: "lb-mode-state" });
+        box.createEl("p", { cls: "setting-item-description", text: "所有接上的 AI 共用这一套。网页端要改东西、留言或用插件的模型，连接时还得另外同意。" });
+        box.createEl("p", { cls: "setting-item-description", text: "收藏的原文或附件里如果有私人内容，AI 读收藏时也会看到，它的服务商可能会保存。" });
+        const cards = box.createDiv({ cls: "lb-mode-cards" });
+        const cardEls = MCP_MODES.map(([id, title, keys, icon, ...lines]) => {
+          const c = cards.createEl("button", { cls: "lb-mode-card", attr: { type: "button", "data-mode": id } });
+          const t = c.createDiv({ cls: "lb-mode-title" });
+          iconEl(t, icon);
+          t.createSpan({ text: title });
+          for (const x of lines) c.createDiv({ cls: "lb-mode-line", text: x });
+          c.addEventListener("click", () => {
+            draft = [...keys];
+            paint();
+          });
+          return [c, id];
+        });
+        const toggles = /* @__PURE__ */ new Map();
+        let painting = false;
+        const list = box.createDiv({ cls: "lb-mode-scenes", attr: { "data-section": "mcp-features", "aria-live": "polite" } });
+        list.createEl("p", { cls: "setting-item-description", text: "点开任意一行，可以单独开关。" });
+        const scenes = MCP_SCENES.map(([id, title, what]) => {
+          const d = list.createEl("details", { cls: "lb-mode-scene", attr: { "data-scene": id } });
+          const head = d.createEl("summary");
+          head.createSpan({ cls: "lb-mode-k", text: title });
+          head.createSpan({ cls: "lb-mode-what", text: what });
+          const status = head.createSpan({ cls: "lb-mode-status" });
+          for (const [key, name, description, , scene] of MCP_FEATURES) if (scene === id) {
+            row(d, tab, name, "", { section: "mcp-" + key }).setDesc(description).addToggle((t) => {
+              toggles.set(key, t);
+              t.onChange((on) => {
+                if (painting) return;
+                draft = MCP_KEYS.filter((k) => k === key ? on : draft.includes(k));
+                paint();
+              });
+            });
+          }
+          return [d, status, inScenes(id)];
+        });
+        const naming = box.createDiv({ cls: "lb-mode-name", attr: { "data-section": "mcp-name" } });
+        const label = naming.createEl("label", { text: "TA 的名字" });
+        const nameIn = label.createEl("input", { attr: { type: "text", maxlength: "64", placeholder: "AI" } });
+        nameIn.value = S().mcpName || "";
+        const nameTip = naming.createSpan({ cls: "lb-mode-note" });
+        const foot = box.createDiv({ cls: "lb-mode-foot" });
+        const note = foot.createSpan({ cls: "lb-mode-note" });
+        const cancel = foot.createEl("button", { text: "取消", attr: { type: "button" } });
+        const save = foot.createEl("button", { cls: "mod-cta", text: "确认", attr: { type: "button" } });
+        let saved = mcpChosen(), draft = [...saved], busy = false;
+        const nameNow = () => S().mcpName || "";
+        const titleOf = (keys) => mcpModeOf(keys)?.[1] || (S().mcpFeatures ? "自己调的" : "沿用原来的设置");
+        function paint() {
+          const same = (keys, a, b) => keys.every((k) => a.includes(k) === b.includes(k));
+          const changed = !same(MCP_KEYS, draft, saved), renamed = nameIn.value.trim() !== nameNow();
+          const now = mcpModeOf(draft);
+          state.setText("现在：" + titleOf(saved));
+          for (const [c, id] of cardEls) c.setAttribute("aria-pressed", String(now?.[0] === id));
+          painting = true;
+          try {
+            for (const [k, t] of toggles) t.setValue(draft.includes(k));
+          } finally {
+            painting = false;
+          }
+          for (const [d, status, keys] of scenes) {
+            const n = keys.filter((k) => draft.includes(k)).length, all = keys.length, moved = !same(keys, draft, saved);
+            const part = n + " / " + all;
+            status.setText(moved ? n === all ? "会打开" : n ? "会改成开 " + part : "会关掉" : n === all ? "开着" : n ? "开着 " + part : "没开");
+            d.setAttribute("data-state", moved ? n >= keys.filter((k) => saved.includes(k)).length && n ? "add" : "lost" : n ? "on" : "off");
+          }
+          nameTip.setText("留言时署名，留空就是「AI」。" + (draft.includes("mention") ? "批注开头写 @" + (nameIn.value.trim() || "AI") + "，就是写给 TA 的。" : ""));
+          naming.hidden = !["comment", "danmaku", "mention"].some((k) => draft.includes(k));
+          const lost = saved.some((k) => !draft.includes(k));
+          foot.classList.toggle("is-pending", changed || renamed);
+          note.setText(changed || renamed ? "还没生效，点「确认」才算" + (lost ? "。关掉只管以后，AI 读过的收不回来" : "") : "");
+          save.disabled = cancel.disabled = busy || !(changed || renamed);
+        }
+        nameIn.addEventListener("input", paint);
+        cancel.addEventListener("click", () => {
+          draft = [...saved];
+          nameIn.value = nameNow();
+          paint();
+        });
+        save.addEventListener("click", async () => {
+          const name = nameIn.value.trim();
+          if (/[:：\u0000-\u001f]/.test(name)) {
+            plugin.notify("名字里不能有冒号", { kind: "warn" });
+            return;
+          }
+          const before = { features: S().mcpFeatures, name: S().mcpName };
+          busy = true;
+          paint();
+          S().mcpFeatures = { ...S().mcpFeatures || {}, ...mcpFlags(draft) };
+          S().mcpName = name;
+          try {
+            await plugin.saveSettings();
+            saved = [...draft];
+            plugin.notify("已生效。AI 那边还是旧的，就重启一下那个 AI 软件", { kind: "ok" });
+          } catch (e) {
+            S().mcpFeatures = before.features;
+            S().mcpName = before.name;
+            plugin.notify("没保存上，还是原来的权限：" + errText(e), { kind: "error" });
+          } finally {
+            busy = false;
+            paint();
+          }
+        });
+        paint();
+      }
       function groupConnect(g, tab) {
+        sub(g, "AI 能做什么");
+        modeBox(g, tab);
         sub(g, "让其他 AI 读收藏");
         const twin = g.createDiv({ cls: "lb-twin lb-mcp-twin" });
         const pc = twin.createDiv({ cls: "lb-twin-card", attr: { "data-section": "mcp-pc" } });
         const ph = pc.createDiv({ cls: "lb-twin-head" });
         ph.createEl("strong", { text: "电脑端" });
         const pcState = ph.createSpan({ cls: "lb-twin-note lb-mcp-state", text: "读取中…" });
-        pc.createEl("p", { cls: "setting-item-description", text: "Claude Code、Codex、Cursor、Gemini CLI 等，一个开关接上；其余复制设置自己粘。可编辑主题、选集及调用模型。" });
+        pc.createEl("p", { cls: "setting-item-description", text: "Claude Code、Codex、Cursor、Gemini CLI 等，一个开关接上；其余复制设置自己粘。" });
         appRows(pc, tab, { onState: (apps) => {
           const n = apps.filter((a) => a.connected).length;
           pcState.setText(n ? `● 已接入 ${n} 个` : "○ 还没接");
@@ -12567,31 +12915,6 @@ var require_settings_v6 = __commonJS({
         safe(tab, web, "网页端", () => tab.stops.push(plugin.remoteUI?.renderConnect(web, () => tab.display(), tab, { part: "web", toggleHost: wh })));
         const term = row(g, tab, "终端里的 AI", "复制终端检索命令。", { section: "cli-tool" });
         tab.link(term, "复制给 AI", () => plugin.copyText(terminalGuide()), "复制一段说明，发给终端里的 AI");
-        sub(g, "连接 MCP 的 AI 能做什么", "mcp-tg");
-        const tg = g.createDiv({ cls: "lb-tg", attr: { "data-section": "mcp-tg" } });
-        for (const [name, desc, help, tag] of [
-          [
-            "发链接就入库",
-            "脚本入库转录，几分钟后发 AI 机读版链接。",
-            '要你的机器人后台对接（MCP 里没有这一项）：收到消息就在后台跑一次「link-brain catch "<消息原文>" --origin tg」，它找出里面的小红书链接收进库，只回一行 JSON（机读版在哪）。目录里记在机器人收的那一组；已经在库的直接告诉你在哪，不重抓。',
-            "要后台对接"
-          ],
-          [
-            "问收藏",
-            "通过 MCP：搜、问、读全文 / 附件 / 图片、看最近收的。",
-            "也能看分类索引和你的批注。编辑与模型权限取决于接入方式。"
-          ],
-          [
-            "批注里 @ TA",
-            "批注以「@名字」开头，定时送到 AI，回复写回同一个批注框。",
-            "手机上写的也算。名字在 ③ 目录与批注 →「更多」→「留言对象」里填；还要配好通知命令（~/.link-brain/notify-cmd.txt）。"
-          ]
-        ]) {
-          const r = new Setting2(tg).setName(name).setDesc(desc);
-          r.settingEl.addClass("lb-tg-row");
-          tab.help(r, help);
-          if (tag) r.nameEl.createSpan({ cls: "lb-tg-tag", text: tag });
-        }
         const open = row(g, tab, "开放收藏库", "开放收藏原文与批注。模型和编辑权限按连接授权。", { section: "mcp-folders" });
         safe(tab, g, "开放收藏库", () => plugin.remoteUI?.xhsToggle(open, null));
         more(g, tab, "connect-more", (b) => {
@@ -17529,7 +17852,7 @@ var require_agent_view = __commonJS({
           }
           let md = "";
           try {
-            md = String(await adapter.read(fullPath) || "");
+            md = String(await adapter.read(fullPath) || "").replace(/(\?|&amp;|&)xsec\\?_token=[A-Za-z0-9%+_.\/=~\\-]*(&amp;|&)?/gi, (_, sep, next) => next ? sep : "");
           } catch (e) {
             if (seq !== this._renderSeq) return false;
             this._paintEmpty(box, "机读版读取失败：" + (e && e.message || e), fullPath);
@@ -17592,15 +17915,27 @@ var require_agent_view = __commonJS({
               left.appendChild(button);
             };
             const fileName = (resolvedTitle || "机读版").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim().slice(0, 80) + ".md";
-            if (typeof plugin.copyTextAsFile === "function" && !obsidian2?.Platform?.isMobile) action("复制文件", COPY_ICONS.file, () => plugin.copyTextAsFile(fileName, md));
+            const exportMarkdown = async () => {
+              const sourceId = fullPath.match(/\/xiaohongshu\/([^/]+)\/derived\//)?.[1];
+              const id = sourceId && "xhs-" + sourceId;
+              if (!id || !plugin.runPy || obsidian2?.Platform?.isMobile) return md;
+              try {
+                const result = await plugin.runPy(["-m", "link_brain", "read", id, "--full", "--json"], { label: "导出机读版" });
+                if (result?.json?.markdown) return result.json.markdown;
+              } catch {
+              }
+              plugin.notify?.("未能更新评论和识图提示，使用当前机读版");
+              return md;
+            };
+            if (typeof plugin.copyTextAsFile === "function" && !obsidian2?.Platform?.isMobile) action("复制文件", COPY_ICONS.file, async () => plugin.copyTextAsFile(fileName, await exportMarkdown()));
             action("复制文字", COPY_ICONS.text, async () => {
-              await D.defaultView.navigator.clipboard.writeText(mdToText(md));
+              await D.defaultView.navigator.clipboard.writeText(mdToText(await exportMarkdown()));
               plugin.notify?.("已复制纯文字");
             });
-            action("导出", COPY_ICONS.save, () => {
+            action("导出", COPY_ICONS.save, async () => {
               const link = D.createElement("a");
               link.download = fileName;
-              link.href = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
+              link.href = URL.createObjectURL(new Blob([await exportMarkdown()], { type: "text/markdown;charset=utf-8" }));
               link.click();
               setTimeout(() => URL.revokeObjectURL(link.href), 1e3);
             });
@@ -18947,6 +19282,12 @@ var LinkBrainActions = class extends Plugin {
     const raw = await this.loadData();
     this.snapDisk(raw);
     this.settings = mergeSettings(raw);
+    if (raw == null) {
+      const m = require_mcp_modes();
+      this.settings.mcpFeatures = m.mcpFlags(m.LOOKUP);
+      this.markSettingDirty("mcpFeatures");
+      this.saveSettings().catch((e) => console.error("[lb] 首次权限没存上", e));
+    }
     await this.locateCollection();
     const start = () => this.finishDesktopLoad(started, raw);
     if (this.backend?.mode === "managed" && raw?.routeVersion !== this.settings.routeVersion) {
@@ -19897,6 +20238,10 @@ var LinkBrainActions = class extends Plugin {
   }
   // 所有 Python 子进程都从这里起（统一 cwd / env / windowsHide）；一次性调用走下面的 spawnPy，常驻问答 worker 直接用它。
   // 第 5 批 B2：仓库模式 = python -m link_brain（cwd 仓根）；否则 = 后端命令 + 子命令；都带 LINK_BRAIN_VAULT。
+  withNotesDiskLock(file, fn) {
+    if (this.app.isMobile) return fn();
+    return LB_MODULES.danmaku().withNotesDiskLock(this.app.vault.adapter, file, fn);
+  }
   // 后端命令找不到：抛 ENOENT 风格的错（spawnPy 接成 code=-1，runPy 给装法）。
   currentBackend() {
     if (this.backend) return this.backend;

@@ -61,7 +61,7 @@ def test_export_bundle_real_entry(entry):
     assert result["missing"] == []
     with ZipFile(result["path"]) as archive:
         assert archive.read("images/01-0001.png") == b"sample image"
-        assert "Body" in archive.read("Sample_未知作者_example.md").decode("utf-8")
+        assert "Body" in archive.read("01-Sample_未知作者_example.md").decode("utf-8")
 
 
 def test_export_note_zip_real_entry_without_pdf(entry):

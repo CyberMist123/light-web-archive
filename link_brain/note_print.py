@@ -162,7 +162,7 @@ def _annots_html(notes: dict[str, Any]) -> str:
         return ""
     rows = []
     for a in items:
-        who = a.get("author") or a.get("by") or ""
+        who = note_mod.annotation_author(a)
         ts = str(a.get("ts") or "")[:16].replace("T", " ")
         meta = " · ".join(x for x in (str(who), ts) if x)
         rows.append(f'<div class="lb-print-annot"><span class="lb-print-annot-meta">{_esc(meta)}</span>{_esc(a.get("text") or "")}</div>')
@@ -195,11 +195,8 @@ def print_html(target: str, font: str | None = None, *, data: dict[str, Any] | N
         body += '<details class="lb-transcript"><summary>视频画面文字</summary>' + render_mod._body_html(note["screen_text"]) + "</details>"
     main = f'{render_mod._author_html(note)}<div class="lb-scroll">{title}{body}</div>'
     detail = render_mod._comments_html(note, d["source"].get("comments") or [], manifest, rel, d["source"].get("capture"))
-    # 用户划的重点：贴回「右栏 + 评论」（与 render 相同的「首个出现」规则）
     _layer = render_mod.existing_content_layer(d["visible_text"])
-    marks = render_mod.collect_highlights(_layer)
-    joined = (render_mod.reapply_highlights(main + "\x00SPLIT\x00" + detail, marks, render_mod.collect_highlight_colors(_layer))
-              if marks else main + "\x00SPLIT\x00" + detail)
+    joined = render_mod._restore_marks(main + "\x00SPLIT\x00" + detail, _layer)
     main, _, detail = joined.partition("\x00SPLIT\x00")
     main, detail = _postprocess(main, duration), _postprocess(detail, duration)
     cls = "lb-note" if has_media and media else "lb-note lb-no-media"
@@ -210,7 +207,8 @@ def print_html(target: str, font: str | None = None, *, data: dict[str, Any] | N
             for a in note.get("attachments") or []]
     if atts:
         extra += '<section class="lb-print-extra"><h4>附件</h4>' + "".join(f"<p>{_esc(a)}</p>" for a in atts) + "</section>"
-    url = d["meta"].get("canonical_url") or ""
+    from .agentmd import public_links
+    url = public_links(d["meta"].get("canonical_url") or "")
     head = (f'<header class="lb-print-head"><span>原文 <a href="{_esc(url)}">{_esc(url)}</a></span>'
             f'<span>导出于 {datetime.now():%Y-%m-%d}</span></header>')
     css = (ASSETS / "link-brain.css").read_text(encoding="utf-8") + "\n" + (ASSETS / "lb-print.css").read_text(encoding="utf-8")

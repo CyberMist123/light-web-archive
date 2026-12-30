@@ -171,7 +171,8 @@ def _finish(entry: dict[str, Any], enriched: dict[str, Any] | None) -> dict[str,
     """抓取阶段的条目 → 给调用方的 payload（在识图/概要补完之后读，概要才是新的）。"""
     source_id = entry.get("_source_id")
     if not source_id:
-        return {k: v for k, v in entry.items() if not k.startswith("_")}
+        return {**{k: v for k, v in entry.items() if not k.startswith("_")},
+                "has_video": None, "transcript_status": "unknown"}
     source_key = entry.get("_source") or xhs.SOURCE
     try:
         payload = read_mod.item_payload(source_key, source_id, status=entry["status"])
@@ -184,6 +185,14 @@ def _finish(entry: dict[str, Any], enriched: dict[str, Any] | None) -> dict[str,
         }
     # 10-09：raw 包目录（绝对路径），给 TG 钩子等调用方直接用，不用从 agent.md 往上推
     payload.setdefault("raw_dir", str(storage.object_dir(source_key, source_id).resolve()))
+    try:
+        transcript = storage.read_json(storage.object_dir(source_key, source_id) / "derived/transcript.json")
+    except (OSError, ValueError):
+        transcript = {}
+    payload["has_video"] = payload.get("kind") == "video"
+    payload["transcript_status"] = (
+        "pending" if transcript.get("screen_only") else transcript.get("status") or "pending"
+    ) if payload["has_video"] else "no_video"
     problem = entry.get("_render_error")
     if enriched and enriched.get("status") == "failed":
         problem = f"识图/概要没补完（归档已存好，夜里会补）：{enriched.get('error')}"

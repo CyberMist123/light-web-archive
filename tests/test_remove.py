@@ -185,3 +185,69 @@ def test_publish_trash_page_uses_page_lib(tmp_path, monkeypatch):
     assert catalog.library_pages(tmp_path)['trash'] == page_path.relative_to(tmp_path).as_posix(), '还认得出这一页'
     data = json.loads((tmp_path / '_archive/trash-data.json').read_text(encoding='utf-8'))
     assert data['items'][0]['item_id'] == item_id and data['items'][0]['restorable'] is True
+
+
+def test_batch_delete_restore_and_empty(tmp_path, monkeypatch):
+    """两篇只扫一次。重复副本、批注、星标、全文随回收站往返；清空不重建。"""
+    from types import SimpleNamespace
+    from link_brain import catalog
+    from time import perf_counter
+
+    conn, key, obj, note = _trash_fixture(tmp_path, monkeypatch)
+    keys = [key, 'xhs-second', 'xhs-stay']
+    for iid in keys:
+        sid = iid[4:]
+        dest = note if iid == key else note.with_name(sid + '.md')
+        rel = dest.relative_to(tmp_path).as_posix()
+        if iid != key:
+            conn.execute("INSERT INTO objects(item_id,source,source_id,canonical_url,kind,title,first_archived_at,"
+                         "last_checked_at,current_version,object_dir,visible_note) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                         (iid, 'xiaohongshu', sid, 'https://example.invalid/' + sid, 'normal', sid, 'now', 'now',
+                          1, '_archive/xiaohongshu/' + sid, rel))
+        storage.write_json(storage.object_dir('xiaohongshu', sid) / 'meta.json',
+                           {'item_id': iid, 'visible_note': rel, 'title': sid, 'current_version': 1})
+        dest.write_text(f'---\nlink_brain:\n  item_id: {iid}\ntags: [demo]\n---\n正文', encoding='utf8')
+    conn.commit()
+    conn.close()
+    extra = note.with_name('duplicate.md')
+    extra.write_bytes(note.read_bytes())
+    catalog.build()
+    original = render.visible_by_ids
+    calls = []
+
+    def scan(ids, root=None):
+        calls.append(ids)
+        return original(ids, root)
+
+    monkeypatch.setattr(render, 'visible_by_ids', scan)
+    monkeypatch.setattr(catalog, 'collect', lambda *a: pytest.fail('不应重新收集全库'))
+    arc = storage.archive_root(tmp_path)
+
+    def run(action, expected):
+        start = perf_counter()
+        code = remove.run(SimpleNamespace(command='delete' if action == 'delete' else 'trash',
+                                          action=action, item_ids=keys[:2]))
+        print(f'{action} {len(keys[:2])} items {(perf_counter()-start)*1000:.0f} ms')
+        assert code == 0
+        data = storage.read_json(arc / catalog.DATA_NAME)
+        search = storage.read_json(arc / catalog.SEARCH_NAME)['items']
+        assert {it['id'] for it in data['items']} == set(search) == set(expected)
+        assert data['counts']['all'] == len(expected)
+        return data, search
+
+    run('delete', keys[2:])
+    assert calls == [set(keys[:2])] and not extra.exists()
+    data, search = run('restore', keys)
+    assert extra.is_file() and note.is_file()
+    assert next(it for it in data['items'] if it['id'] == key)['starred']
+    assert '保留我的批注' in search[key]['search_fields']['notes']
+    def moved_during_scan(ids, root=None):
+        if len(ids) > 1:
+            raise FileNotFoundError('moved')
+        return original(ids, root)
+
+    monkeypatch.setattr(render, 'visible_by_ids', moved_during_scan)
+    run('delete', keys[2:])
+    assert not extra.exists()
+    run('empty', keys[2:])
+    assert not any(it['has_files'] for it in storage.read_json(arc / 'trash-data.json')['items'])

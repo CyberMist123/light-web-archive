@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import socket
 import time
 import uuid
@@ -167,16 +168,48 @@ def _partial(texts: list[str], segments: list[tuple[int, int]], engine: str) -> 
     return providers.result("partial", _join(texts), engine=engine, segments=len(segments), done_segments=len(texts))
 
 
+def aligned_segments(msg: dict[str, Any], start: int, end: int) -> list[dict[str, Any]]:
+    """CapsWriter 未装对齐模型时按字均匀分秒；均匀间隔不能当作实测时间。"""
+    tokens, stamps = msg.get("tokens"), msg.get("timestamps")
+    if not isinstance(tokens, list) or not isinstance(stamps, list) or len(tokens) != len(stamps) or len(stamps) < 3:
+        return []
+    if not all(isinstance(token, str) for token in tokens):
+        return []
+    length = (end - start) / RATE
+    if not all(type(t) in (int, float) and math.isfinite(t) and 0 <= t <= length + 0.1 for t in stamps):
+        return []
+    intervals = [b - a for a, b in zip(stamps, stamps[1:])]
+    step = sum(intervals) / len(intervals)
+    if min(intervals) < 0 or max(intervals) - min(intervals) <= 0.002:
+        return []
+    # 有的输出以固定小数位舍入。例如 0.30 / 0.31 交替，仍落在同一条等距直线上。
+    if abs(step - length / len(stamps)) < 0.012 and max(
+            abs(t - (stamps[0] + i * step)) for i, t in enumerate(stamps)) <= 0.011:
+        return []
+    offset = start / RATE
+    rows = []
+    first = 0
+    for i, (token, stamp) in enumerate(zip(tokens, stamps)):
+        if stamp - stamps[first] < 5 and i + 1 < len(tokens) and not token.endswith(("。", "？", "！", "；")):
+            continue
+        text = "".join(tokens[first:i + 1]).replace("▁", " ").strip()
+        if text:
+            rows.append({"t": round(offset + stamps[first], 3), "end": round(offset + stamp, 3), "text": text})
+        first = i + 1
+    return rows
+
+
 def _capswriter(pcm: bytes, segments: list[tuple[int, int]], cfg: dict[str, Any], texts: list[str],
-                deadline: float | None = None, on_segment=None) -> dict[str, Any]:
+                deadline: float | None = None, on_segment=None, timed=None) -> dict[str, Any]:
     import numpy as np
     from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
+    timed = [] if timed is None else timed
     url = capswriter_url(cfg)
     limit = float(cfg.get("timeoutSec") or 300)
     if _out_of_time(deadline):
         return _partial(texts, segments, "CapsWriter-Offline") or \
-            providers.result("ok", _join(texts), engine="CapsWriter-Offline", segments=len(segments))
+            providers.result("ok", _join(texts), engine="CapsWriter-Offline", segments=len(segments), speech_segments=timed)
     try:
         ws = _connect(url, _wait_s(limit, deadline))
     except (OSError, TimeoutError, InvalidHandshake):
@@ -216,6 +249,7 @@ def _capswriter(pcm: bytes, segments: list[tuple[int, int]], cfg: dict[str, Any]
                         continue
                     if msg.get("task_id") == task_id and msg.get("is_final"):
                         texts.append(str(msg.get("text") or ""))
+                        timed.extend(aligned_segments(msg, a, b))
                         if on_segment:
                             on_segment(texts)
                         break
@@ -226,7 +260,7 @@ def _capswriter(pcm: bytes, segments: list[tuple[int, int]], cfg: dict[str, Any]
         return providers.result("failed", code="TRANSIENT.NETWORK", api_error=True,
                                 error=f"和 CapsWriter 服务端通信出错：{type(exc).__name__}")
     return _partial(texts, segments, "CapsWriter-Offline") or \
-        providers.result("ok", _join(texts), engine="CapsWriter-Offline", segments=len(segments))
+        providers.result("ok", _join(texts), engine="CapsWriter-Offline", segments=len(segments), speech_segments=timed)
 
 
 # --------------------------------------------------------------------------
@@ -312,10 +346,18 @@ def transcribe(wav_path: Path, cfg: dict[str, Any] | None = None, *, resume: dic
         max_sec = 50.0
     segments = split_points(pcm, max_sec)
     texts: list[str] = []
+    timed: list[dict] = []
     if resume and resume.get("segments") == len(segments) and resume.get("bytes") == len(pcm):
         texts = [str(t) for t in resume.get("texts") or []][:len(segments)]
-    progress = (lambda done: on_progress({"segments": len(segments), "bytes": len(pcm), "texts": list(done)})) \
-        if on_progress else None
+        timed = list(resume.get("speech_segments") or []) if cfg.get("mode") == "capswriter" else []
+
+    def progress(done):
+        payload = {"segments": len(segments), "bytes": len(pcm), "texts": list(done)}
+        if timed:
+            payload["speech_segments"] = list(timed)
+        on_progress(payload)
+
+    checkpoint = progress if on_progress else None
     if cfg.get("mode") == "capswriter":
-        return _capswriter(pcm, segments, cfg, texts, deadline, progress)
-    return _http(pcm, segments, cfg, texts, deadline, progress)
+        return _capswriter(pcm, segments, cfg, texts, deadline, checkpoint, timed)
+    return _http(pcm, segments, cfg, texts, deadline, checkpoint)

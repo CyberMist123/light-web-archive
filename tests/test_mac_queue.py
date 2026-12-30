@@ -487,3 +487,27 @@ def test_extension_js_checks():
     p = subprocess.run(["node", str(ROOT / "tests" / "test_xhs_collector_extract.cjs")], capture_output=True,
                        text=True, encoding="utf-8", timeout=60)
     assert p.returncode == 0, p.stdout + p.stderr
+
+def test_bili_collector(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from link_brain import domain, index, ingest, storage
+
+    send = mac_native_host.handle
+    msg = {"action": "bili", "bvid": "BV1234567890", "page": 2}
+    assert not send({**msg, "bvid": "https://example.org"})["ok"]
+    grab = Mock(return_value={"hit": False})
+    monkeypatch.setattr(storage, "ensure_writable", lambda: None)
+    monkeypatch.setattr(ingest, "ingest_url", grab)
+    monkeypatch.setattr(ingest, "after_commit", Mock(return_value=None))
+    monkeypatch.setattr(index, "connect", Mock())
+    presence = SimpleNamespace(state=domain.Presence.NEW)
+    lookup = Mock(return_value=presence)
+    monkeypatch.setattr(storage, "lookup", lookup)
+    assert not send(msg)["ok"]
+    grab.assert_called_once_with("https://www.bilibili.com/video/BV1234567890/?p=2")
+    assert lookup.call_args.args[2] == "BV1234567890_p2"
+    presence.state = domain.Presence.IN_LIBRARY
+    assert send(msg)["ok"]
+    grab.return_value = {"status": "trashed"}
+    assert not send(msg)["ok"]
