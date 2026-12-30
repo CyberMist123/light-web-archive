@@ -10566,6 +10566,7 @@ var require_settings_v6 = __commonJS({
         image: [["rect", { x: 3, y: 4.5, width: 18, height: 15, rx: 1.5 }], ["circle", { cx: 8.5, cy: 9.5, r: 1.5 }], ["path", { d: "M3 17l5-5 4 4 3-3 6 6" }]],
         chat: [["path", { d: "M4 5h16v11H9.5L5 20v-4H4z" }], ["path", { d: "M8 9h8M8 12.5h5" }]],
         summary: [["path", { d: "M4 6h16M4 10h12M4 14h16M4 18h9" }]],
+        "book-open": [["path", { d: "M12 6.5v13" }], ["path", { d: "M12 6.5C10 5 7 4.5 3.5 4.5v13c3.5 0 6.5.5 8.5 2 2-1.5 5-2 8.5-2v-13C17 4.5 14 5 12 6.5z" }]],
         search: [["circle", { cx: 10.5, cy: 10.5, r: 6 }], ["path", { d: "M15 15l5.5 5.5" }]]
       };
       function iconEl(parent, id) {
@@ -15627,11 +15628,11 @@ var require_backend_install = __commonJS({
     };
     var PYTHON_VERSION = "3.12";
     var BACKEND_RELEASE = {
-      version: "0.2.8",
-      wheelUrl: "https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.8/link_brain-0.2.8-py3-none-any.whl",
-      wheelSha256: "5ba3be732476d5b380ad74427db480c4e010b321606dab86b0cd81a53df671d1",
-      lockUrl: "https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.8/requirements.lock",
-      lockSha256: "45912f89d3a73ddc2cb1d457de1a6f0c15e8b1d1238f723fec109fe8ad51a0d1"
+      version: "0.2.9",
+      wheelUrl: "https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.9/link_brain-0.2.9-py3-none-any.whl",
+      wheelSha256: "8998f24c68ed59fd2d4a1e1200cf8ebb92b3181c9a6034c331aa0ec965a49f73",
+      lockUrl: "https://github.com/CyberMist123/light-web-archive/releases/download/v0.2.9/requirements.lock",
+      lockSha256: "0499193d6e86810e13d56dc03da21b6c06428a254da5f348989de95c01f2eecd"
     };
     var BACKEND_EXTRAS = ["ocr", "bilibili", "docs"];
     var STAGES = [["uv", "准备安装工具 uv"], ["python", "准备 Python " + PYTHON_VERSION], ["venv", "建后端环境"], ["install", "安装 link-brain"], ["check", "自检"]];

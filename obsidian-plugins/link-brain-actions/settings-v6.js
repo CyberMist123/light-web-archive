@@ -54,6 +54,7 @@ module.exports = function (obsidian, plugin) {
     image: [['rect', { x: 3, y: 4.5, width: 18, height: 15, rx: 1.5 }], ['circle', { cx: 8.5, cy: 9.5, r: 1.5 }], ['path', { d: 'M3 17l5-5 4 4 3-3 6 6' }]],
     chat: [['path', { d: 'M4 5h16v11H9.5L5 20v-4H4z' }], ['path', { d: 'M8 9h8M8 12.5h5' }]],
     summary: [['path', { d: 'M4 6h16M4 10h12M4 14h16M4 18h9' }]],
+    'book-open': [['path', { d: 'M12 6.5v13' }], ['path', { d: 'M12 6.5C10 5 7 4.5 3.5 4.5v13c3.5 0 6.5.5 8.5 2 2-1.5 5-2 8.5-2v-13C17 4.5 14 5 12 6.5z' }]],
     search: [['circle', { cx: 10.5, cy: 10.5, r: 6 }], ['path', { d: 'M15 15l5.5 5.5' }]],
   };
   function iconEl(parent, id) {
