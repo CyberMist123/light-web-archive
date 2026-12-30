@@ -278,12 +278,27 @@ async function needsManagedUpgrade(backend, { home = homeDir(), runImpl = run, r
   if (backend?.mode !== 'managed' || !backend.dir || !insideManaged(home, backend.dir)) return false;
   const probe = await runImpl(backend.exe, ['version'], { timeoutMs: 15000 });
   const current = versionText(probe.out);
-  if (probe.code !== 0 || !/^\d+\.\d+\.\d+$/.test(current)) return true;
-  const want = release.version.split('.').map(Number);
+  return probe.code !== 0 || olderThan(current, release.version);
+}
+function olderThan(current, wanted) {
+  if (!/^\d+\.\d+\.\d+$/.test(current)) return true;
+  const want = wanted.split('.').map(Number);
   const have = current.split('.').map(Number);
   const index = have.findIndex((n, i) => n !== want[i]);
   return index !== -1 && have[index] < want[index];
 }
+// 每次启动都要问，所以只看安装记录的文件夹名（link_brain-<版本>.dist-info），不起进程。读不到 = ''。
+function installedVersion(dir, platform = process.platform) {
+  try {
+    const lib = path.join(dir, isWin(platform) ? 'Lib' : 'lib');
+    const site = isWin(platform) ? path.join(lib, 'site-packages') : path.join(lib, fs.readdirSync(lib).find(n => /^python3/.test(n)), 'site-packages');
+    return (fs.readdirSync(site).map(n => /^link_brain-(\d+\.\d+\.\d+)\.dist-info$/.exec(n)).find(Boolean) || [])[1] || '';
+  } catch { return ''; }
+}
+// 更新过、但 AI 软件和计划任务里登记的旧目录还没换过来（connect refresh）？换过一次就在 config.json 记下是哪个目录
+const REFS_KEY = 'backend_refs';
+function refsStale(home = homeDir()) { const cfg = readConfig(home); return !!cfg[PREV_DIR_KEY] && cfg[REFS_KEY] !== managedDir(home); }
+function markRefs(home = homeDir()) { writeConfig(home, { [REFS_KEY]: managedDir(home) }); }
 
 function versionText(out) {
   const last = String(out || '').trim().split('\n').pop() || '';
@@ -501,5 +516,5 @@ function managedInfo({ env = process.env, platform = process.platform, home = ho
     installed: fs.existsSync(venvBackend(dir, platform)), prev: typeof cfg[PREV_DIR_KEY] === 'string' && cfg[PREV_DIR_KEY] ? cfg[PREV_DIR_KEY] : '' };
 }
 
-module.exports = { needsManagedUpgrade, takeInstallLock, killTree, withKiller, versionText, ensureBackend, rollbackBackend, managedInfo, download, extractUv, selfCheck, run, uvAsset, uvEnv, homeDir, managedDir, uvExe, venvPython, venvBackend,
+module.exports = { needsManagedUpgrade, olderThan, installedVersion, refsStale, markRefs, takeInstallLock, killTree, withKiller, versionText, ensureBackend, rollbackBackend, managedInfo, download, extractUv, selfCheck, run, uvAsset, uvEnv, homeDir, managedDir, uvExe, venvPython, venvBackend,
   readConfig, writeConfig, fileUrl, uvInstallMeter, pythonLineText, UV_RELEASE, BACKEND_RELEASE, BACKEND_EXTRAS, PYTHON_VERSION, STAGES };

@@ -834,6 +834,7 @@ button.lb-sched-add { align-self: flex-start; font-size: 12px; }
 .lb-settings .lb-v7 .lb-mode-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lb-space-2) var(--lb-space-3); padding-top: var(--lb-space-3); }
 .lb-settings .lb-v7 .lb-mode-name label { display: flex; align-items: center; gap: var(--lb-space-3); }
 .lb-settings .lb-v7 .lb-mode-name[hidden] { display: none; }
+.lb-settings .lb-v7 .lb-mode-old { display: flex; align-items: center; gap: var(--lb-space-3); padding: var(--lb-space-2) var(--lb-space-3); border: 1px solid var(--lb-ink); }
 .lb-settings .lb-v7 .lb-mode-foot { display: flex; align-items: center; gap: var(--lb-space-2); padding-top: var(--lb-space-3); }
 .lb-settings .lb-v7 .lb-mode-foot .lb-mode-note { margin-right: auto; }
 /* 有没确认的改动时吸在底部，展开很长也看得见 */

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import storage
+from . import deps, storage
 
 NAME = "lwa"
 CLIENTS = ("claude-code", "claude-desktop", "codex", "cursor", "gemini", "qwen", "kimi", "pi", "zcode", "cline", "roo")
@@ -675,6 +676,109 @@ def apps() -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------
+# 托管后端更新后换了目录（py-<版本>/）：AI 软件和计划任务里登记的还是旧目录的绝对路径，会一直跑旧程序——
+# 新权限管不到它们。这里把登记里的旧目录换成现在这份，别的（收藏库、AI 名字、其他服务）原样留着。
+# --------------------------------------------------------------------------
+
+
+def _managed_pattern() -> str:
+    """`~/.link-brain/py` 或 `py-<版本>`（整个文件夹名，`pyx` 不算）；Python 和 PowerShell 的正则都认。"""
+    home = r"[\\/]".join(re.escape(part) for part in re.split(r"[\\/]", str(storage.link_brain_home())))
+    return ("(?i)" if os.name == "nt" else "") + home + r"[\\/]py(?:-[^\\/;\"']*)?(?![^\\/;\"'])"
+
+
+def _to_current(value: Any) -> Any:
+    """字符串里 `~/.link-brain/py*/` 开头的路径换成现在用的托管目录；列表、字典逐项换。不是我们的路径不动。"""
+    if isinstance(value, dict):
+        return {k: _to_current(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_to_current(v) for v in value]
+    if not isinstance(value, str):
+        return value
+    return re.sub(_managed_pattern(), lambda _m: str(deps.managed_dir()), value)
+
+
+def _move_cli(entry: dict[str, Any], run_cli, add_flag: str, scope: list[str]) -> str:
+    """Claude Code / Codex 的配置由它们自己的命令改：先撤再加；加不上就把原来那条加回去。返回错误（空 = 换好了）。"""
+    def add(spec: dict[str, Any]) -> tuple[int, str]:
+        args = ["mcp", "add", NAME, *scope]
+        for k, v in (spec.get("env") or {}).items():
+            args += [add_flag, f"{k}={v}"]
+        return run_cli([*args, "--", spec["command"], *(spec.get("args") or [])])
+    rc, out = run_cli(["mcp", "remove", NAME, *scope])
+    if rc == 0:
+        rc, out = add(_to_current(entry))
+        if rc != 0:
+            add(entry)
+    return "" if rc == 0 else (out.splitlines() or ["没说原因"])[-1][:200]
+
+
+def _refresh_file(path: Path, keys: tuple[str, ...], tag: str) -> bool:
+    data = _read_json(path, strict=True) or {}
+    servers = _servers_at(data, keys) or {}
+    entry = servers.get(NAME)
+    if not isinstance(entry, dict) or _to_current(entry) == entry:
+        return False
+    _backup(path, tag)
+    servers[NAME] = _to_current(entry)
+    storage.atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    return True
+
+
+def _refresh_claude_code() -> bool:
+    entry = _claude_code_has()
+    if not entry or _to_current(entry) == entry:
+        return False
+    _backup(claude_code_config(), "claude-code")
+    if err := _move_cli(entry, _run_claude, "-e", ["-s", "user"]):
+        raise OSError(err)
+    return True
+
+
+def _refresh_codex() -> bool:
+    if not codex_exe():
+        return False
+    rc, out = _run_codex(["mcp", "get", NAME, "--json"], timeout=20)
+    if rc != 0:
+        return False
+    entry = json.loads(out[out.index("{"):out.rindex("}") + 1]).get("transport") or {}
+    if not entry.get("command") or _to_current(entry) == entry:
+        return False
+    if err := _move_cli(entry, _run_codex, "--env", []):
+        raise OSError(err)
+    return True
+
+
+def refresh() -> dict[str, Any]:
+    """后端更新之后跑一次。只动登记在旧托管目录上的；一个没换成不影响别的，如实列出来。"""
+    from . import sync_schedule
+    moved: list[str] = []
+    failed: list[str] = []
+    jobs = [("Claude Code", _refresh_claude_code),
+            ("Claude 桌面版", lambda: _refresh_file(claude_desktop_config(), ("mcpServers",), "claude-desktop")),
+            ("Codex", _refresh_codex)]
+    for aid, (path_of, _dir, keys) in FILE_CLIENTS.items():
+        if path := path_of():
+            jobs.append((APP_NAME[aid], lambda p=path, k=keys, t=aid: _refresh_file(p, k, t)))
+    for name, job in jobs:
+        try:
+            if job():
+                moved.append(name)
+        except (OSError, ValueError, BadConfig) as exc:
+            failed.append(f"{name}（{exc}）")
+    tasks, bad = sync_schedule.refresh_tasks(_managed_pattern(), str(deps.managed_dir()))
+    failed += bad
+    parts = []
+    if moved:
+        parts.append(f"{'、'.join(moved)} 已换到新后端，重启一下这些软件才生效")
+    if tasks:
+        parts.append(f"{'、'.join(tasks)} 也换好了")
+    if failed:
+        parts.append(f"没换成的还在用旧后端，新权限管不到：{'；'.join(failed)}。请在设置里断开再接一次")
+    return {"ok": not failed, "code": "", "moved": moved, "tasks": tasks, "failed": failed, "message": "。".join(parts)}
+
+
+# --------------------------------------------------------------------------
 # 状态 / CLI
 # --------------------------------------------------------------------------
 
@@ -700,8 +804,9 @@ def status() -> dict[str, Any]:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("connect", help="连接 AI：把收藏库接给本机的 AI 应用（Claude Code / Codex / Cursor / Gemini CLI …，写前备份、可撤销）")
-    csub = p.add_subparsers(dest="connect_command", metavar="<status|add|remove>")
+    csub = p.add_subparsers(dest="connect_command", metavar="<status|add|remove|refresh>")
     csub.add_parser("status", help="各本机客户端接没接上（只读）")
+    csub.add_parser("refresh", help="后端更新后：把登记在旧托管目录上的 AI 软件和计划任务换到现在这份")
     for name in ("add", "remove"):
         q = csub.add_parser(name, help="接上" if name == "add" else "撤掉")
         q.add_argument("client", choices=CLIENTS)
@@ -713,6 +818,10 @@ def run(args) -> int:
     if cmd == "status" or not cmd:
         dump_json(status())
         return 0
+    if cmd == "refresh":
+        out = refresh()
+        dump_json(outcome(out, ok=out["ok"], message=out["message"]))
+        return 0 if out["ok"] else 1
     fn = {("add", "claude-code"): add_claude_code, ("remove", "claude-code"): remove_claude_code,
           ("add", "claude-desktop"): add_claude_desktop, ("remove", "claude-desktop"): remove_claude_desktop,
           ("add", "codex"): add_codex, ("remove", "codex"): remove_codex}.get((cmd, args.client))

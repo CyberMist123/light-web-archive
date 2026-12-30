@@ -688,6 +688,35 @@ def task_vault_state(name: str, vault: str, *, platform: str | None = None) -> s
     return "mine" if vals and all(norm(v) == want for v in vals) else "other"
 
 
+def refresh_tasks(pattern: str, current: str, *, platform: str | None = None) -> tuple[list[str], list[str]]:
+    """后端换了目录：把夜跑、B 站定时、远程阅读这三个任务里的旧目录（pattern）换成 current，时间和条件都不变。
+    整个替换在 PowerShell 里做，中文路径不倒手。返回 (换好的, 没换成的)；远程阅读一直在跑，换完重启它。"""
+    import sys
+    if (platform or sys.platform) != "win32":
+        return [], []
+    from .remote import config as remote_config, task as remote_task
+    moved: list[str] = []
+    failed: list[str] = []
+    for name, label in ((nightly_task_name(), "每晚同步"), (bili_task_name(), "B 站定时同步"), (remote_task.task_name(), "网页版 AI 的远程服务")):
+        ok, out = _ps(
+            "$ErrorActionPreference='Stop';"
+            f"$t=Get-ScheduledTask -TaskName {_psq(name)} -ErrorAction SilentlyContinue; if (-not $t) {{ 'same'; exit 0 }};"
+            f"$p={_psq(pattern)}; $n={_psq(current)}.Replace('$','$$'); $hit=$false;"
+            "foreach ($a in $t.Actions) { foreach ($k in 'Execute','Arguments','WorkingDirectory') {"
+            " $was=[string]$a.$k; $now=[regex]::Replace($was,$p,$n); if ($now -ne $was) { $a.$k=$now; $hit=$true } } };"
+            "if ($hit) { Set-ScheduledTask -InputObject $t | Out-Null; 'moved' } else { 'same' }")
+        if ok and out.endswith("same"):
+            continue
+        if ok and name == remote_task.task_name():
+            res = remote_task.restart(remote_config.load()[0]["port"])
+            ok, out = bool(res.get("ok")), str(res.get("message") or "")
+        if ok:
+            moved.append(label)
+        else:
+            failed.append(f"{label}（{out.strip()[:120]}）")
+    return moved, failed
+
+
 def remove_all(vault: str | None = None, *, platform: str | None = None) -> dict[str, Any]:
     """1218「退出」：删掉这个收藏库自己的后台任务——夜跑 LinkBrainNightly、B 站定时 LinkBrainBiliSync、远程阅读 LwaMcp。
     只删动作参数里写着这个库的（别的库的、旧夜跑脚本 XhsFavSync 一律不碰）；收藏库里的文件、设置、登录态一个不动。"""

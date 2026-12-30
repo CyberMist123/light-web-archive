@@ -381,6 +381,17 @@ async function inventory(p) {
   await rowNamed(rp, '诊断信息').querySelector('button').onclick(); assert.equal(env.p.copied, 1, '诊断信息：复制（已脱敏）');
   tab.hide();
 
+  // 1231 后端比插件旧：权限不算数，说清楚，也不让确认
+  env = makePlugin({ onboarding: { guideDone: true } });
+  env.p.backendOld = () => '0.2.8';
+  tab = openPage(env.p, 'connect'); await settle();
+  const oldMode = group(tab.containerEl, 'g-connect').querySelector('.lb-mode');
+  assert.match(oldMode.querySelector('.lb-mode-old').textContent, /后端还是 0\.2\.8.*不算数/);
+  oldMode.querySelector('[data-mode="lookup"]').click();
+  const footButtons = oldMode.querySelectorAll('.lb-mode-foot button');
+  assert.deepEqual(footButtons.map(b => [b.textContent, !!b.disabled]), [['取消', false], ['确认', true]]);
+  tab.hide();
+
   // —— 2. ④ 每项一个下拉：对上 setup.selected 和各能力的 mode（双重门禁）；存失败拨回 ——
   env = makePlugin({ onboarding: { guideDone: true }, setup: { selected: ['core', 'reader', 'ocr', 'ai_text', 'ai_vision'], aiSynced: true },
     visionAI: { mode: 'http', endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', model: 'qwen3.8-flash', keyFile: 'k.csv' } });

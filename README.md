@@ -4,7 +4,7 @@
 
 **Light Web Archive** archives your Xiaohongshu favorites in an Obsidian vault. Browse saved posts, images, videos and comments, search locally, or ask an optional AI provider a question and follow the citations back to your notes. Archiving and keyword search work without an AI key.
 
-Version 0.2.9 lets you choose what a connected AI can see and do. Update in place without renaming the plugin folder. Older managed backends are upgraded automatically on first launch. If you run the backend from source or a custom environment, update it to 0.2.9 as well.
+Version 0.2.9 lets you choose what a connected AI can see and do. Update in place without renaming the plugin folder. Older managed backends are upgraded automatically on first launch. If you run the backend from source or a custom environment, update it to 0.2.9 as well. Connected AI apps are moved to the new backend automatically. Restart them afterwards. If you pasted the MCP settings yourself, copy them again.
 
 ## Getting started
 

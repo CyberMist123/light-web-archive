@@ -1684,6 +1684,15 @@ module.exports = function (obsidian, plugin) {
     const state = box.createDiv({ cls: 'lb-mode-state' });
     box.createEl('p', { cls: 'setting-item-description', text: '所有接上的 AI 共用这一套。网页端要改东西、留言或用插件的模型，连接时还得另外同意。' });
     box.createEl('p', { cls: 'setting-item-description', text: '收藏的原文或附件里如果有私人内容，AI 读收藏时也会看到，它的服务商可能会保存。' });
+    // 后端比插件旧就不认识这些权限：说清楚，也不让点「确认」，免得以为关好了
+    const old = plugin.backendOld?.() || '';
+    if (old) {
+      const p = box.createEl('p', { cls: 'lb-mode-old', text: `后端还是${/^\d/.test(old) ? ' ' + old : old}，不认识这里的权限，现在选了也不算数。更新好后端再选。` });
+      p.createEl('button', { text: '更新后端', attr: { type: 'button' } }).addEventListener('click', async () => {
+        const r = await plugin.homeUI().installBackend({ upgrade: true });
+        if (r?.ok) { try { tab.display(); } catch {} }
+      });
+    }
     const cards = box.createDiv({ cls: 'lb-mode-cards' });
     const cardEls = MCP_MODES.map(([id, title, keys, icon, ...lines]) => {
       const c = cards.createEl('button', { cls: 'lb-mode-card', attr: { type: 'button', 'data-mode': id } });
@@ -1743,7 +1752,8 @@ module.exports = function (obsidian, plugin) {
       const lost = saved.some(k => !draft.includes(k));
       foot.classList.toggle('is-pending', changed || renamed);
       note.setText(changed || renamed ? '还没生效，点「确认」才算' + (lost ? '。关掉只管以后，AI 读过的收不回来' : '') : '');
-      save.disabled = cancel.disabled = busy || !(changed || renamed);
+      cancel.disabled = busy || !(changed || renamed);
+      save.disabled = cancel.disabled || !!old;
     }
     nameIn.addEventListener('input', paint);
     cancel.addEventListener('click', () => { draft = [...saved]; nameIn.value = nameNow(); paint(); });

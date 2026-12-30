@@ -504,6 +504,7 @@ module.exports = function homeUI(obsidian, plugin) {
     if (!quiet) plugin.notify(res.message || (res.ok ? '后端装好了' : '后端没装上'), { kind: res.ok ? 'ok' : 'error', ms: res.ok ? 6000 : 12000,
       actions: res.ok ? null : [{ label: '打开设置', run: () => plugin.openSetupPage?.() }] });
     if (res.ok) {
+      if (upgrade) plugin.refreshConnections?.().catch(e => console.error('[lb] AI 连接没换到新后端', e));
       st.plan = null; st.planError = null; loadPlan(true).catch(() => {});
       if (st.asrPending || setup().asrPending) installAsr();
       // 1105（GPT 审查 U2）：启动时自动装没成（onboarding-ui startup 记下 startupPending）、用户手点「一键装好」装好了——

@@ -10,15 +10,15 @@
 
 > **Windows x64 桌面预览版 · 0.2.9**　[下载插件 ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.9/link-brain-actions-0.2.9.zip) · [版本说明和已知问题](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.9)
 
-已有用户直接在第三方插件中更新到 0.2.9，无需重装。插件会联网更新旧的托管后端。源码安装和自定义 Python 环境也要同步更新到 0.2.9。升级后请重连常驻 MCP 客户端。
+已有用户直接在第三方插件中更新到 0.2.9，无需重装。插件会联网更新旧的托管后端。源码安装和自定义 Python 环境也要同步更新到 0.2.9。接上的 AI 会自动换到新后端，重启一下那个软件才生效。自己粘过 MCP 设置的，要在插件设置里重新复制一次。
 
 ## 安装插件
 
 1. 建议先用 Obsidian 新建空库。解压 ZIP，把含有 main.js 的 link-brain-actions 文件夹放进库内的 .obsidian/plugins/（没有 plugins 就新建）。
-2. 重启 Obsidian，在设置 → 第三方插件中启用 Light Web Archive（0.2.6 下载版仍显示为 Link Brain Actions）。首次启用会联网下载并运行 uv、Python 和本地后端，安装到用户目录下的 .link-brain。需要访问 GitHub 和 Python 软件包源，下载量可达数百 MB。
+2. 重启 Obsidian，在设置 → 第三方插件中启用 Light Web Archive。首次启用会联网下载并运行 uv、Python 和本地后端，安装到用户目录下的 .link-brain。需要访问 GitHub 和 Python 软件包源，下载量可达数百 MB。
 3. 在插件设置查看安装进度，确认选项后点「继续安装」，按提示下载读取组件。登录后点「立即同步」。已有配置时请先核对收藏位置，保留原配置与笔记。
 
-预览版仍有测试失败，建议先用少量样本试用，避免批量删除。以下源码安装仅供开发调试。
+预览版建议先用少量样本试用，避免批量删除。以下源码安装仅供开发调试。
 
 ## 让 AI 帮你安装
 

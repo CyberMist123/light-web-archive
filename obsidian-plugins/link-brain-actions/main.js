@@ -12790,6 +12790,19 @@ var require_settings_v6 = __commonJS({
         const state = box.createDiv({ cls: "lb-mode-state" });
         box.createEl("p", { cls: "setting-item-description", text: "所有接上的 AI 共用这一套。网页端要改东西、留言或用插件的模型，连接时还得另外同意。" });
         box.createEl("p", { cls: "setting-item-description", text: "收藏的原文或附件里如果有私人内容，AI 读收藏时也会看到，它的服务商可能会保存。" });
+        const old = plugin.backendOld?.() || "";
+        if (old) {
+          const p = box.createEl("p", { cls: "lb-mode-old", text: `后端还是${/^\d/.test(old) ? " " + old : old}，不认识这里的权限，现在选了也不算数。更新好后端再选。` });
+          p.createEl("button", { text: "更新后端", attr: { type: "button" } }).addEventListener("click", async () => {
+            const r = await plugin.homeUI().installBackend({ upgrade: true });
+            if (r?.ok) {
+              try {
+                tab.display();
+              } catch {
+              }
+            }
+          });
+        }
         const cards = box.createDiv({ cls: "lb-mode-cards" });
         const cardEls = MCP_MODES.map(([id, title, keys, icon, ...lines]) => {
           const c = cards.createEl("button", { cls: "lb-mode-card", attr: { type: "button", "data-mode": id } });
@@ -12860,7 +12873,8 @@ var require_settings_v6 = __commonJS({
           const lost = saved.some((k) => !draft.includes(k));
           foot.classList.toggle("is-pending", changed || renamed);
           note.setText(changed || renamed ? "还没生效，点「确认」才算" + (lost ? "。关掉只管以后，AI 读过的收不回来" : "") : "");
-          save.disabled = cancel.disabled = busy || !(changed || renamed);
+          cancel.disabled = busy || !(changed || renamed);
+          save.disabled = cancel.disabled || !!old;
         }
         nameIn.addEventListener("input", paint);
         cancel.addEventListener("click", () => {
@@ -14910,6 +14924,7 @@ ${String(r.all || r.err || "").trim()}`);
           actions: res.ok ? null : [{ label: "打开设置", run: () => plugin.openSetupPage?.() }]
         });
         if (res.ok) {
+          if (upgrade) plugin.refreshConnections?.().catch((e) => console.error("[lb] AI 连接没换到新后端", e));
           st.plan = null;
           st.planError = null;
           loadPlan(true).catch(() => {
@@ -15953,11 +15968,31 @@ var require_backend_install = __commonJS({
       if (backend?.mode !== "managed" || !backend.dir || !insideManaged(home, backend.dir)) return false;
       const probe = await runImpl(backend.exe, ["version"], { timeoutMs: 15e3 });
       const current = versionText(probe.out);
-      if (probe.code !== 0 || !/^\d+\.\d+\.\d+$/.test(current)) return true;
-      const want = release.version.split(".").map(Number);
+      return probe.code !== 0 || olderThan(current, release.version);
+    }
+    function olderThan(current, wanted) {
+      if (!/^\d+\.\d+\.\d+$/.test(current)) return true;
+      const want = wanted.split(".").map(Number);
       const have = current.split(".").map(Number);
       const index = have.findIndex((n, i) => n !== want[i]);
       return index !== -1 && have[index] < want[index];
+    }
+    function installedVersion(dir, platform = process.platform) {
+      try {
+        const lib = path2.join(dir, isWin(platform) ? "Lib" : "lib");
+        const site = isWin(platform) ? path2.join(lib, "site-packages") : path2.join(lib, fs2.readdirSync(lib).find((n) => /^python3/.test(n)), "site-packages");
+        return (fs2.readdirSync(site).map((n) => /^link_brain-(\d+\.\d+\.\d+)\.dist-info$/.exec(n)).find(Boolean) || [])[1] || "";
+      } catch {
+        return "";
+      }
+    }
+    var REFS_KEY = "backend_refs";
+    function refsStale(home = homeDir()) {
+      const cfg = readConfig(home);
+      return !!cfg[PREV_DIR_KEY] && cfg[REFS_KEY] !== managedDir(home);
+    }
+    function markRefs(home = homeDir()) {
+      writeConfig(home, { [REFS_KEY]: managedDir(home) });
     }
     function versionText(out) {
       const last = String(out || "").trim().split("\n").pop() || "";
@@ -16222,6 +16257,10 @@ var require_backend_install = __commonJS({
     }
     module2.exports = {
       needsManagedUpgrade,
+      olderThan,
+      installedVersion,
+      refsStale,
+      markRefs,
       takeInstallLock,
       killTree,
       withKiller,
@@ -19289,7 +19328,10 @@ var LinkBrainActions = class extends Plugin {
       this.saveSettings().catch((e) => console.error("[lb] 首次权限没存上", e));
     }
     await this.locateCollection();
-    const start = () => this.finishDesktopLoad(started, raw);
+    const start = async () => {
+      await this.finishDesktopLoad(started, raw);
+      this.app.workspace.onLayoutReady?.(() => this.keepBackendCurrent().catch((e) => console.error("[lb] 后端没更新成", e)));
+    };
     if (this.backend?.mode === "managed" && raw?.routeVersion !== this.settings.routeVersion) {
       this.app.workspace.onLayoutReady(() => {
         this._readyPromise = this.startWithManagedBackend(start);
@@ -19322,6 +19364,50 @@ var LinkBrainActions = class extends Plugin {
       }
     }
     if (!this.unloading) await start();
+  }
+  // 托管后端跟着插件走：旧后端不认识新权限，留着它界面上关了也不算数。配置格式没变时界面先照常打开，更新在后面做。
+  async keepBackendCurrent() {
+    if (this.unloading || this.backend?.mode !== "managed") return;
+    if (this.backendOld()) {
+      const notice = this.notify("正在更新 Light Web Archive 托管后端…", { ms: 0 });
+      let result;
+      try {
+        result = await this.backendInstall().ensureBackend(this, { upgrade: true });
+      } finally {
+        notice?.hide?.();
+      }
+      if (this.unloading) return;
+      if (!result.ok) {
+        this.notify("后端更新失败，现在用的还是旧版，「AI 能做什么」里的权限不算数。" + result.message, {
+          kind: "error",
+          ms: 0,
+          actions: [{ label: "重试", run: () => this.keepBackendCurrent() }]
+        });
+        return;
+      }
+    }
+    await this.refreshConnections();
+  }
+  // 更新换了目录：AI 软件、远程服务和计划任务里登记的还是旧目录，换过来才归新权限管
+  async refreshConnections() {
+    const bi = this.backendInstall();
+    if (this.unloading || !bi.refsStale()) return;
+    let res;
+    try {
+      res = (await this.runPy(["-m", "link_brain", "connect", "refresh"], { label: "换到新后端", timeoutMs: 3e5, okCodes: [0, 1] })).json;
+    } catch (e) {
+      res = { ok: false, message: "接上的 AI 没能换到新后端（" + (e.message || e) + "），它们可能还在用旧版，新权限管不到。请在设置里断开再接一次" };
+    }
+    if (!res) return;
+    bi.markRefs();
+    if (this.unloading) return;
+    this.notify("后端更新好了。" + (res.message ? res.message + "。" : "") + "自己粘过 MCP 设置的 AI，要去设置里重新复制、粘一次。", { kind: res.ok ? "ok" : "error", ms: 0 });
+  }
+  // 托管后端比插件旧就返回它的版本号（读不出来写「旧版」），不旧返回空
+  backendOld() {
+    if (this.backend?.mode !== "managed") return "";
+    const bi = this.backendInstall(), v = bi.installedVersion(this.backend.dir);
+    return bi.olderThan(v, bi.BACKEND_RELEASE.version) ? v || "旧版" : "";
   }
   async finishDesktopLoad(started, raw) {
     const refreshTask = async () => {
@@ -23790,7 +23876,7 @@ var LinkBrainSettingTab = class extends PluginSettingTab {
       const rel = this.plugin.backendInstall?.()?.BACKEND_RELEASE;
       const upRow = new Setting(c).setName("更新后端").setDesc(managed ? `当前在 ${backend.dir || info?.dir || ""}；可更新到 link-brain ${rel?.version || ""}（装进新目录，自检过了才切换）。` : "装到 ~/.link-brain/py（没有 Python 也行）。");
       upRow.settingEl.setAttribute?.("data-section", "backend-upgrade");
-      this.help(upRow, "新版装进 ~/.link-brain/py-<版本>，自检通过才改用它；上一版目录留一份，可随时退回。");
+      this.help(upRow, "新版装进 ~/.link-brain/py-<版本>，自检通过才改用它；上一版目录留一份，可以退回。退回后下次打开 Obsidian 会再更新，因为旧后端不认识新权限。");
       this.link(upRow, managed ? "更新后端" : "一键装好", async () => {
         const r = await this.plugin.homeUI().installBackend({ upgrade: managed });
         if (r && r.ok) {
