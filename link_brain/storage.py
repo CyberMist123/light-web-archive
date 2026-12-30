@@ -795,12 +795,17 @@ def in_place_fallback_ok(path: Path) -> bool:
     return layout.is_archive_head(p.parent.name) and p.name in _IN_PLACE_ARCHIVE_FILES
 
 
-def atomic_write_bytes(path: Path, data: bytes) -> Path:
+class FileChanged(OSError):
+    """要替换的文件已经不是读到时的样子：别人刚改过，不覆盖。"""
+
+
+def atomic_write_bytes(path: Path, data: bytes, *, expect: bytes | None = None) -> Path:
     """原子写（审计 io-11 / raw-1）：同目录临时文件 → fsync → os.replace。
 
     进程写到一半被杀（计划任务上限、lwa 超时、关 Obsidian 带走子进程）时，
     目标文件要么是旧的完整内容、要么是新的完整内容，不会留半截。
     Windows 上目标正被别的进程（Obsidian / 同步软件）短暂打开时 os.replace 会 PermissionError，稍等重试几次。
+    expect：改别的程序的配置用——每次替换前都核对文件还是读到的那份，不是就抛 FileChanged。
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -811,6 +816,8 @@ def atomic_write_bytes(path: Path, data: bytes) -> Path:
             fh.flush()
             os.fsync(fh.fileno())
         for attempt in range(6):
+            if expect is not None and path.read_bytes() != expect:
+                raise FileChanged(f"{path.name} 刚被别的程序改过")
             try:
                 os.replace(tmp, path)
                 break
@@ -820,7 +827,7 @@ def atomic_write_bytes(path: Path, data: bytes) -> Path:
                     # 目录页因此从 10-10 13:59 起一直没更新、夜跑 catalog 天天崩。退而原地覆写（它允许共享写）；
                     # 失去「不留半截」保证，所以只给能整份重生成的派生文件（1024：meta.json / notes.json 这些
                     # 真相文件写不上就抛错，由调用方如实报，不冒险留半截）。
-                    if not path.exists() or not in_place_fallback_ok(path):
+                    if expect is not None or not path.exists() or not in_place_fallback_ok(path):
                         raise
                     with open(path, "r+b") as out:
                         out.write(data)

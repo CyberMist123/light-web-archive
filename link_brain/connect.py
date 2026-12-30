@@ -743,9 +743,11 @@ def _refresh_config(path: Path, tag: str, edit) -> bool:
         if new == text:
             return False
         _backup(path, tag)
-        if path.read_bytes() == raw:
-            storage.atomic_write_text(path, new)
+        try:
+            storage.atomic_write_bytes(path, new.encode("utf-8"), expect=raw)
             return True
+        except storage.FileChanged:
+            continue
     raise OSError("它的配置正被别的程序改，等会儿再试")
 
 

@@ -177,21 +177,56 @@ def test_refresh_reports_what_it_could_not_move_and_can_run_again(updated, monke
     _put(tmp / "h" / ".gemini" / "settings.json", "{ // 带注释，也没接过我们\n}")
     codex = tmp / "codex" / "config.toml"
     _put(codex, f"[mcp_servers.lwa]\ncommand = '{old()['command']}'\n")
-    real = connect.storage.atomic_write_text
+    real = connect.storage.atomic_write_bytes
 
-    def locked(path, text, *a, **k):
+    def locked(path, data, *a, **k):
         if Path(path) == codex:
             raise PermissionError("被占用")
-        return real(path, text, *a, **k)
-    monkeypatch.setattr(connect.storage, "atomic_write_text", locked)
+        return real(path, data, *a, **k)
+    monkeypatch.setattr(connect.storage, "atomic_write_bytes", locked)
     was = codex.read_bytes()
     assert cli.main(["connect", "refresh"]) == 1
     out = _out(capsys)
     assert out["ok"] is False and [x.split("（")[0] for x in out["failed"]] == ["Claude 桌面版", "Codex"] and "管不到" in out["message"]
     assert codex.read_bytes() == was and "坏的" in desk.read_text("utf-8")                 # 原来的登记一个字没丢
-    monkeypatch.setattr(connect.storage, "atomic_write_text", real)
+    monkeypatch.setattr(connect.storage, "atomic_write_bytes", real)
     desk.unlink()
     assert cli.main(["connect", "refresh"]) == 0 and _out(capsys)["moved"] == ["Codex"]
+
+
+def test_refresh_never_overwrites_a_change_made_meanwhile(updated, monkeypatch, capsys):
+    """第一次替换时文件被占着，等重试的空当用户改了工具限制：用户改的要留下，程序路径也要换好。"""
+    tmp, _desk, _home, old = updated
+    codex = tmp / "codex" / "config.toml"
+    body = "[mcp_servers.lwa]\ncommand = '" + old()["command"] + "'\nenabled_tools = {}\n"
+    _put(codex, body.replace("{}", "['search']"))
+    real, tries = os.replace, []
+
+    def replace(src, dst):
+        if Path(dst) == codex:
+            tries.append(dst)
+            if len(tries) == 1:
+                _put(codex, body.replace("{}", "[]"))
+                raise PermissionError("被占用")
+        return real(src, dst)
+    monkeypatch.setattr(os, "replace", replace)
+    assert cli.main(["connect", "refresh"]) == 0 and _out(capsys)["moved"] == ["Codex"]
+    import tomllib
+    assert tomllib.loads(codex.read_text("utf-8"))["mcp_servers"]["lwa"] == {"command": old("py-0.2.9")["command"], "enabled_tools": []}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows 计划任务")
+def test_refresh_tells_a_missing_task_from_a_failed_query(tmp_path, monkeypatch):
+    from link_brain import sync_schedule
+    monkeypatch.setenv("LINK_BRAIN_HOME", str(tmp_path))
+    monkeypatch.setenv("LINK_BRAIN_REMOTE_TASK", "LwaTestNone")
+    monkeypatch.setattr(sync_schedule, "nightly_task_name", lambda: "LwaTestNone")
+    monkeypatch.setattr(sync_schedule, "bili_task_name", lambda: "LwaTestNone")
+    assert sync_schedule.refresh_tasks("^x", "y") == ([], [])
+    real = sync_schedule._ps
+    monkeypatch.setattr(sync_schedule, "_ps", lambda cmd: real("function Get-ScheduledTask { [CmdletBinding()]param($TaskName) Write-Error '拒绝访问' -Category PermissionDenied };" + cmd))
+    moved, failed = sync_schedule.refresh_tasks("^x", "y")
+    assert moved == [] and len(failed) == 3
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows 计划任务")
@@ -208,16 +243,17 @@ def test_refresh_moves_a_real_scheduled_task_and_keeps_its_time(tmp_path, monkey
     ok, out = sync_schedule._ps(
         f"$a=New-ScheduledTaskAction -Execute {q(home / 'py' / 'Scripts' / 'pythonw.exe')} -Argument {q(args)} -WorkingDirectory {q(home / 'py' / 'Lib' / 'site-packages')};"
         f"$b=New-ScheduledTaskAction -Execute {q(home / 'py' / 'Scripts' / 'mine.exe')} -WorkingDirectory {q(home / 'py')};"
-        f"$t=New-ScheduledTaskTrigger -Daily -At 03:17; Register-ScheduledTask -TaskName {q(name)} -Action $a,$b -Trigger $t | Out-Null;'ok'")
+        f"$c=New-ScheduledTaskAction -Execute {q(home / 'py' / 'Scripts' / 'python.exe')} -Argument 'other.py';"
+        f"$t=New-ScheduledTaskTrigger -Daily -At 03:17; Register-ScheduledTask -TaskName {q(name)} -Action $a,$b,$c -Trigger $t | Out-Null;'ok'")
     if not ok:
         pytest.skip("这台机器不让注册计划任务：" + out[:80])
     try:
         assert sync_schedule.refresh_tasks(connect._managed_pattern(), str(home / "py-0.2.9")) == (["每晚同步"], [])
-        want = [home / "py-0.2.9" / "Scripts" / "pythonw.exe", args, home / "py-0.2.9" / "Lib" / "site-packages", home / "py" / "Scripts" / "mine.exe", home / "py"]
-        got = ["$t.Actions[0].Execute", "$t.Actions[0].Arguments", "$t.Actions[0].WorkingDirectory", "$t.Actions[1].Execute", "$t.Actions[1].WorkingDirectory"]
+        want = [home / "py-0.2.9" / "Scripts" / "pythonw.exe", args, home / "py-0.2.9" / "Lib" / "site-packages", home / "py" / "Scripts" / "mine.exe", home / "py", home / "py" / "Scripts" / "python.exe"]
+        got = ["$t.Actions[0].Execute", "$t.Actions[0].Arguments", "$t.Actions[0].WorkingDirectory", "$t.Actions[1].Execute", "$t.Actions[1].WorkingDirectory", "$t.Actions[2].Execute"]
         ok, out = sync_schedule._ps(f"$t=Get-ScheduledTask -TaskName {q(name)};" + ",".join(f"({g} -ceq {q(w)})" for g, w in zip(got, want))
                                     + ",($t.Triggers[0].StartBoundary -like '*03:17*') -join ','")
-        assert ok and "False" not in out and out.count("True") == 6, out
+        assert ok and "False" not in out and out.count("True") == 7, out
         assert sync_schedule.refresh_tasks(connect._managed_pattern(), str(home / "py-0.2.9")) == ([], [])
     finally:
         sync_schedule._ps(f"Unregister-ScheduledTask -TaskName {q(name)} -Confirm:$false")

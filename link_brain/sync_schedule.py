@@ -702,9 +702,10 @@ def refresh_tasks(pattern: str, current: str, *, platform: str | None = None) ->
     for name, label in ((nightly_task_name(), "每晚同步"), (bili_task_name(), "B 站定时同步"), (remote, "网页版 AI 的远程服务")):
         ok, out = _ps(
             "$ErrorActionPreference='Stop';"
-            f"$t=Get-ScheduledTask -TaskName {_psq(name)} -ErrorAction SilentlyContinue; if (-not $t) {{ 'same'; exit 0 }};"
-            f"$p={_psq(pattern)}; $n={_psq(current)}.Replace('$','$$'); $exe=$p+'[\\\\/]Scripts[\\\\/]pythonw?\\.exe$'; $hit=$false;"
-            "foreach ($a in $t.Actions) { if ([string]$a.Execute -notmatch $exe) { continue }; foreach ($k in 'Execute','WorkingDirectory') {"
+            f"try {{ $t=Get-ScheduledTask -TaskName {_psq(name)} }} catch {{"
+            " if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { 'same'; exit 0 }; throw };"   # 没有 ≠ 查不到
+            f"$p={_psq(pattern)}; $n={_psq(current)}.Replace('$','$$'); $exe=$p+'[\\\\/]Scripts[\\\\/](pythonw?|link-brain)\\.exe$'; $hit=$false;"
+            "foreach ($a in $t.Actions) { if ([string]$a.Execute -notmatch $exe -or ([string]$a.Execute+' '+$a.Arguments) -notmatch 'link-brain\\.exe|-m link_brain ') { continue }; foreach ($k in 'Execute','WorkingDirectory') {"
             " $was=[string]$a.$k; $now=[regex]::Replace($was,$p,$n); if ($now -ne $was) { $a.$k=$now; $hit=$true } } };"
             "if ($hit) { Set-ScheduledTask -InputObject $t | Out-Null };"
             + (f"$cur={_psq(current)}; if (Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='python.exe'\" | Where-Object {{"
