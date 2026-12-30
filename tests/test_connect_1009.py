@@ -115,95 +115,109 @@ def test_real_claude_cli_writes_only_temp_config(sandbox, capsys, monkeypatch, t
     assert cli.main(["connect", "remove", "claude-code"]) == 0
 
 
-def _old_and_new(tmp_path, monkeypatch):
-    """~/.link-brain 里有旧的 py 和更新后的 py-0.2.9，config.json 指到新的。"""
-    home = tmp_path / "主 目录" / ".link-brain"
+@pytest.fixture
+def updated(sandbox, monkeypatch):
+    """~/.link-brain 里有旧的 py 和更新后的 py-0.2.9，config.json 指到新的；各家配置都在临时目录。"""
+    tmp, desk = sandbox
+    from link_brain import sync_schedule
+    home = tmp / "主 目录" / ".link-brain"
     (home / "py-0.2.9").mkdir(parents=True)
     (home / "config.json").write_text(json.dumps({"backend_dir": str(home / "py-0.2.9")}), "utf-8")
     monkeypatch.setenv("LINK_BRAIN_HOME", str(home))
-    entry = {"command": str(home / "py" / "Scripts" / "python.exe"), "args": ["-m", "link_brain", "mcp"],
-             "env": {"PYTHONPATH": str(home / "py" / "Lib" / "site-packages"), "LINK_BRAIN_VAULT": "D:/库", "LINK_BRAIN_AI_NAME": "小测"}}
-    return home, entry
-
-
-def test_refresh_moves_registrations_to_the_updated_backend(sandbox, monkeypatch, capsys):
-    tmp, desk = sandbox
-    home, entry = _old_and_new(tmp, monkeypatch)
-    from link_brain import sync_schedule
+    monkeypatch.setenv("CODEX_HOME", str(tmp / "codex"))
     monkeypatch.setattr(connect, "_home", lambda: tmp / "h")
-    monkeypatch.setattr(connect, "codex_exe", lambda: None)
     monkeypatch.setattr(sync_schedule, "refresh_tasks", lambda pattern, current: ([], []))
-    other = {"command": "node", "args": [str(home / "pyx" / "a.js")]}
-    cursor = tmp / "h" / ".cursor" / "mcp.json"
-    for path in (desk, cursor):
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps({"keep": 1, "mcpServers": {"other": other, "lwa": entry}}), "utf-8")
-    cc = tmp / "cc" / ".claude.json"
-    cc.write_text(json.dumps({"mcpServers": {"lwa": {"type": "stdio", **entry}}}), "utf-8")
-    calls = []
-    monkeypatch.setattr(connect, "_run_claude", lambda args, timeout=90: (calls.append(args), (0, ""))[1])
+    old = lambda d="py": {"command": str(home / d / "Scripts" / "python.exe"), "args": ["-m", "link_brain", "mcp"],  # noqa: E731
+                          "env": {"PYTHONPATH": str(home / d / "Lib" / "site-packages"), "LINK_BRAIN_VAULT": str(home / "py-books"), "LINK_BRAIN_AI_NAME": "小测"}}
+    return tmp, desk, home, old
+
+
+def _put(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(data if isinstance(data, str) else json.dumps(data, ensure_ascii=False), "utf-8")
+
+
+def test_refresh_moves_only_our_program_and_keeps_the_rest(updated, capsys):
+    tmp, desk, home, old = updated
+    new = {**old("py-0.2.9"), "disabled": True}
+    other = {"command": str(home / "py" / "Scripts" / "python.exe"), "args": ["x.py"]}
+    cursor, cc, codex = tmp / "h" / ".cursor" / "mcp.json", tmp / "cc" / ".claude.json", tmp / "codex" / "config.toml"
+    for path, d in ((desk, "py"), (cursor, "py-0.2.8"), (cc, "py-repair-a1B2c3")):
+        _put(path, {"keep": 1, "mcpServers": {"other": other, "lwa": {**old(d), "disabled": True}}})
+    e = old()
+    toml = (f"model = 'x'  # 我的注释\n[mcp_servers.lwa]\ncommand = {json.dumps(e['command'])}\nargs = ['-m', 'link_brain', 'mcp']\n"
+            f"enabled = false\nenabled_tools = ['search']\ncwd = 'D:/库'\n[mcp_servers.lwa.env]\nPYTHONPATH = '{e['env']['PYTHONPATH']}'\n"
+            f"LINK_BRAIN_VAULT = {json.dumps(str(home / 'py-books'), ensure_ascii=False)}\n")
+    _put(codex, toml)
 
     assert cli.main(["connect", "refresh"]) == 0
     out = _out(capsys)
-    assert out["moved"] == ["Claude Code", "Claude 桌面版", "Cursor"] and "重启" in out["message"]
-    for path in (desk, cursor):
-        data = json.loads(path.read_text("utf-8"))
-        assert data["keep"] == 1 and data["mcpServers"]["other"] == other
-        got = data["mcpServers"]["lwa"]
-        assert got["command"] == str(home / "py-0.2.9" / "Scripts" / "python.exe")
-        assert got["env"] == {**entry["env"], "PYTHONPATH": str(home / "py-0.2.9" / "Lib" / "site-packages")}
-    assert calls[0][:3] == ["mcp", "remove", "lwa"] and calls[1][:3] == ["mcp", "add", "lwa"]
-    assert str(home / "py-0.2.9" / "Scripts" / "python.exe") in calls[1] and "LINK_BRAIN_AI_NAME=小测" in calls[1]
-
-    cc.write_text("{}", "utf-8")
-    assert cli.main(["connect", "refresh"]) == 0 and _out(capsys)["moved"] == []          # 已经是新的：不再动
-    desk.write_text(json.dumps({"mcpServers": {"lwa": {**entry, "command": "C:/自己的/python.exe", "env": {}}}}), "utf-8")
-    assert cli.main(["connect", "refresh"]) == 0 and _out(capsys)["moved"] == []          # 用户自己的环境不碰
+    assert out["moved"] == ["Claude Code", "Claude 桌面版", "Codex", "Cursor"] and "重启" in out["message"]
+    for path in (desk, cursor, cc):
+        assert json.loads(path.read_text("utf-8")) == {"keep": 1, "mcpServers": {"other": other, "lwa": new}}
+    import tomllib
+    before, after = tomllib.loads(toml), tomllib.loads(codex.read_text("utf-8"))
+    before["mcp_servers"]["lwa"]["command"] = new["command"]
+    before["mcp_servers"]["lwa"]["env"]["PYTHONPATH"] = new["env"]["PYTHONPATH"]
+    assert after == before and "# 我的注释" in codex.read_text("utf-8")
+    assert cli.main(["connect", "refresh"]) == 0 and _out(capsys)["moved"] == []          # 再跑一次什么都不动
 
 
-def test_refresh_restores_the_old_entry_and_says_so_when_it_fails(sandbox, monkeypatch, capsys):
-    tmp, desk = sandbox
-    home, entry = _old_and_new(tmp, monkeypatch)
-    from link_brain import sync_schedule
-    monkeypatch.setattr(connect, "_home", lambda: tmp / "h")
-    monkeypatch.setattr(sync_schedule, "refresh_tasks", lambda pattern, current: (["每晚同步"], []))
-    monkeypatch.setattr(connect, "codex_exe", lambda: "codex")
-    calls = []
+@pytest.mark.parametrize("command", ["py-personal/Scripts/python.exe", "py/Scripts/别的.exe", "pyx/Scripts/python.exe", "../自己的/python.exe"])
+def test_refresh_leaves_other_environments_alone(updated, capsys, command):
+    _tmp, desk, home, old = updated
+    _put(desk, {"mcpServers": {"lwa": {**old(), "command": str(home / command)}}})
+    was = desk.read_bytes()
+    assert cli.main(["connect", "refresh"]) == 0 and _out(capsys)["moved"] == [] and desk.read_bytes() == was
 
-    def codex(args, timeout=60):
-        calls.append(args)
-        if args[1] == "get":
-            return 0, json.dumps({"name": "lwa", "transport": {"type": "stdio", **entry}})
-        return (1, "写不了") if args[1] == "add" and "py-0.2.9" in " ".join(args) else (0, "")
-    monkeypatch.setattr(connect, "_run_codex", codex)
-    desk.parent.mkdir(parents=True)
-    desk.write_text("{坏的", "utf-8")
+
+def test_refresh_reports_what_it_could_not_move_and_can_run_again(updated, monkeypatch, capsys):
+    tmp, desk, home, old = updated
+    _put(desk, '{"mcpServers": {"lwa": 坏的')
+    _put(tmp / "h" / ".gemini" / "settings.json", "{ // 带注释，也没接过我们\n}")
+    codex = tmp / "codex" / "config.toml"
+    _put(codex, f"[mcp_servers.lwa]\ncommand = '{old()['command']}'\n")
+    real = connect.storage.atomic_write_text
+
+    def locked(path, text, *a, **k):
+        if Path(path) == codex:
+            raise PermissionError("被占用")
+        return real(path, text, *a, **k)
+    monkeypatch.setattr(connect.storage, "atomic_write_text", locked)
+    was = codex.read_bytes()
     assert cli.main(["connect", "refresh"]) == 1
     out = _out(capsys)
-    assert out["tasks"] == ["每晚同步"] and len(out["failed"]) == 2 and "旧后端" in out["message"]
-    assert entry["command"] in calls[-1], "加不上新的要把原来那条加回去"
-    assert desk.read_text("utf-8") == "{坏的"
+    assert out["ok"] is False and [x.split("（")[0] for x in out["failed"]] == ["Claude 桌面版", "Codex"] and "管不到" in out["message"]
+    assert codex.read_bytes() == was and "坏的" in desk.read_text("utf-8")                 # 原来的登记一个字没丢
+    monkeypatch.setattr(connect.storage, "atomic_write_text", real)
+    desk.unlink()
+    assert cli.main(["connect", "refresh"]) == 0 and _out(capsys)["moved"] == ["Codex"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows 计划任务")
 def test_refresh_moves_a_real_scheduled_task_and_keeps_its_time(tmp_path, monkeypatch):
-    home, _ = _old_and_new(tmp_path, monkeypatch)
     from link_brain import sync_schedule
+    home = tmp_path / "主 目录" / ".link-brain"
+    monkeypatch.setenv("LINK_BRAIN_HOME", str(home))
     name = f"LinkBrainTest{os.getpid()}"
     monkeypatch.setattr(sync_schedule, "nightly_task_name", lambda: name)
     monkeypatch.setattr(sync_schedule, "bili_task_name", lambda: name + "None")
     monkeypatch.setenv("LINK_BRAIN_REMOTE_TASK", name + "None2")
     q = sync_schedule._psq
+    args = f'-m link_brain nightly --vault "{home / "py-0.2.8" / "库"}"'
     ok, out = sync_schedule._ps(
-        f"$a=New-ScheduledTaskAction -Execute {q(home / 'py' / 'Scripts' / 'pythonw.exe')} -Argument {q('-m link_brain nightly --vault D:/库')} -WorkingDirectory {q(home / 'py')}\\;"
-        f"$t=New-ScheduledTaskTrigger -Daily -At 03:17; Register-ScheduledTask -TaskName {q(name)} -Action $a -Trigger $t | Out-Null;'ok'".replace("\\;", ";"))
+        f"$a=New-ScheduledTaskAction -Execute {q(home / 'py' / 'Scripts' / 'pythonw.exe')} -Argument {q(args)} -WorkingDirectory {q(home / 'py' / 'Lib' / 'site-packages')};"
+        f"$b=New-ScheduledTaskAction -Execute {q(home / 'py' / 'Scripts' / 'mine.exe')} -WorkingDirectory {q(home / 'py')};"
+        f"$t=New-ScheduledTaskTrigger -Daily -At 03:17; Register-ScheduledTask -TaskName {q(name)} -Action $a,$b -Trigger $t | Out-Null;'ok'")
     if not ok:
         pytest.skip("这台机器不让注册计划任务：" + out[:80])
     try:
         assert sync_schedule.refresh_tasks(connect._managed_pattern(), str(home / "py-0.2.9")) == (["每晚同步"], [])
-        ok, out = sync_schedule._ps(f"$t=Get-ScheduledTask -TaskName {q(name)}; $a=$t.Actions[0];"
-                                    f"($a.Execute -eq {q(home / 'py-0.2.9' / 'Scripts' / 'pythonw.exe')}), ($a.Arguments -eq {q('-m link_brain nightly --vault D:/库')}), ($t.Triggers[0].StartBoundary -like '*03:17*') -join ','")
-        assert out == "True,True,True"
+        want = [home / "py-0.2.9" / "Scripts" / "pythonw.exe", args, home / "py-0.2.9" / "Lib" / "site-packages", home / "py" / "Scripts" / "mine.exe", home / "py"]
+        got = ["$t.Actions[0].Execute", "$t.Actions[0].Arguments", "$t.Actions[0].WorkingDirectory", "$t.Actions[1].Execute", "$t.Actions[1].WorkingDirectory"]
+        ok, out = sync_schedule._ps(f"$t=Get-ScheduledTask -TaskName {q(name)};" + ",".join(f"({g} -ceq {q(w)})" for g, w in zip(got, want))
+                                    + ",($t.Triggers[0].StartBoundary -like '*03:17*') -join ','")
+        assert ok and "False" not in out and out.count("True") == 6, out
         assert sync_schedule.refresh_tasks(connect._managed_pattern(), str(home / "py-0.2.9")) == ([], [])
     finally:
         sync_schedule._ps(f"Unregister-ScheduledTask -TaskName {q(name)} -Confirm:$false")

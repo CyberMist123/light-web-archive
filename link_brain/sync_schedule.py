@@ -689,27 +689,35 @@ def task_vault_state(name: str, vault: str, *, platform: str | None = None) -> s
 
 
 def refresh_tasks(pattern: str, current: str, *, platform: str | None = None) -> tuple[list[str], list[str]]:
-    """后端换了目录：把夜跑、B 站定时、远程阅读这三个任务里的旧目录（pattern）换成 current，时间和条件都不变。
-    整个替换在 PowerShell 里做，中文路径不倒手。返回 (换好的, 没换成的)；远程阅读一直在跑，换完重启它。"""
+    """后端换了目录：夜跑、B 站定时、远程阅读这三个任务里，用旧目录（pattern）的 python 跑的动作换成 current 里的。
+    只换程序和工作目录；参数（收藏库路径）、别的动作、时间、条件都不变。整个替换在 PowerShell 里做，中文路径不倒手。
+    返回 (换好的, 没换好的)。远程阅读一直在跑：登记换了、或跑着的还是旧目录里的，就重启它。"""
     import sys
     if (platform or sys.platform) != "win32":
         return [], []
     from .remote import config as remote_config, task as remote_task
     moved: list[str] = []
     failed: list[str] = []
-    for name, label in ((nightly_task_name(), "每晚同步"), (bili_task_name(), "B 站定时同步"), (remote_task.task_name(), "网页版 AI 的远程服务")):
+    remote = remote_task.task_name()
+    for name, label in ((nightly_task_name(), "每晚同步"), (bili_task_name(), "B 站定时同步"), (remote, "网页版 AI 的远程服务")):
         ok, out = _ps(
             "$ErrorActionPreference='Stop';"
             f"$t=Get-ScheduledTask -TaskName {_psq(name)} -ErrorAction SilentlyContinue; if (-not $t) {{ 'same'; exit 0 }};"
-            f"$p={_psq(pattern)}; $n={_psq(current)}.Replace('$','$$'); $hit=$false;"
-            "foreach ($a in $t.Actions) { foreach ($k in 'Execute','Arguments','WorkingDirectory') {"
+            f"$p={_psq(pattern)}; $n={_psq(current)}.Replace('$','$$'); $exe=$p+'[\\\\/]Scripts[\\\\/]pythonw?\\.exe$'; $hit=$false;"
+            "foreach ($a in $t.Actions) { if ([string]$a.Execute -notmatch $exe) { continue }; foreach ($k in 'Execute','WorkingDirectory') {"
             " $was=[string]$a.$k; $now=[regex]::Replace($was,$p,$n); if ($now -ne $was) { $a.$k=$now; $hit=$true } } };"
-            "if ($hit) { Set-ScheduledTask -InputObject $t | Out-Null; 'moved' } else { 'same' }")
+            "if ($hit) { Set-ScheduledTask -InputObject $t | Out-Null };"
+            + (f"$cur={_psq(current)}; if (Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='python.exe'\" | Where-Object {{"
+               " $_.ExecutablePath -match $exe -and -not $_.ExecutablePath.StartsWith($cur+'\\', 'OrdinalIgnoreCase')"
+               " -and $_.CommandLine -like '* link_brain remote serve *' }) { $hit=$true };" if name == remote else "")
+            + "if ($hit) { 'moved' } else { 'same' }")
         if ok and out.endswith("same"):
             continue
-        if ok and name == remote_task.task_name():
+        if ok and name == remote:
             res = remote_task.restart(remote_config.load()[0]["port"])
-            ok, out = bool(res.get("ok")), str(res.get("message") or "")
+            if not res.get("ok"):
+                failed.append(f"{label}（登记换好了，服务没重启成：{str(res.get('message') or '')[:120]}）")
+                continue
         if ok:
             moved.append(label)
         else:

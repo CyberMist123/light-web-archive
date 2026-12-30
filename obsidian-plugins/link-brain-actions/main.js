@@ -12802,6 +12802,15 @@ var require_settings_v6 = __commonJS({
               }
             }
           });
+        } else if (plugin.connectionsStale?.()) {
+          const p = box.createEl("p", { cls: "lb-mode-old", text: "有的 AI 可能还连着旧后端，这里的权限管不到它。" });
+          p.createEl("button", { text: "换到新后端", attr: { type: "button" } }).addEventListener("click", async () => {
+            await plugin.refreshConnections();
+            try {
+              tab.display();
+            } catch {
+            }
+          });
         }
         const cards = box.createDiv({ cls: "lb-mode-cards" });
         const cardEls = MCP_MODES.map(([id, title, keys, icon, ...lines]) => {
@@ -19396,18 +19405,25 @@ var LinkBrainActions = class extends Plugin {
     try {
       res = (await this.runPy(["-m", "link_brain", "connect", "refresh"], { label: "换到新后端", timeoutMs: 3e5, okCodes: [0, 1] })).json;
     } catch (e) {
-      res = { ok: false, message: "接上的 AI 没能换到新后端（" + (e.message || e) + "），它们可能还在用旧版，新权限管不到。请在设置里断开再接一次" };
+      res = { ok: false, message: "接上的 AI 没能换到新后端（" + (e.message || e) + "），它们可能还在用旧后端，新权限管不到" };
     }
-    if (!res) return;
-    bi.markRefs();
+    const ok = res?.ok === true;
+    if (ok) bi.markRefs();
     if (this.unloading) return;
-    this.notify("后端更新好了。" + (res.message ? res.message + "。" : "") + "自己粘过 MCP 设置的 AI，要去设置里重新复制、粘一次。", { kind: res.ok ? "ok" : "error", ms: 0 });
+    this.notify("后端更新好了。" + (res?.message ? res.message + "。" : "") + (ok ? "" : "下次打开 Obsidian 会再试。") + "自己粘过 MCP 设置的 AI，要去设置里重新复制、粘一次。", {
+      kind: ok ? "ok" : "error",
+      ms: 0,
+      actions: ok ? null : [{ label: "现在重试", run: () => this.refreshConnections() }]
+    });
   }
   // 托管后端比插件旧就返回它的版本号（读不出来写「旧版」），不旧返回空
   backendOld() {
     if (this.backend?.mode !== "managed") return "";
     const bi = this.backendInstall(), v = bi.installedVersion(this.backend.dir);
     return bi.olderThan(v, bi.BACKEND_RELEASE.version) ? v || "旧版" : "";
+  }
+  connectionsStale() {
+    return this.backend?.mode === "managed" && this.backendInstall().refsStale();
   }
   async finishDesktopLoad(started, raw) {
     const refreshTask = async () => {

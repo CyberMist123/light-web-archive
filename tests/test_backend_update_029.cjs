@@ -71,7 +71,13 @@ async function open({ ok = true, refresh = async () => ({ json: { ok: true, mess
     // 以前更新过但没换连接（0.2.6 → 0.2.8 的老用户）：补换一次；命令起不来也如实说
     B.writeConfig(home, { backend_refs: '' });
     const c = await open({ refresh: async () => { throw new Error('起不来'); } });
-    assert.ok(!c.log.includes('更新') && c.log.some(x => x.startsWith('error|') && x.includes('起不来') && x.includes('断开再接')));
+    assert.ok(!c.log.includes('更新') && c.log.some(x => x.startsWith('error|') && x.includes('起不来') && x.includes('管不到')));
+    assert.equal(c.p.connectionsStale(), true, '没换成就记着');
+    // 换了一半也不算完：下次启动接着换，换全了才停
+    const d = await open({ refresh: async () => ({ json: { ok: false, message: '没换好：Codex' } }) });
+    assert.ok(d.log.includes('换连接') && d.p.connectionsStale());
+    assert.ok((await open()).log.includes('换连接'));
+    assert.deepEqual((await open()).log, ['界面']);
     console.log('PASS 0.2.9 backend update: same config format still updates, connections follow, offline is honest');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -676,96 +676,100 @@ def apps() -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------
-# 托管后端更新后换了目录（py-<版本>/）：AI 软件和计划任务里登记的还是旧目录的绝对路径，会一直跑旧程序——
-# 新权限管不到它们。这里把登记里的旧目录换成现在这份，别的（收藏库、AI 名字、其他服务）原样留着。
+# 托管后端更新后换了目录（py-<版本>/）：AI 软件和计划任务里登记的还是旧目录里的 python，会一直跑旧程序——
+# 新权限管不到它们。这里只换两处：启动命令、PYTHONPATH。收藏库、名字、禁用状态、用户自己的环境都不动。
 # --------------------------------------------------------------------------
 
 
 def _managed_pattern() -> str:
-    """`~/.link-brain/py` 或 `py-<版本>`（整个文件夹名，`pyx` 不算）；Python 和 PowerShell 的正则都认。"""
+    """安装器自己建的目录：`~/.link-brain/py`、`py-<版本>`、`py-repair-<随机>`。Python 和 PowerShell 的正则都认。"""
     home = r"[\\/]".join(re.escape(part) for part in re.split(r"[\\/]", str(storage.link_brain_home())))
-    return ("(?i)" if os.name == "nt" else "") + home + r"[\\/]py(?:-[^\\/;\"']*)?(?![^\\/;\"'])"
+    return ("(?i)" if os.name == "nt" else "") + "^" + home + r"[\\/]py(?:-\d+\.\d+\.\d+|-repair-\w+)?(?=[\\/]|$)"
 
 
-def _to_current(value: Any) -> Any:
-    """字符串里 `~/.link-brain/py*/` 开头的路径换成现在用的托管目录；列表、字典逐项换。不是我们的路径不动。"""
-    if isinstance(value, dict):
-        return {k: _to_current(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_to_current(v) for v in value]
-    if not isinstance(value, str):
-        return value
-    return re.sub(_managed_pattern(), lambda _m: str(deps.managed_dir()), value)
+def _to_current(path: str) -> str:
+    return re.sub(_managed_pattern(), lambda _m: str(deps.managed_dir()), path)
 
 
-def _move_cli(entry: dict[str, Any], run_cli, add_flag: str, scope: list[str]) -> str:
-    """Claude Code / Codex 的配置由它们自己的命令改：先撤再加；加不上就把原来那条加回去。返回错误（空 = 换好了）。"""
-    def add(spec: dict[str, Any]) -> tuple[int, str]:
-        args = ["mcp", "add", NAME, *scope]
-        for k, v in (spec.get("env") or {}).items():
-            args += [add_flag, f"{k}={v}"]
-        return run_cli([*args, "--", spec["command"], *(spec.get("args") or [])])
-    rc, out = run_cli(["mcp", "remove", NAME, *scope])
-    if rc == 0:
-        rc, out = add(_to_current(entry))
-        if rc != 0:
-            add(entry)
-    return "" if rc == 0 else (out.splitlines() or ["没说原因"])[-1][:200]
+def _moved_values(entry: dict[str, Any]) -> list[tuple[tuple[str, ...], str, str]]:
+    """这条登记里要换的 [(键的位置, 旧值, 新值)]。启动命令不是我们装的 python 就整条不碰。"""
+    command = entry.get("command")
+    if not isinstance(command, str) or not re.match(_managed_pattern() + r"[\\/](?:Scripts|bin)[\\/](?:pythonw?|link-brain)[\d.]*(?:\.exe)?$", command):
+        return []
+    path = (entry.get("env") or {}).get("PYTHONPATH")
+    found = [(("command",), command, _to_current(command))]
+    if isinstance(path, str):
+        found.append((("env", "PYTHONPATH"), path, os.pathsep.join(_to_current(p) for p in path.split(os.pathsep))))
+    return [x for x in found if x[1] != x[2]]
 
 
-def _refresh_file(path: Path, keys: tuple[str, ...], tag: str) -> bool:
-    data = _read_json(path, strict=True) or {}
-    servers = _servers_at(data, keys) or {}
-    entry = servers.get(NAME)
-    if not isinstance(entry, dict) or _to_current(entry) == entry:
-        return False
-    _backup(path, tag)
-    servers[NAME] = _to_current(entry)
-    storage.atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    return True
+def _json_edit(text: str, keys: tuple[str, ...]) -> str:
+    data = json.loads(text)
+    entry = (_servers_at(data, keys) or {}).get(NAME) if isinstance(data, dict) else None
+    changes = _moved_values(entry) if isinstance(entry, dict) else []
+    for where, _old, new in changes:
+        (entry if len(where) == 1 else entry[where[0]])[where[-1]] = new
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n" if changes else text
 
 
-def _refresh_claude_code() -> bool:
-    entry = _claude_code_has()
-    if not entry or _to_current(entry) == entry:
-        return False
-    _backup(claude_code_config(), "claude-code")
-    if err := _move_cli(entry, _run_claude, "-e", ["-s", "user"]):
-        raise OSError(err)
-    return True
+def _toml_edit(text: str) -> str:
+    """Codex 的 config.toml：只替换那两个字符串，其余一个字不动；换完整份重新解析，和预期不一样就不写。"""
+    import tomllib
+    want = tomllib.loads(text)
+    entry = (want.get("mcp_servers") or {}).get(NAME)
+    for where, old, new in _moved_values(entry) if isinstance(entry, dict) else []:
+        (entry if len(where) == 1 else entry[where[0]])[where[-1]] = new
+        for quoted in (_toml_str(old), json.dumps(old), f"'{old}'"):
+            text = text.replace(quoted, _toml_str(new))
+    if tomllib.loads(text) != want:
+        raise ValueError("配置的写法认不出")
+    return text
 
 
-def _refresh_codex() -> bool:
-    if not codex_exe():
-        return False
-    rc, out = _run_codex(["mcp", "get", NAME, "--json"], timeout=20)
-    if rc != 0:
-        return False
-    entry = json.loads(out[out.index("{"):out.rindex("}") + 1]).get("transport") or {}
-    if not entry.get("command") or _to_current(entry) == entry:
-        return False
-    if err := _move_cli(entry, _run_codex, "--env", []):
-        raise OSError(err)
-    return True
+def _refresh_config(path: Path, tag: str, edit) -> bool:
+    """改一份配置。读到写之间别的程序动过它就重来；读不懂、里面又提到 lwa 的算没换成。"""
+    for _ in range(5):
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            return False
+        try:
+            text = raw.decode("utf-8-sig")
+            new = edit(text) if text.strip() else text
+        except ValueError as exc:
+            if NAME.encode() not in raw:
+                return False
+            raise BadConfig(f"配置文件读不懂：{path}") from exc
+        if new == text:
+            return False
+        _backup(path, tag)
+        if path.read_bytes() == raw:
+            storage.atomic_write_text(path, new)
+            return True
+    raise OSError("它的配置正被别的程序改，等会儿再试")
+
+
+def _codex_config() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or (_home() / ".codex")) / "config.toml"
 
 
 def refresh() -> dict[str, Any]:
-    """后端更新之后跑一次。只动登记在旧托管目录上的；一个没换成不影响别的，如实列出来。"""
+    """后端更新之后跑，可以反复跑。一个没换成不影响别的，如实列出来。"""
     from . import sync_schedule
     moved: list[str] = []
     failed: list[str] = []
-    jobs = [("Claude Code", _refresh_claude_code),
-            ("Claude 桌面版", lambda: _refresh_file(claude_desktop_config(), ("mcpServers",), "claude-desktop")),
-            ("Codex", _refresh_codex)]
+    jobs = [("claude-code", claude_code_config(), lambda t: _json_edit(t, ("mcpServers",))),
+            ("claude-desktop", claude_desktop_config(), lambda t: _json_edit(t, ("mcpServers",))),
+            ("codex", _codex_config(), _toml_edit)]
     for aid, (path_of, _dir, keys) in FILE_CLIENTS.items():
         if path := path_of():
-            jobs.append((APP_NAME[aid], lambda p=path, k=keys, t=aid: _refresh_file(p, k, t)))
-    for name, job in jobs:
+            jobs.append((aid, path, lambda t, k=keys: _json_edit(t, k)))
+    for aid, path, edit in jobs:
         try:
-            if job():
-                moved.append(name)
-        except (OSError, ValueError, BadConfig) as exc:
-            failed.append(f"{name}（{exc}）")
+            if _refresh_config(path, aid, edit):
+                moved.append(APP_NAME[aid])
+        except (OSError, BadConfig) as exc:
+            failed.append(f"{APP_NAME[aid]}（{exc}）")
     tasks, bad = sync_schedule.refresh_tasks(_managed_pattern(), str(deps.managed_dir()))
     failed += bad
     parts = []
@@ -774,7 +778,7 @@ def refresh() -> dict[str, Any]:
     if tasks:
         parts.append(f"{'、'.join(tasks)} 也换好了")
     if failed:
-        parts.append(f"没换成的还在用旧后端，新权限管不到：{'；'.join(failed)}。请在设置里断开再接一次")
+        parts.append(f"没换好：{'；'.join(failed)}。它们可能还在用旧后端，新权限管不到")
     return {"ok": not failed, "code": "", "moved": moved, "tasks": tasks, "failed": failed, "message": "。".join(parts)}
 
 

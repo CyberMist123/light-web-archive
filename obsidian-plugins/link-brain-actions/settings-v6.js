@@ -1692,6 +1692,12 @@ module.exports = function (obsidian, plugin) {
         const r = await plugin.homeUI().installBackend({ upgrade: true });
         if (r?.ok) { try { tab.display(); } catch {} }
       });
+    } else if (plugin.connectionsStale?.()) {
+      const p = box.createEl('p', { cls: 'lb-mode-old', text: '有的 AI 可能还连着旧后端，这里的权限管不到它。' });
+      p.createEl('button', { text: '换到新后端', attr: { type: 'button' } }).addEventListener('click', async () => {
+        await plugin.refreshConnections();
+        try { tab.display(); } catch {}
+      });
     }
     const cards = box.createDiv({ cls: 'lb-mode-cards' });
     const cardEls = MCP_MODES.map(([id, title, keys, icon, ...lines]) => {
