@@ -1,48 +1,116 @@
 # Light Web Archive
 
-[中文完整指南](README.zh-CN.md) · [安装插件](README.zh-CN.md#安装插件) · [隐私与安全](README.zh-CN.md#隐私与安全) · [Download the Windows preview](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.9)
+**Automatic Xiaohongshu (RedNote) and Bilibili favorites sync, local archiving, full-text search and MCP.**
 
-**Light Web Archive** archives your Xiaohongshu favorites in an Obsidian vault. Browse saved posts, images, videos and comments, search locally, or ask an optional AI provider a question and follow the citations back to your notes. Archiving and keyword search work without an AI key.
+Save posts on your phone as usual. LWA downloads the text, images, videos, comments and attachments into your local Obsidian vault on a schedule, including older favorites in batches. Search for words from an image or a video, and turn archived content into reusable Markdown files.
 
-Version 0.2.9 lets you choose what a connected AI can see and do. Update in place without renaming the plugin folder. Older managed backends are upgraded automatically on first launch. If you run the backend from source or a custom environment, update it to 0.2.9 as well. Connected AI apps are moved to the new backend automatically. Restart them afterwards. If you pasted the MCP settings yourself, copy them again.
+Archiving, browsing and basic search work without an AI API key or manual tagging. Connect the AI assistants you already use, including Claude Code and Codex, through MCP.
 
-## Getting started
+小红书、B 站收藏自动同步和本地归档，支持 OCR、离线转写、Markdown 转换、图文视频浏览和 MCP。
 
-The desktop preview targets **Windows x64**. The interface is primarily in Chinese. Try an empty vault first and keep a backup before using bulk actions.
+[中文介绍](README.zh-CN.md) · [Install](#install) · [Guide](docs/GUIDE.en.md) · [Download 0.2.9](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.9)
 
-1. Extract the plugin ZIP from the release above. Put the folder containing `main.js` at `.obsidian/plugins/link-brain-actions/` in your vault.
-2. Restart Obsidian and enable **Light Web Archive** (listed as **Link Brain Actions** in version 0.2.6) under **Settings → Community plugins**. On first use, setup can download and run uv, Python, the backend and its dependencies from GitHub and Python package sources. Allow several hundred MB for downloads.
-3. Open the plugin settings, check the archive location and choose **继续安装** (Continue setup) to finish installing components including the reader. Sign in to the source platform and select **立即同步** (Sync now).
+Windows 10 / 11 (x64) preview · Interface primarily in Chinese · Bilibili sync is optional
 
-## Connect an AI with MCP
+![LWA gallery with Xiaohongshu posts and Bilibili videos](docs/images/catalog.png)
 
-The following features are available from version 0.2.9. Use **Light Web Archive settings → 05 CLI 与外接 MCP → AI 能做什么** to choose **查资料** (search and read saved posts, without your notes) or **一起看** (also see notes, leave comments and danmaku, and view video frames). Preview, then confirm. Open a scene to change individual permissions. Personal Wiki, other folders, search history and anything that can cost money stay off in both until you turn them on. Reconnect your client if it still shows the previous tool list. Existing client permissions still apply.
+## Save the content, not just the links
 
-| Tool | What it does | Writes and costs |
+Set a schedule and your PC can sync favorites even with Obsidian closed. Saved content remains accessible offline if the original post is removed.
+
+| | Xiaohongshu (RedNote) | Bilibili (optional) |
 | --- | --- | --- |
-| `read` / `browse` | Read a saved post with its local annotations, or pick a post to browse. | Free |
-| `annotations` | List notes, open an unanswered mention with the article, comment, post Bilibili danmaku, reply, or delete your own entries. | Writes local notes only. Free. |
-| `timeline` | Read timestamped captions, text in frames, public danmaku or aligned speech. | Free |
-| `frame` | Return a frame at `second`, or an image grid for `start` through `end`. | Local ffmpeg is free. Optional `describe: true` can incur vision-model charges and requires model permission for remote clients. |
-| `media_job` | Queue local transcription or archive one link, and query the job by ID. | Local clients only. Archives content and can use paid services if configured. |
-| `whats_new` | List new notes and danmaku you have written since this AI last read each post, and suggest unread posts on topics it has commented on. Reading history stays in the local vault. | Free. |
-| `media_job` with `cowatch` | Turn a video of up to 10 minutes into a timed script of picture, sound, captions, danmaku and notes, returned by `read`. When enabled, up to 3 starred or annotated videos are also processed each night. | Uses your local Antigravity quota. Off by default. |
+| Sources | Favorites, including private favorites | Favorite folders, Watch Later |
+| Content and media | Post text, original images, videos, attachments such as PDF and Word | Local videos, covers, original metadata, multi-part videos |
+| Comments and subtitles | Comments, nested replies, comment images and voice comments | Available subtitles and original timed comments (danmaku) |
 
-With **一起看** you can enter a name for the AI. Leave it blank to sign as “AI”. If several AIs are connected, set `LINK_BRAIN_AI_NAME` in the environment of each connection to sign separately. It takes precedence over the name in settings. Write `@name` at the start of an annotation to leave it a mention. Comments, replies and danmaku stay in your local vault and are never posted to Bilibili or Xiaohongshu. Annotation writes are disabled by default. To allow them for a remote client, enable the individual features, then check **留评论和弹幕** on the OAuth approval page  The name is optional. This grant is unchecked by default and separate from topic editing and model access. Click **断开** next to the remote client to revoke its access.
+Xiaohongshu comments are collected in batches: 20 top-level comments by default, with replies fetched in later runs.
 
-The video timeline uses the timestamps already stored in the archive. CapsWriter needs the **Qwen3-ForcedAligner-0.6B** alignment model for accurate speech timing. Use `python -m link_brain video-timing --dry-run` to list previously transcribed videos that can be processed for timing.
+The [Chrome extension](extensions/lwa-xhs-collector/README.md) lets you save an individual post as you browse. Click ↓ to queue a Xiaohongshu post or download a Bilibili video to your PC. Share-link import is also supported. Posts can be archived first if an attachment, image recognition or transcription step fails, with processing retried later.
 
-## Permissions and data sharing
+## Search inside images, videos and documents
 
-- **Files and processes.** The plugin can access files outside the vault and run commands with your user permissions. It uses PowerShell during setup, starts local programs to fetch and index posts, and keeps tools and configuration under `%USERPROFILE%\.link-brain` by default. It lists vault files to locate the catalog and lets you choose additional folders to share.
-- **Clipboard and preferences.** Import from clipboard reads text. Copy commands write text or images. Browser local storage remembers layout preferences such as the side panel width.
-- **Network and accounts.** Sync contacts Xiaohongshu or, optionally, Bilibili and their media servers. The reader keeps a local login session. Protect your browser profile and plugin settings. API keys saved in the plugin's `data.json` can travel with a vault backup or sync.
-- **Optional services.** AI features can send questions, note text, images or audio to your configured providers and may incur charges. Connected MCP clients can read shared content, including folders you select outside the vault. Remote MCP is off by default. Review access before connecting a client.
+Remember half a sentence from a screenshot or a word spoken in a video? Use it to find the original post.
 
-## 中文快速安装
+- **Images:** local OCR extracts text from images and comment images.
+- **Videos:** offline speech-to-text and OCR of on-screen text, including videos without speech.
+- **Attachments:** convert PDF and Word to Markdown; scanned PDFs or broken text layers can use OCR.
+- **Comments:** search fetched comments and nested replies alongside the post.
 
-下载 [Windows 预览版 ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.9/link-brain-actions-0.2.9.zip)，把解压出的 `link-brain-actions` 文件夹放到测试库的 `.obsidian/plugins/`。重启 Obsidian，在第三方插件里启用。首次启动会联网安装本地后端，进度和后续操作见插件设置。请先用空库试用，避免批量删除。
+These processing steps and basic keyword search run locally, free of charge and without an AI API key. Optional vision models can convert tables in images into Markdown tables and flowcharts into Mermaid diagrams. AI summaries help assistants select relevant material, while vector indexes enable semantic search.
 
-## License
+Each saved post has three corresponding versions:
 
-[MIT + No Capture 1.1 (MITNC-1.1)](LICENSE) © 2026 CyberMist. This is a source-available license. Third-party components retain their respective licenses. Earlier copies released under MIT remain under MIT.
+| Original files | Visual reading view | AI-readable Markdown |
+| --- | --- | --- |
+| Original images, videos, attachments and raw data | Post page, video player, comments and danmaku | Text, OCR, transcripts, comment and image references, attachment text |
+
+The Markdown is a standalone file you can read, copy, export or use with another tool. The original files remain available for reprocessing and rendering.
+
+## Browse your own collection like the original apps
+
+- **Gallery:** Xiaohongshu posts and Bilibili videos appear together. Open 今日新增 (New today) to see recent imports.
+- **Stars:** mark posts with ★ and find them later under 已收藏 (Starred).
+- **Post view:** images next to the text, with an image carousel and comments.
+- **Local video:** hover over a Bilibili thumbnail for a muted preview, then play the video with its original danmaku.
+- **Annotations:** add a note under a post or a timed comment to a video. Your additions stay on your PC.
+
+Your own annotations are also searchable locally.
+
+## Let your AI assistant search your favorites
+
+Connect clients such as Claude Code, Codex, Gemini CLI, Cursor and Claude Desktop via MCP. With remote access configured, compatible web clients such as ChatGPT and claude.ai can also access the material you authorize.
+
+While you are working through an engineering problem, your AI assistant can find related projects, papers or tutorials you saved months ago and bring useful details from the post or its comments into the discussion. Clients with proactive tool calling can search as part of an ongoing conversation.
+
+You can also ask directly:
+
+> Which multi-agent scheduling approaches have I saved? Compare their implementations, with project links, original posts and evidence from the comments.
+
+An assistant can read the Markdown, check original images, inspect a comment thread, and look at video frames and timestamps. You can authorize additional local folders, so your notes and engineering documents can be used alongside your favorites.
+
+Your library stays available when you switch AI assistants.
+
+### Share Markdown files without MCP
+
+Select several posts and choose 复制文件包 (Copy bundle) to paste the files into an app that accepts attachments, or 导出资料包 (Export bundle) to save them as Markdown files. With MCP, you can also save a named selection and ask your assistant to read it later.
+
+### Read and watch together
+
+Leave an annotation, @ a connected assistant, or ask a question at a specific point in a video. With the co-reading mode and appropriate permissions enabled, the assistant can find your annotation, check the original images, subtitles, frames and comments, then reply or leave a timed comment.
+
+Different assistants can sign with their own names. Added comments and replies stay on your PC.
+
+## Free and optional features
+
+| No model API key required in LWA | Optional model features |
+| --- | --- |
+| Sync, local archive, browsing | AI summaries and vision-based OCR correction |
+| Keyword search, local OCR | Tables from images to Markdown, flowcharts to Mermaid |
+| Offline transcription, PDF / Word to Markdown | Vector search, built-in Q&A |
+| Basic MCP search, reading and local annotations | AI-generated video viewing notes |
+
+Some local features require additional components. Connected AI assistants use your own accounts and quotas.
+
+## Install
+
+1. Find **Light Web Archive** in Obsidian Community Plugins, or download the [0.2.9 plugin ZIP](https://github.com/CyberMist123/light-web-archive/releases/download/0.2.9/link-brain-actions-0.2.9.zip) and place the extracted `link-brain-actions` folder in your vault's `.obsidian/plugins/`.
+2. Enable Light Web Archive under Settings → Community plugins. The first run downloads the local backend and dependencies.
+3. Follow the setup prompts, install the reader component, sign in by QR code and choose 立即同步 (Sync now).
+4. Set a sync schedule in the plugin settings. Enable Bilibili sync separately if desired.
+
+Try a new, empty vault first. See the [installation and troubleshooting guide](docs/WINDOWS-BETA-CHECKLIST.md).
+
+To connect an AI, open CLI 与外接 MCP in the plugin settings and select your client. Web clients require an HTTPS setup and authorization. See [remote MCP access](docs/remote-access.md).
+
+### Before you start
+
+- Syncing uses your own platform login. LWA slows requests and pauses on verification or login errors. Platform restrictions are still possible.
+- The default limit is 50 newly imported posts per day. Older favorites and comment replies arrive in batches; gaps are recorded in the archive.
+- The plugin runs local programs with your user permissions. Data is stored locally by default; material shared with an AI may be sent to its provider. Remote MCP is off by default, and write access requires authorization. Keep credentials in plugin settings private when backing up a vault. See [permissions and data sharing](docs/GUIDE.en.md#permissions-and-data-sharing).
+
+## Documentation
+
+[English guide](docs/GUIDE.en.md) · [中文完整手册](docs/GUIDE.zh-CN.md) · [Troubleshooting](docs/WINDOWS-BETA-CHECKLIST.md) · [Remote MCP](docs/remote-access.md) · [Changelog](CHANGELOG.md)
+
+[MIT + No Capture 1.1](LICENSE), source-available. © 2026 CyberMist
