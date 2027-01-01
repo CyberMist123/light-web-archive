@@ -1,12 +1,12 @@
 # Light Web Archive
 
-**Automatic Xiaohongshu (RedNote) and Bilibili favorites sync, local archiving, full-text search and MCP.**
+**Automatic Xiaohongshu (RedNote) and Bilibili favorites sync, AI-ready Markdown conversion, full-text search, and MCP co-reading.**
 
-Save posts on your phone as usual. LWA downloads the text, images, videos, comments and attachments into your local Obsidian vault on a schedule, including older favorites in batches. Search for words from an image or a video, and turn archived content into reusable Markdown files.
+Save posts on your phone as usual. LWA downloads the text, images, videos, comments and attachments into your local Obsidian vault on a schedule, including older favorites in batches. Text in images, speech in videos, and attached documents are converted into structured, AI-ready Markdown files you can search locally or reuse anywhere.
 
-Archiving, browsing and basic search work without an AI API key or manual tagging. Connect the AI assistants you already use, including Claude Code and Codex, through MCP.
+Archiving, browsing and basic search work without an AI API key or manual tagging. Connect the AI assistants you already use, including Claude Code, Codex and ChatGPT, through MCP—and optionally let them reply to your local notes and leave signed timed comments (danmaku) while watching videos together.
 
-小红书、B 站收藏自动同步和本地归档，支持 OCR、离线转写、Markdown 转换、图文视频浏览和 MCP。
+小红书、B 站收藏自动同步与本地归档，图文、视频和附件全转 AI 机读版 Markdown，支持 Obsidian 浏览、MCP 检索以及 @AI 回批注与发视频弹幕。
 
 [中文介绍](README.zh-CN.md) · [Install](#install) · [Guide](docs/GUIDE.en.md) · [Download 0.2.9](https://github.com/CyberMist123/light-web-archive/releases/tag/0.2.9)
 
@@ -45,7 +45,7 @@ Each saved post has three corresponding versions:
 | --- | --- | --- |
 | Original images, videos, attachments and raw data | Post page, video player, comments and danmaku | Text, OCR, transcripts, comment and image references, attachment text |
 
-The Markdown is a standalone file you can read, copy, export or use with another tool. The original files remain available for reprocessing and rendering.
+**Humans read the original visual layout; AIs read structured Markdown.** The Markdown is a standalone file you can read, copy, export or use with another tool. The original files remain available for reprocessing and rendering.
 
 ## Browse your own collection like the original apps
 
@@ -75,11 +75,11 @@ Your library stays available when you switch AI assistants.
 
 Select several posts and choose 复制文件包 (Copy bundle) to paste the files into an app that accepts attachments, or 导出资料包 (Export bundle) to save them as Markdown files. With MCP, you can also save a named selection and ask your assistant to read it later.
 
-### Read and watch together
+## Read and watch together
 
-Leave an annotation, @ a connected assistant, or ask a question at a specific point in a video. With the co-reading mode and appropriate permissions enabled, the assistant can find your annotation, check the original images, subtitles, frames and comments, then reply or leave a timed comment.
+Leave an annotation, @ a connected assistant, or ask a question at a specific point in a video. With the co-reading mode and appropriate permissions enabled, the assistant can find your annotation, check the original images, subtitles, frames and comments, then reply locally or leave a timed comment (danmaku) on the video.
 
-Different assistants can sign with their own names. Added comments and replies stay on your PC.
+Different assistants can sign with their own names. Added comments, replies and danmaku stay on your PC and are never posted back to the original platforms.
 
 ## Free and optional features
 

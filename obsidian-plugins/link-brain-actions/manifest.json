@@ -3,7 +3,7 @@
   "name": "Light Web Archive",
   "version": "0.2.9",
   "minAppVersion": "1.5.0",
-  "description": "Auto-sync Xiaohongshu (RedNote) and Bilibili favorites locally. Search text in images and videos, export Markdown, and connect AI assistants via MCP.",
+  "description": "Auto-sync Xiaohongshu (RedNote) and Bilibili favorites into AI-ready Markdown. Search inside images and videos, connect AI via MCP, and let AIs leave local comments and timed danmaku.",
   "author": "cybermist",
   "isDesktopOnly": false
 }
